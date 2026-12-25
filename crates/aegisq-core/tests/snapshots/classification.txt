@@ -13,7 +13,7 @@
 ## Algorithms
 
 3DES | TripleDes | block-cipher | classically-broken | L0 | 112 | 168 | - | - | -
-AEGIS | Other | block-cipher | unknown | L0 | - | - | - | - | -
+AEGIS | Other | ae | unknown | L0 | - | - | - | - | -
 AES | Aes | block-cipher | unknown | L0 | - | - | - | - | -
 AES-128 | Aes | block-cipher | reduced-margin | L1 | 128 | 128 | - | - | -
 AES-128-CBC | Aes | block-cipher | reduced-margin | L1 | 128 | 128 | - | cbc | -
@@ -72,7 +72,7 @@ ARIA-128 | Other | block-cipher | reduced-margin | L0 | 128 | 128 | - | cbc | -
 ARIA-128-ECB | Other | block-cipher | classically-broken | L0 | 128 | 128 | - | ecb | -
 ARIA-256 | Other | ae | unknown | L0 | 256 | 256 | - | gcm | -
 ARIA-256 | Other | block-cipher | unknown | L0 | 256 | 256 | - | cbc | -
-Ascon | Other | block-cipher | unknown | L0 | - | - | - | - | -
+Ascon | Other | ae | unknown | L0 | - | - | - | - | -
 BIKE | Other | kem | unknown | L0 | - | - | - | - | -
 BLAKE2 | Blake | hash | quantum-resistant | L0 | - | - | - | - | -
 BLAKE3 | Blake | hash | quantum-resistant | L0 | - | - | - | - | -
@@ -300,6 +300,7 @@ FrodoKEM | Other | kem | unknown | L0 | - | - | - | - | -
 GMAC | Other | mac | unknown | L0 | - | - | - | - | -
 GOST 28147-89 | Other | block-cipher | classically-broken | L0 | - | - | - | - | -
 GOST R 34.10 | Ecdsa | signature | quantum-vulnerable | L0 | - | - | - | - | -
+GOST R 34.11 | Other | hash | unknown | L0 | - | - | - | - | -
 HKDF | Kdf | kdf | unknown | L0 | - | - | - | - | -
 HKDF-MD5 | Kdf | kdf | classically-broken | L0 | - | 128 | - | - | -
 HKDF-SHA-256 | Kdf | kdf | quantum-resistant | L2 | - | 256 | - | - | -
@@ -322,8 +323,11 @@ HMAC-SHA3-384 | Hmac | mac | quantum-resistant | L4 | - | 384 | - | - | -
 HMAC-SHA3-512 | Hmac | mac | quantum-resistant | L5 | - | 512 | - | - | -
 HQC | Other | kem | unknown | L0 | - | - | - | - | -
 HashML-DSA | MlDsa | signature | quantum-resistant | L0 | - | - | - | - | -
+HashML-DSA-44 (unrecognised variant) | MlDsa | signature | unknown | L0 | - | - | - | - | -
 HashML-DSA-44 | MlDsa | signature | quantum-resistant | L2 | 128 | 44 | - | - | 2.16.840.1.101.3.4.3.32
+HashML-DSA-65 (unrecognised variant) | MlDsa | signature | unknown | L0 | - | - | - | - | -
 HashML-DSA-65 | MlDsa | signature | quantum-resistant | L3 | 192 | 65 | - | - | 2.16.840.1.101.3.4.3.33
+HashML-DSA-87 (unrecognised variant) | MlDsa | signature | unknown | L0 | - | - | - | - | -
 HashML-DSA-87 | MlDsa | signature | quantum-resistant | L5 | 256 | 87 | - | - | 2.16.840.1.101.3.4.3.34
 HashSLH-DSA | SlhDsa | signature | quantum-resistant | L0 | - | - | - | - | -
 HashSLH-DSA-SHA2-128f | SlhDsa | signature | quantum-resistant | L1 | 128 | SHA2-128f | - | - | 2.16.840.1.101.3.4.3.36
@@ -331,6 +335,7 @@ HashSLH-DSA-SHA2-128s | SlhDsa | signature | quantum-resistant | L1 | 128 | SHA2
 HashSLH-DSA-SHA2-192f | SlhDsa | signature | quantum-resistant | L3 | 192 | SHA2-192f | - | - | 2.16.840.1.101.3.4.3.38
 HashSLH-DSA-SHA2-192s | SlhDsa | signature | quantum-resistant | L3 | 192 | SHA2-192s | - | - | 2.16.840.1.101.3.4.3.37
 HashSLH-DSA-SHA2-256f | SlhDsa | signature | quantum-resistant | L5 | 256 | SHA2-256f | - | - | 2.16.840.1.101.3.4.3.40
+HashSLH-DSA-SHA2-256s (unrecognised variant) | SlhDsa | signature | unknown | L0 | - | - | - | - | -
 HashSLH-DSA-SHA2-256s | SlhDsa | signature | quantum-resistant | L5 | 256 | SHA2-256s | - | - | 2.16.840.1.101.3.4.3.39
 HashSLH-DSA-SHAKE-128f | SlhDsa | signature | quantum-resistant | L1 | 128 | SHAKE-128f | - | - | 2.16.840.1.101.3.4.3.42
 HashSLH-DSA-SHAKE-128s | SlhDsa | signature | quantum-resistant | L1 | 128 | SHAKE-128s | - | - | 2.16.840.1.101.3.4.3.41
@@ -464,7 +469,7 @@ SPHINCS+-SHA2-256s | SlhDsa | signature | reduced-margin | L0 | - | - | - | - | 
 SPHINCS+-SHAKE-128f | SlhDsa | signature | reduced-margin | L0 | - | - | - | - | -
 SPHINCS+-SHAKE-256f | SlhDsa | signature | reduced-margin | L0 | - | - | - | - | -
 SRP | Dh | key-agree | quantum-vulnerable | L0 | - | - | - | - | -
-Salsa20 | Other | block-cipher | unknown | L0 | - | - | - | - | -
+Salsa20 | Other | stream-cipher | unknown | L0 | - | - | - | - | -
 Schnorr | Other | signature | quantum-vulnerable | L0 | - | - | - | - | -
 SecP256r1Kyber768Draft00 | HybridKem | kem | reduced-margin | L0 | - | - | - | - | -
 SecP256r1MLKEM768 | HybridKem | kem | hybrid-pq | L3 | - | - | - | - | -

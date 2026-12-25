@@ -281,7 +281,7 @@ pub(super) fn follow(rel_path: &str, text: &str, syntax: &crate::ast::Analysis, 
                 let note = format!("syntax analysis followed helper {} (line {}), one level", h.name, h.line);
                 added.extend(reported.through(h, rel_path, idx + 1, &context.redact(line, line_start, 0), &note));
             } else if !defined.contains(name) && scan.calls.len() < MAX_CALLS {
-                if let Some((qualifier, original)) = imports.imported(name) {
+                for (qualifier, original) in imports.imported(name) {
                     scan.calls.push(CallSite {
                         name: original.to_string(),
                         qualifier: qualifier.to_string(),
@@ -397,7 +397,7 @@ mod tests {
         let lang = Lang::from_extension(ext).unwrap();
         let a = crate::ast::analyze(g, src).expect("parses");
         let mut scan = SourceScan { findings: super::super::scan_source_with(lang, path, src, Some(&a)), ..SourceScan::default() };
-        let imports = Imports::read(lang, src);
+        let imports = Imports::read(lang, src, Some(&a));
         follow(path, src, &a, &imports, &mut scan);
         scan
     }
@@ -511,7 +511,7 @@ mod tests {
         }
         let mut scan = SourceScan { findings: super::super::scan_source(Lang::Python, "big.py", &src), ..SourceScan::default() };
         let t0 = std::time::Instant::now();
-        follow("big.py", &src, &a, &Imports::read(Lang::Python, &src), &mut scan);
+        follow("big.py", &src, &a, &Imports::read(Lang::Python, &src, None), &mut scan);
         assert!(t0.elapsed() < std::time::Duration::from_secs(5), "{:?}", t0.elapsed());
         assert_eq!(scan.helpers.len(), MAX_HELPERS);
         assert_eq!(scan.findings.iter().filter(|f| f.notes.iter().any(|n| n.contains("followed helper"))).count(), MAX_HELPERS);

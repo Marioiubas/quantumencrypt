@@ -1037,7 +1037,9 @@ fn scan_bytes_xref(
             session
                 .warn(rel_path, "not every imported name was followed on every line: there are too many, or they stand for too much text");
         }
-        let resolved: std::collections::BTreeSet<usize> = scanned.findings.iter().filter_map(|f| f.location.line).collect();
+        // A finding that says that the mode is not known resolves nothing.
+        let known = scanned.findings.iter().filter(|f| f.detector != source::AES_UNSIZED);
+        let resolved: std::collections::BTreeSet<usize> = known.filter_map(|f| f.location.line).collect();
         let mut selections = source::dynamic::scan(lang, rel_path, code, analysis.as_ref(), &resolved);
         if let Some(n) = &nb {
             for r in &mut selections {

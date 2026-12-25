@@ -1,0 +1,31 @@
+# Names of the review of 2026-12-25 (V4-2 and V4-6): a part that nothing
+# explains, and a digest shorter than its parameter set; then real names
+# next to them.
+AES-256-NULL
+AES-256-none
+AES-256-56
+AES-256-GCM-GOSTR3411
+AES-256-GCM-draft
+SHA512-NULL
+SHA256-1024
+SHA256-draft
+SHA-384-GCM
+ChaCha20/12
+ChaCha20-8
+XChaCha20-8
+ML-KEM-768-Salsa20
+ML-KEM-1024-AEGIS
+id-hash-ml-dsa-87-with-sha256
+HashML-DSA-87-with-SHA224
+HashML-DSA-87-with-SHA384
+HashML-DSA-65-with-SHA256
+HashML-DSA-44-with-SHA224
+HashSLH-DSA-SHA2-256s-with-SHA256
+aes-256-cfb8
+AEAD_AES_256_GCM_SIV
+AES-256-CCM-8
+SHAKE256-512
+HashML-DSA-87-with-SHA512
+HashML-DSA-65-with-SHA384
+HashML-DSA-44-with-SHA256
+HashML-DSA-87-with-SHAKE256

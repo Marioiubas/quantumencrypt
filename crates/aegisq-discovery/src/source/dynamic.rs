@@ -44,14 +44,23 @@ struct Pattern {
     re: &'static str,
     /// The 0-based argument that selects the algorithm.
     arg: usize,
+    /// Its name, for a call that can give it by name; `""` if there is none.
+    name: &'static str,
 }
 
 const fn p(lang: Lang, api: &'static str, re: &'static str, arg: usize) -> Pattern {
-    Pattern { lang, api, re, arg }
+    Pattern { lang, api, re, arg, name: "" }
+}
+
+const fn named(api: &'static str, re: &'static str, arg: usize, name: &'static str) -> Pattern {
+    Pattern { lang: Lang::Python, api, re, arg, name }
 }
 
 const PATTERNS: &[Pattern] = &[
-    p(Lang::Python, "hashlib.new", r"\bhashlib\.new\(", 0),
+    named("hashlib.new", r"\bhashlib\.new\(", 0, "name"),
+    named("hashlib.pbkdf2_hmac", r"\bhashlib\.pbkdf2_hmac\(", 0, "hash_name"),
+    named("AES.new", r"\bAES\.new\(", 1, "mode"),
+    named("jwt.encode", r"\bjwt\.encode\(", 2, "algorithm"),
     p(
         Lang::Jvm,
         "JCA getInstance",
@@ -64,7 +73,7 @@ const PATTERNS: &[Pattern] = &[
     p(
         Lang::Js,
         "node:crypto",
-        r"\bcrypto\.(?:createHash|hash|createHmac|createCipheriv|createDecipheriv|createSign|createVerify|generateKeyPairSync|generateKeyPair|generateKeySync|generateKey|hkdfSync|hkdf)\(",
+        r#"(?:\bcrypto|\b(?:require|import)\(\s*['"](?:node:)?crypto['"]\s*\)\s*\)?)\.(?:createHash|hash|createHmac|createCipheriv|createDecipheriv|createSign|createVerify|generateKeyPairSync|generateKeyPair|generateKeySync|generateKey|hkdfSync|hkdf)\("#,
         0,
     ),
     p(Lang::Js, "WebCrypto", r"\bsubtle\.(?:digest|generateKey|deriveKey|deriveBits|sign|verify|encrypt|decrypt)\(", 0),
@@ -131,6 +140,35 @@ fn argument(text: &str, open: usize, n: usize) -> Option<&str> {
     None
 }
 
+/// The most arguments of a call that are looked at for one given by its name.
+const MAX_NAMED: usize = 16;
+
+/// The argument of `p` in the call whose list starts after `open`, by its name
+/// if it is given so. As [`argument`] otherwise.
+fn selecting<'t>(p: &Pattern, text: &'t str, open: usize) -> Option<&'t str> {
+    if p.name.is_empty() {
+        return argument(text, open, p.arg);
+    }
+    let name_and_value = |arg: &'t str| {
+        let (name, value) = arg.split_once('=')?;
+        (!value.starts_with('=') && name.trim_end().bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))
+            .then(|| (name.trim_end(), value.trim_start()))
+    };
+    let mut nth = Some("");
+    for n in 0..MAX_NAMED {
+        let arg = argument(text, open, n)?;
+        match name_and_value(arg) {
+            Some((name, value)) if name == p.name => return Some(value),
+            // `**options` can hold it.
+            _ if arg.starts_with("**") => return Some(arg),
+            None if n == p.arg => nth = Some(arg),
+            _ if arg.is_empty() => break,
+            _ => {}
+        }
+    }
+    nth
+}
+
 /// Whether `arg`, a call's selecting argument, is a literal the line rules
 /// read or no argument at all, rather than a value chosen at run time. The
 /// text is normalised (module `lexical`), so a literal is one pair of plain
@@ -139,6 +177,13 @@ fn argument(text: &str, open: usize, n: usize) -> Option<&str> {
 /// (`"AES" + mode`) and any form the rules do not read are chosen at run
 /// time.
 fn is_literal(lang: Lang, arg: &str) -> bool {
+    // A mode of PyCryptodome, by its name or its number.
+    if lang == Lang::Python {
+        let mode = arg.rsplit('.').next().is_some_and(|m| m.starts_with("MODE_"));
+        if mode || arg.bytes().all(|c| c.is_ascii_digit()) {
+            return true;
+        }
+    }
     let Some(c) = arg.chars().next() else { return true };
     match c {
         '\'' | '"' => {
@@ -181,7 +226,7 @@ fn decide(lang: Lang, text: &str, accept: &dyn Fn(usize) -> bool) -> Option<Opti
             if !accept(place) || is_definition(text, call) {
                 continue;
             }
-            match argument(text, m.end(), p.arg) {
+            match selecting(p, text, m.end()) {
                 Some(a) if !is_literal(lang, a) => return Some(Some((p.api, place))),
                 Some(_) => decided = Some(None),
                 None => {}
@@ -206,7 +251,7 @@ pub fn scan(
     let text: &str = &super::line_ends(text);
     let mut out = Vec::new();
     let mut offset = 0;
-    let imports = super::imports::Imports::read(lang, text);
+    let imports = super::imports::Imports::read(lang, text, syntax);
     let mut comments = lexical::Comments::default();
     let context = aegisq_core::untrusted::Context::new(text);
     for (idx, raw) in text.split_inclusive('\n').enumerate() {
@@ -234,7 +279,9 @@ pub fn scan(
             if let Some(d) = decide(lang, &lexical::normalise(lang, &call.text), &|s| call.accepts(s)) {
                 literal |= d.is_none();
                 found = found.or(d);
-            } else if let Some(q) = imports.qualify_call(&call.text) {
+                continue;
+            }
+            for q in imports.qualify_call(&call.text) {
                 let accept = |s: usize| q.origin(s).is_some_and(|o| call.accepts(o));
                 if let Some(d) = decide(lang, &lexical::normalise(lang, &q.text), &accept) {
                     literal |= d.is_none();
@@ -264,22 +311,24 @@ pub fn scan(
             // starts on a later one is read there.
             if let Some(j) = lexical::joined(lang, &code, raw.len(), &text[offset..]) {
                 found = decide(lang, &lexical::normalise(lang, &j.text), &|s| j.origin(s).1 == 0 && live(s)).flatten();
-                if let Some(q) = imports.qualify_call(&j.text).filter(|_| found.is_none()) {
-                    let accept = |s: usize| q.origin(s).is_some_and(|o| j.origin(o).1 == 0 && live(o));
-                    found = decide(lang, &lexical::normalise(lang, &q.text), &accept).flatten();
+                if found.is_none() {
+                    found = imports.qualify_call(&j.text).iter().find_map(|q| {
+                        let accept = |s: usize| q.origin(s).is_some_and(|o| j.origin(o).1 == 0 && live(o));
+                        decide(lang, &lexical::normalise(lang, &q.text), &accept).flatten()
+                    });
                 }
             }
         }
         if found.is_none() {
-            if let Some(q) = imports.qualify(&code, idx) {
+            found = imports.qualify(&code, idx).iter().find_map(|q| {
                 let text = lexical::normalise(lang, &q.text);
-                found = super::windows(&text).find_map(|(ws, w)| {
+                let found = super::windows(&text).find_map(|(ws, w)| {
                     let (api, o) = decide(lang, w, &|s| q.origin(ws + s).is_some_and(live)).flatten()?;
-                    let place = q.origin(ws + o)?;
-                    at = (line.len() > super::MAX_LINE).then_some(place);
-                    Some((api, place))
-                });
-            }
+                    Some((api, q.origin(ws + o)?))
+                })?;
+                at = (line.len() > super::MAX_LINE).then_some(found.1);
+                Some(found)
+            });
         }
         if let Some((api, _)) = found {
             let evidence = context.redact(line, line_start, at.map_or(0, super::excerpt_start));

@@ -22,6 +22,13 @@
 //! pattern's shorthand field) anywhere in the file.
 //! `Self::BITS` and other paths are not resolved.
 //!
+//! What a macro of another crate or of the project does with a name it is given
+//! (`my_log!("{}", BITS)`) cannot be read here: it could define it again. The
+//! size of a call that uses the name is then not known, but a weak one is
+//! reported as well, with low confidence and a note, because most macros only
+//! read what they are given. A name that the macro's tokens bind is never
+//! resolved.
+//!
 //! The rules below run before the shared Rust rules in [`crate::source`]
 //! (`rs.rsa`, `rs.ecdsa`, `rs.mlkem`, …), which stay as they are. They add
 //! the `openssl` crate (`Rsa::generate(bits)`, `Nid` curves, `PKey`
@@ -36,7 +43,7 @@
 use super::Syntax;
 #[cfg(feature = "ast")]
 use super::{engine::named_children, Bindings, Ctx, Scope};
-use crate::source::{rule, Algo, Lang, Rule};
+use crate::source::{arg, closed, rule, Algo, Lang, Rule};
 use aegisq_core::algorithm::{self as alg, Algorithm};
 use aegisq_core::Confidence::{High as H, Medium as M};
 use aegisq_core::Usage::{Authentication as AUTH, DataEncryption as ENC, Integrity as INT, KeyEstablishment as KEX, Unknown as UNK};
@@ -68,7 +75,7 @@ fn ecdh_k1() -> Algorithm {
 /// start at the function name.
 static RULES: &[Rule] = &[
     // ---- rsa crate -----------------------------------------------------------
-    rule!("rs.rsa.keygen.exp", RS, r"\bRsaPrivateKey::new_with_exp\([^,]+,\s*(?P<bits>\d{3,5})\b", Algo::RsaBits, UNK, H),
+    rule!("rs.rsa.keygen.exp", RS, concat!(r"\bRsaPrivateKey::new_with_exp\(", arg!(), r"\s*(?P<bits>\d{3,5})\b"), Algo::RsaBits, UNK, H),
     rule!(
         "rs.rsa.pkcs1v15.encrypt",
         RS,
@@ -298,11 +305,12 @@ impl Syntax for Rust {
                 }
             }
             "use_declaration" => cx.poison_identifiers(n, b),
-            // What a macro does with a name it is given is not known; a
-            // definition among its tokens (`cfg_if!`) can bind one again.
+            // What a macro does with a name it is given is not known. It is most
+            // likely read (`my_log!("{}", BITS)`), unless its tokens bind it
+            // (`cfg_if!`).
             "macro_invocation" if !field("macro").is_some_and(|m| only_reads(cx.text(m))) => {
                 for tokens in named_children(n).into_iter().filter(|c| c.kind() == "token_tree") {
-                    cx.poison_identifiers(tokens, b);
+                    in_macro(cx, tokens, b);
                 }
             }
             "function_item" => {
@@ -345,6 +353,35 @@ impl Syntax for Rust {
 
     fn rules(&self) -> &'static [Rule] {
         RULES
+    }
+}
+
+/// The names in the `tokens` of a macro that is not known: poisoned where they
+/// are bound by the look of them (`const BITS`, `bits = 1`, `bits: u32`,
+/// `|bits|`, `bits =>`), else in doubt.
+#[cfg(feature = "ast")]
+fn in_macro(cx: &Ctx<'_>, tokens: Node<'_>, b: &mut Bindings) {
+    let whole = cx.text(tokens);
+    let mut stack = vec![tokens];
+    while let Some(n) = stack.pop() {
+        if n.kind() != "identifier" {
+            stack.extend(named_children(n));
+            continue;
+        }
+        let (from, to) = (n.start_byte() - tokens.start_byte(), n.end_byte() - tokens.start_byte());
+        let before = whole.get(..from).unwrap_or("").trim_end();
+        let after = whole.get(to..).unwrap_or("").trim_start();
+        let word = before.rfind(|c: char| !c.is_alphanumeric() && c != '_').map_or(before, |i| &before[i + 1..]);
+        let keyword = matches!(word, "const" | "static" | "let" | "mut" | "ref" | "fn" | "for" | "type" | "struct" | "enum" | "mod" | "as");
+        let bound = after.starts_with('=') && !after.starts_with("==")
+            || after.starts_with(':') && !after.starts_with("::")
+            || after.starts_with('|') && !after.starts_with("||")
+            || ["+=", "-=", "*=", "/=", "%=", "&=", "^=", "<<=", ">>="].iter().any(|op| after.starts_with(op));
+        if keyword || bound {
+            b.poison(cx.name(n));
+        } else {
+            b.doubt(cx.name(n));
+        }
     }
 }
 
