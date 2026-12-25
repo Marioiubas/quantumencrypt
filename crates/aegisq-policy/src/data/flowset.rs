@@ -16,7 +16,8 @@ use super::format::{Flow, Outcome, TransformKind, UNCATEGORISED_CATEGORY};
 use std::collections::HashMap;
 
 /// Flows of one policy, by their position in its file. Sets that are
-/// combined are of the same policy.
+/// combined are of the same policy. (The engine also numbers categories
+/// with it.)
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct FlowSet(Vec<u64>);
 

@@ -40,5 +40,6 @@ AI assets are compared by path, rule, kind, provider and name, apart from the cr
 ## How to read this
 
 - Findings are matched by path, detector, asset, algorithm and usage, not by line number, so moved code is not reported as changed. A renamed file appears as one resolved and one new finding.
+- *Unchanged* means that the file still has as many uses of the algorithm for the same purpose. Where one weak use was replaced by another one, the finding is unchanged as well, and `--fail-on-new` does not fail.
 - *Resolved* means not detected by static analysis in the newer scan. It is evidence of progress, not proof that the cryptography is gone from production.
 - Priorities are as assessed by each scan's own policy; `before → after` is shown where a priority or a status changed.

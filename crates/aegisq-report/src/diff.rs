@@ -84,6 +84,11 @@ pub struct FromCbom {
     /// For each of the snapshot's findings, in order, the digest of its
     /// evidence, as far as the CBOM has it.
     pub evidence: Vec<Option<String>>,
+    /// For each of the snapshot's findings, in order, the digest of the
+    /// `bom-ref` of its component.
+    pub components: Vec<[u8; 32]>,
+    /// The components the CBOM has without saying where they are.
+    pub unplaced: BTreeSet<[u8; 32]>,
     /// The subject in the snapshot is not the one in the CBOM: characters
     /// were replaced, or it was cut.
     pub subject_altered: bool,
@@ -286,6 +291,11 @@ pub struct Entry {
     pub priority_after: Option<Priority>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suppression_reason: Option<String>,
+    /// For an unchanged finding: its evidence is not what it was in the older
+    /// scan. It may be another use of the same algorithm in the same file
+    /// that took the place of the old one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub other_evidence: bool,
 }
 
 impl Entry {
@@ -322,6 +332,10 @@ pub struct Diff {
     pub after: Side,
     pub counts: BTreeMap<String, usize>,
     pub entries: Vec<Entry>,
+    /// How many of the unchanged findings have `other_evidence`; absent when
+    /// none has.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub unchanged_other_evidence: usize,
     pub warnings: Vec<String>,
     /// At least one side is a CBOM without AegisQ's per-occurrence identity,
     /// so findings were matched by component and location, best effort.
@@ -343,6 +357,10 @@ pub struct Diff {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
     pub ai: Option<AiDiff>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// The AI field of a diff, for its own schema
@@ -630,6 +648,7 @@ fn entry(change: Change, f: &AssessedFinding, before: Option<&AssessedFinding>, 
         priority_before: before.map(|b| b.assessment.priority),
         priority_after: after.map(|a| a.assessment.priority),
         suppression_reason: f.finding.suppressed.clone(),
+        other_evidence: false,
     }
 }
 
@@ -686,6 +705,7 @@ impl Pairs {
                     kept[i] = true;
                 }
             }
+            by_component(before, after, &mut of_after, &mut kept);
         }
         of_after.iter().flatten().for_each(|&i| kept[i] = true);
         let impostors = after
@@ -696,6 +716,44 @@ impl Pairs {
             .count();
         Pairs { of_after, kept, impostors }
     }
+}
+
+/// The algorithm of a CBOM's finding with its component.
+type InComponent<'a> = (&'a [u8; 32], Option<String>);
+
+fn in_components(s: &Snapshot) -> impl Iterator<Item = (usize, InComponent<'_>)> {
+    let algorithm = |f: &AssessedFinding| f.finding.algorithm.as_ref().map(|a| a.id());
+    s.from_cbom.components.iter().zip(&s.findings).map(move |(c, f)| (c, algorithm(f))).enumerate()
+}
+
+/// One of the two CBOMs does not say where a component is: then one finding
+/// of it, in the other CBOM at a place, is the same one.
+fn by_component(before: &Snapshot, after: &Snapshot, of_after: &mut [Option<usize>], kept: &mut [bool]) {
+    let unplaced = |c: &[u8; 32]| before.from_cbom.unplaced.contains(c) || after.from_cbom.unplaced.contains(c);
+    let mut open: HashMap<InComponent, Vec<usize>> = HashMap::new();
+    for (i, of) in in_components(before).filter(|(i, (c, _))| !kept[*i] && unplaced(c)) {
+        open.entry(of).or_default().push(i);
+    }
+    for (i, of) in in_components(after).filter(|(i, _)| of_after[*i].is_none()).collect::<Vec<_>>() {
+        // The first of the list first.
+        let same = open.get_mut(&of).filter(|v| !v.is_empty()).map(|v| v.remove(0));
+        if let Some(b) = same {
+            of_after[i] = Some(b);
+            kept[b] = true;
+        }
+    }
+}
+
+/// The findings of `before`, by index, that cannot be called resolved: their
+/// component is still in the later CBOM, which does not say where, and it is
+/// not of another algorithm now.
+fn still_there(before: &Snapshot, after: &Snapshot) -> BTreeSet<usize> {
+    let mut now: HashMap<&[u8; 32], BTreeSet<Option<String>>> = HashMap::new();
+    for (_, (c, algorithm)) in in_components(after) {
+        now.entry(c).or_default().insert(algorithm);
+    }
+    let there = |(c, a): &InComponent| after.from_cbom.unplaced.contains(*c) && now.get(*c).is_none_or(|v| v.contains(a));
+    in_components(before).filter(|(_, of)| there(of)).map(|(i, _)| i).collect()
 }
 
 /// The identity of each finding and its number, by line, among those with
@@ -770,10 +828,6 @@ fn hidden_by_suppression(before: &Snapshot, after: &Snapshot, pairs: &Pairs) -> 
             g.before.push(i);
         }
     }
-    let digest = |s: &Snapshot, i: usize| match s.format {
-        InputFormat::AegisqJson => Some(evidence_digest(&s.findings[i].finding.evidence)),
-        InputFormat::Cbom => s.from_cbom.evidence.get(i).cloned().flatten(),
-    };
     for g in groups.values() {
         let split = |s: &Snapshot, v: &[usize]| -> (Vec<usize>, Vec<usize>) { v.iter().partition(|&&i| s.findings[i].is_active()) };
         let ((active_before, silent_before), (active_after, silent_after)) = (split(before, &g.before), split(after, &g.after));
@@ -822,6 +876,14 @@ fn hidden_by_suppression(before: &Snapshot, after: &Snapshot, pairs: &Pairs) -> 
         out.extend(order.iter().take(surplus.max(unfamiliar.min(changed))).map(|o| o.3));
     }
     (out, unclear)
+}
+
+/// The digest of the evidence of finding `i`, when the input has it.
+fn digest(s: &Snapshot, i: usize) -> Option<String> {
+    match s.format {
+        InputFormat::AegisqJson => Some(evidence_digest(&s.findings[i].finding.evidence)),
+        InputFormat::Cbom => s.from_cbom.evidence.get(i).cloned().flatten(),
+    }
 }
 
 /// What the two reports say of their assumptions, when it is not the same.
@@ -919,8 +981,9 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
         counts.insert(c.label().into(), 0);
     }
 
+    let mut unchanged_other_evidence = 0;
     for (i, a) in after.findings.iter().enumerate() {
-        let e = match pairs.of_after[i].map(|b| &before.findings[b]) {
+        let mut e = match pairs.of_after[i].map(|b| &before.findings[b]) {
             None if a.is_active() => entry(Change::New, a, None, Some(a)),
             None => entry(Change::Suppressed, a, None, Some(a)),
             Some(_) if hidden.contains(&i) => entry(Change::New, a, None, Some(a)),
@@ -932,14 +995,25 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
             },
         };
         *counts.entry(e.change.label().into()).or_default() += 1;
+        if e.change == Change::Unchanged {
+            let old = pairs.of_after[i].and_then(|b| digest(before, b));
+            e.other_evidence = old.zip(digest(after, i)).is_some_and(|(b, a)| b != a);
+            unchanged_other_evidence += usize::from(e.other_evidence);
+        }
         if e.change != Change::Unchanged || include_unchanged {
             entries.push(e);
         }
     }
     let mut unchecked: BTreeMap<&str, usize> = BTreeMap::new();
     let checked = Checked::by(after);
-    for (b, kept) in before.findings.iter().zip(&pairs.kept) {
+    let still_there = still_there(before, after);
+    let mut unplaced = 0;
+    for (i, (b, kept)) in before.findings.iter().zip(&pairs.kept).enumerate() {
         if !kept && b.is_active() {
+            if still_there.contains(&i) {
+                unplaced += 1;
+                continue;
+            }
             let path = b.finding.location.path.as_str();
             if !checked.shows_resolved(path) {
                 *unchecked.entry(path).or_default() += 1;
@@ -983,6 +1057,15 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
                 .into(),
         );
     }
+    let scope = |s: &'_ Snapshot| s.coverage.as_ref().and_then(|c| c.scope.clone());
+    if let (Some(b), Some(a), true) = (scope(before), scope(after), scope_reduced.is_empty()) {
+        if let Some(why) = a.unknown_target(&b) {
+            warnings.push(format!(
+                "Whether the later scan covers what the earlier one covered is not known: {why}. A finding shown as resolved, or one that \
+                 is not shown, may be in a part that was not scanned."
+            ));
+        }
+    }
     if after.coverage.is_none() && before.coverage.as_ref().is_some_and(|c| c.scope.is_some()) {
         warnings.push(
             "The later report does not say what its scan covered, and the earlier one does. A finding shown as resolved, or one that \
@@ -1005,6 +1088,12 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
         warnings.push(format!(
             "{unclear} finding(s) shown as in both reports stand beside suppressed ones of the same kind in the same file, and a CBOM of \
              an earlier AegisQ does not say enough to tell whether one of them is new."
+        ));
+    }
+    if unplaced > 0 {
+        warnings.push(format!(
+            "{unplaced} earlier finding(s) are not counted as resolved: the later CBOM still has their component (by its bom-ref) and does \
+             not say where it is."
         ));
     }
     if !unchecked.is_empty() {
@@ -1058,6 +1147,7 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
         after: side(after),
         counts,
         entries,
+        unchanged_other_evidence,
         warnings,
         best_effort,
         scope_reduced,
@@ -1137,6 +1227,16 @@ fn signed_lines(p: &SignedPair) -> Vec<String> {
     out
 }
 
+const OTHER_LINE: &str = "unchanged, but the line is another one";
+
+/// What an "unchanged" that is not the same line means (V8-4).
+fn other_lines(n: usize) -> String {
+    format!(
+        "{n} unchanged finding(s) have another line or value than before. The same algorithm in the same file counts as the \
+         same finding, so one use may have taken the place of another (--include-unchanged lists them in the text and JSON outputs)."
+    )
+}
+
 /// Terminal rendering.
 pub fn to_text(d: &Diff) -> String {
     let mut o = String::new();
@@ -1172,7 +1272,11 @@ pub fn to_text(d: &Diff) -> String {
         let _ = writeln!(o);
         let _ = writeln!(o, "  {:<12} {:<20} {:<34} LOCATION", "CHANGE", "PRIORITY", "ASSET");
         for e in &d.entries {
-            let status = if e.status_before.is_some() { format!("  ({})", status_movement(e)) } else { String::new() };
+            let status = match () {
+                _ if e.status_before.is_some() => format!("  ({})", status_movement(e)),
+                _ if e.other_evidence => format!("  ({OTHER_LINE})"),
+                _ => String::new(),
+            };
             let _ = writeln!(
                 o,
                 "  {:<12} {:<20} {:<34} {}{status}",
@@ -1182,6 +1286,9 @@ pub fn to_text(d: &Diff) -> String {
                 shown(&e.location)
             );
         }
+    }
+    if d.unchanged_other_evidence > 0 {
+        let _ = writeln!(o, "\n  {}", other_lines(d.unchanged_other_evidence));
     }
     if let Some(ai) = &d.ai {
         let _ = writeln!(o);
@@ -1284,6 +1391,9 @@ pub fn to_markdown(d: &Diff) -> String {
         }
         let _ = writeln!(o);
     }
+    if d.unchanged_other_evidence > 0 {
+        let _ = writeln!(o, "{}\n", markdown_text(&other_lines(d.unchanged_other_evidence)));
+    }
     if let Some(ai) = &d.ai {
         let _ = writeln!(o, "## AI assets (experimental, UNREVIEWED)\n");
         let _ = writeln!(
@@ -1321,6 +1431,7 @@ pub fn to_markdown(d: &Diff) -> String {
     let _ = writeln!(
         o,
         "- Findings are matched by path, detector, asset, algorithm and usage, not by line number, so moved code is not reported as changed. A renamed file appears as one resolved and one new finding.\n\
+         - *Unchanged* means that the file still has as many uses of the algorithm for the same purpose. Where one weak use was replaced by another one, the finding is unchanged as well, and `--fail-on-new` does not fail.\n\
          - *Resolved* means not detected by static analysis in the newer scan. It is evidence of progress, not proof that the cryptography is gone from production.\n\
          - Priorities are as assessed by each scan's own policy; `before → after` is shown where a priority or a status changed."
     );

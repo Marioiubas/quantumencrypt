@@ -302,8 +302,7 @@
       {
         "kind": "flow",
         "id": "uncategorised-to-internal-model",
-        "exercised": true,
-        "always_overridden": true
+        "exercised": true
       },
       {
         "kind": "flow",

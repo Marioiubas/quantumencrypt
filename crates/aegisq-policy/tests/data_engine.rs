@@ -971,6 +971,10 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts_waivers
             f.counters = zero_counters(); // limits never fire (AQ-03: absent counters would)
             f.transform_fails = false;
             f.unreachable.clear();
+            // Before the destinations are declared (V9-2).
+            if i % 10 == 0 {
+                f.as_of = date!(2026 - 11 - 20);
+            }
             for part in &mut f.parts {
                 part.detections.retain(|d| !format::CREDENTIAL_DETECTORS.contains(&d.detector.as_str()));
             }

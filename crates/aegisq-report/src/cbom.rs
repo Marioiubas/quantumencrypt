@@ -511,6 +511,11 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
         meta_props.push(prop("coverage.complete", c.complete));
         meta_props.push(prop("coverage.evidenceStatus", evidence_label(c.evidence_status)));
         meta_props.push(prop("coverage.scope", &c.scope.statement));
+        if let Some(t) = c.scope.target {
+            meta_props.push(prop("coverage.target", t.label()));
+            meta_props.extend(c.scope.target_path.iter().map(|p| prop("coverage.targetPath", p)));
+            meta_props.extend(c.scope.kms_exports.map(|n| prop("coverage.kmsExports", n)));
+        }
         meta_props.extend(c.incomplete_because().map(|r| prop("coverage.failure", r)));
         meta_props.extend(c.scope_exclusions.iter().map(|x| prop("coverage.scopeExclusion", &x.detail)));
         meta_props.extend(c.uncertainties.iter().map(|x| prop("coverage.uncertainty", &x.detail)));

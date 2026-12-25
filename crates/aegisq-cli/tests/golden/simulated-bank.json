@@ -2780,7 +2780,9 @@
         "ruby",
         "rust",
         "solidity"
-      ]
+      ],
+      "target": "directory",
+      "kms_exports": 0
     },
     "coverage_failures": [],
     "scope_exclusions": [

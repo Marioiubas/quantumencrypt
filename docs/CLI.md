@@ -268,6 +268,8 @@ Options:
       --allow-incomplete               Do not fail because the report is from an incomplete scan: for advisory runs. The output still says that the result is inconclusive
       --policy-sha256 <POLICY_SHA256>  Refuse to run (exit 2) unless the rule file's SHA-256 is this (64 hex digits)
       --trust-scanned-scopes           With --policy-sha256, also evaluate rules with a `scope` when the scopes come from an aegisq.toml in the scanned tree. Whoever can change that tree then decides what these rules match
+      --max-age <DAYS>                 Refuse (exit 2) a report that is older than this many days on the --as-of date (or today), by the time that the report itself gives
+      --subject <NAME>                 Refuse (exit 2) a report of another subject, as given to `scan --subject`
   -f, --format <FORMAT>                Output format [default: text] [possible values: text, json, sarif, markdown]
   -o, --output <OUTPUT>                Write the output to this file instead of stdout
   -h, --help                           Print help
@@ -330,7 +332,7 @@ Options:
       --reproducible
           Accepted for symmetry with `scan --reproducible`. Diff output holds no clock or random values, so it is always byte-identical for the same two reports
       --require-signed
-          Refuse (exit 2) unless both inputs carry a valid SSHSIG signature at <input>.sig from an --allowed-signers key of the --signer, the later input declares a later time than the earlier one, and both declare the same subject (experimental, UNREVIEWED). This does not show that the later input is the latest report: see --after-sha256 and --after-not-before
+          Refuse (exit 2) unless both inputs carry a valid SSHSIG signature at <input>.sig from an --allowed-signers key of the --signer, the later input declares a later time than the earlier one, and both declare the same subject (experimental, UNREVIEWED). This does not show that the later input is the latest report, or the earlier one the right baseline: see --before-sha256, --after-sha256 and --after-not-before
       --allowed-signers <ALLOWED_SIGNERS>
           OpenSSH allowed-signers file for --require-signed
       --signer <PRINCIPAL>
@@ -339,6 +341,8 @@ Options:
           With --require-signed, in place of --signer: the principal who must have signed the earlier input
       --after-signer <PRINCIPAL>
           With --require-signed, in place of --signer: the principal who must have signed the later input
+      --before-sha256 <HEX>
+          With --require-signed: the SHA-256 of the earlier input, from a source you trust (such as the record of the last accepted scan). Any other report is refused
       --after-sha256 <HEX>
           With --require-signed: the SHA-256 of the later input, from a source you trust (such as the job that wrote it). Any other report is refused
       --after-not-before <TIME>

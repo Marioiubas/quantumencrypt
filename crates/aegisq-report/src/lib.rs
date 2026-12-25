@@ -46,6 +46,7 @@ pub use json_in::json_error;
 
 use aegisq_core::untrusted::{json_document, safe_message, safe_text, safe_warning, MAX_MESSAGE};
 use aegisq_core::{AiAsset, QuantumStatus};
+use aegisq_policy::evidence::TargetKind;
 use aegisq_policy::{AssessedFinding, Policy, PolicyOrigin, Priority};
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -322,6 +323,17 @@ pub struct Scope {
     /// Source languages with rules; files in other languages are coverage
     /// failures.
     pub languages_with_rules: Vec<String>,
+    /// What the scan was started on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<TargetKind>,
+    /// Where a scanned directory or file is in its repository: the path from
+    /// the root of the repository, `.` for the root itself. Left out when it
+    /// is in none; never an absolute path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_path: Option<String>,
+    /// How many files `--kms-export` named, for a scan.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kms_exports: Option<usize>,
 }
 
 /// One kind of thing a scan did not analyse.

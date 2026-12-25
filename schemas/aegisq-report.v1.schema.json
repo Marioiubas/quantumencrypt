@@ -1020,6 +1020,15 @@
           "description": "`--include-vendored`: dependency and build directories are in scope.",
           "type": "boolean"
         },
+        "kms_exports": {
+          "description": "How many files `--kms-export` named, for a scan.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
         "languages_with_rules": {
           "description": "Source languages with rules; files in other languages are coverage\nfailures.",
           "type": "array",
@@ -1034,6 +1043,24 @@
         "syntax_analysis": {
           "description": "Syntax-aware analysis is on (no `--no-syntax`).",
           "type": "boolean"
+        },
+        "target": {
+          "description": "What the scan was started on.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TargetKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_path": {
+          "description": "Where a scanned directory or file is in its repository: the path from\nthe root of the repository, `.` for the root itself. Left out when it\nis in none; never an absolute path.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -1137,6 +1164,33 @@
         "action_required",
         "pq_safe",
         "suppressed"
+      ]
+    },
+    "TargetKind": {
+      "description": "What a scan was started on.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "directory",
+            "file"
+          ]
+        },
+        {
+          "description": "A container image (`--image`).",
+          "type": "string",
+          "const": "image"
+        },
+        {
+          "description": "Only the files named with `--kms-export`.",
+          "type": "string",
+          "const": "kms-exports"
+        },
+        {
+          "description": "The endpoints of an allow-list (`aegisq probe`).",
+          "type": "string",
+          "const": "endpoints"
+        }
       ]
     },
     "Usage": {

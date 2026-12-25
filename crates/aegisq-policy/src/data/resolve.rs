@@ -1487,7 +1487,7 @@ fn rerouted(
         if td.rank >= REROUTE {
             return None;
         }
-        let lapsed = from.lapsed(as_of) && kept_by_waiver(side.policy, fact, from, op, as_of, scope).is_none();
+        let lapsed = !from.in_force(as_of) && kept_by_waiver(side.policy, fact, from, op, as_of, scope).is_none();
         transforms.extend(carried(side, views, from, op, lapsed));
         transforms.extend(td.transforms);
         waivers.extend(used);
@@ -1515,7 +1515,8 @@ fn carried(side: &Side, views: &[Fact], from: &Destination, op: Operation, lapse
 }
 
 /// The destination waiver that keeps `d`'s lapsed declaration in force: the
-/// first in the file, which matters to the audit only.
+/// first in the file, which matters to the audit only. None keeps one that
+/// is not made yet (V9-2).
 fn kept_by_waiver<'a>(
     policy: &'a DataPolicy,
     f: &Fact,
@@ -1524,7 +1525,7 @@ fn kept_by_waiver<'a>(
     as_of: Date,
     scope: Option<ReferenceScope>,
 ) -> Option<&'a str> {
-    let sc = scope.filter(|_| waivable(policy, f.class))?;
+    let sc = scope.filter(|_| waivable(policy, f.class) && d.declared_on.0 <= as_of)?;
     let keeps = |w: &&format::Waiver| {
         w.loosens == format::Loosens::Destination
             && w.grant.destination.as_ref().is_some_and(|l| l.contains(&d.id))
@@ -1563,7 +1564,7 @@ fn decide_waived(
         _ => Vec::new(),
     };
     let kept = kept_by_waiver(policy, f, d, op, as_of, scope);
-    let dec = checker.decide_views(side, at, d, op, d.lapsed(as_of) && kept.is_none())?;
+    let dec = checker.decide_views(side, at, d, op, !d.in_force(as_of) && kept.is_none())?;
     let mut used = Vec::new();
     if let Some(id) = kept.filter(|_| d.lapsed(as_of)) {
         let applies = |fl: &&&Flow| {
@@ -1766,7 +1767,9 @@ impl Checker {
 
     /// Find facts `F` where `a` decides `change(F)` less restrictively than
     /// `b` decides `F`. `paired` compares the effective policy (`a`) with
-    /// the org (`b`), whose destinations may lapse later.
+    /// the org (`b`), whose destinations may lapse later. Before
+    /// `declared_on`, which a project cannot change, a declaration reads as
+    /// one that lapsed: the pair of both lapsed stands for that time too.
     fn search(&mut self, a: &Side, b: &Side, change: &Change, paired: bool) -> Result<Option<Violation>, ResolveError> {
         for dest in &a.policy.file.destination {
             let mut windows = vec![(false, false), (true, true)];

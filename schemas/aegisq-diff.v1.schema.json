@@ -44,6 +44,12 @@
       "type": "string",
       "const": "aegisq"
     },
+    "unchanged_other_evidence": {
+      "description": "How many of the unchanged findings have `other_evidence`; absent when\nnone has.",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
     "version": {
       "description": "Version of AegisQ that wrote the diff.",
       "type": "string"
@@ -120,6 +126,10 @@
         "location": {
           "description": "Location in the newer scan, or in the older one for resolved findings.",
           "type": "string"
+        },
+        "other_evidence": {
+          "description": "For an unchanged finding: its evidence is not what it was in the older\nscan. It may be another use of the same algorithm in the same file\nthat took the place of the old one.",
+          "type": "boolean"
         },
         "priority_after": {
           "anyOf": [

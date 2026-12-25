@@ -12,6 +12,8 @@ Options:
       --allow-incomplete               Do not fail because the report is from an incomplete scan: for advisory runs. The output still says that the result is inconclusive
       --policy-sha256 <POLICY_SHA256>  Refuse to run (exit 2) unless the rule file's SHA-256 is this (64 hex digits)
       --trust-scanned-scopes           With --policy-sha256, also evaluate rules with a `scope` when the scopes come from an aegisq.toml in the scanned tree. Whoever can change that tree then decides what these rules match
+      --max-age <DAYS>                 Refuse (exit 2) a report that is older than this many days on the --as-of date (or today), by the time that the report itself gives
+      --subject <NAME>                 Refuse (exit 2) a report of another subject, as given to `scan --subject`
   -f, --format <FORMAT>                Output format [default: text] [possible values: text, json, sarif, markdown]
   -o, --output <OUTPUT>                Write the output to this file instead of stdout
   -h, --help                           Print help

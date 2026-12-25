@@ -217,6 +217,34 @@ pub fn policy_origin(named: Option<&Path>, root: &Path) -> PolicyOrigin {
     }
 }
 
+/// Where `target` is in its repository, from the root: `.` for the root, and
+/// `None` in none. `aegisq diff` compares it, so that a later scan of a part
+/// does not read as a repair of the rest. Only the names below the root are
+/// in it: no home directory, and no user.
+pub fn path_in_repository(target: &Path) -> Option<String> {
+    let target = std::fs::canonicalize(target).ok()?;
+    let mut found = None;
+    for root in target.ancestors().filter(|p| p.parent().is_some()) {
+        let git = root.join(".git");
+        let Ok(kind) = std::fs::symlink_metadata(&git) else { continue };
+        found = Some(root);
+        // A submodule is part of the repository around it. (Its `.git` is a
+        // file, as that of a worktree is, which stands for itself.)
+        let submodule = kind.is_file() && read_capped(&git, 64 * 1024).is_ok_and(|b| String::from_utf8_lossy(&b).contains("/modules/"));
+        if !submodule {
+            break;
+        }
+    }
+    let root = found.filter(|r| *r != Path::new("/home") && *r != Path::new("/Users"))?;
+    let names: Option<Vec<&str>> = target.strip_prefix(root).ok()?.iter().map(|n| n.to_str()).collect();
+    let path = names?.join("/");
+    // Replacing a character could make two paths one.
+    if path.chars().count() > 4096 || path.chars().any(aegisq_core::untrusted::is_unsafe_char) {
+        return None;
+    }
+    Some(if path.is_empty() { ".".into() } else { path })
+}
+
 /// Native JSON reports larger than this are refused rather than parsed.
 /// CBOMs have their own, smaller cap ([`aegisq_report::cbom_in::MAX_CBOM_BYTES`]).
 pub const MAX_REPORT_BYTES: u64 = 256 * 1024 * 1024;
@@ -293,7 +321,9 @@ pub fn deprecation_warning(flag: &str, since: &str, instead: Option<&str>) -> St
 }
 
 /// Write `text` to standard output. When that fails, say so and end the
-/// process with exit status 2: a result nobody got is not a result.
+/// process with exit status 2: a result nobody got is not a result. A closed
+/// standard output is not noticed: the runtime opens `/dev/null` in its
+/// place, and that looks like a caller that wants no output (V5-5).
 pub fn to_stdout(text: &str) {
     use std::io::Write;
     let mut out = std::io::stdout().lock();

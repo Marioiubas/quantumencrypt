@@ -157,6 +157,36 @@ fn an_older_report_passes_only_with_a_note_or_is_refused() {
     }
 }
 
+/// V5-1: a report from before the fix, in the place of the baseline, hides
+/// that a finding is back. Every format says so, unless the baseline is named.
+#[test]
+fn an_older_baseline_passes_only_with_a_note_or_is_refused() {
+    let b = Bench::new();
+    b.scan("old.json", T0, MD5, &[]);
+    b.scan("fixed.json", T0 + DAY, CLEAN, &[]);
+    b.scan("now.json", T0 + 2 * DAY, MD5, &[]);
+    let (fixed, now) = (b.sha256("fixed.json"), b.sha256("now.json"));
+    let after = ["--after-sha256", &now, "--after-not-before", "2026-01-03T00:00:00Z", "--subject", "app"];
+    assert_eq!(b.diff("fixed.json", "now.json", &after).status.code(), Some(1), "the finding is back");
+    const NOTE: &str = "nothing shows that the earlier input is the baseline that is meant";
+    for format in ["text", "json", "markdown"] {
+        let out = b.diff("old.json", "now.json", &[&after[..], &["--format", format]].concat());
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        assert!(stdout(&out).contains(NOTE) && stderr(&out).contains(NOTE), "{format}: {}", stdout(&out));
+    }
+    let upper = fixed.to_uppercase();
+    for digest in [&fixed, &upper] {
+        let named = [&after[..], &["--before-sha256", digest]].concat();
+        assert_refused(&b.diff("old.json", "now.json", &named), "--before-sha256");
+        let out = b.diff("fixed.json", "now.json", &named);
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert!(!stdout(&out).contains(NOTE) && !stderr(&out).contains(NOTE), "{}", stderr(&out));
+    }
+    assert_refused(&b.diff("fixed.json", "now.json", &["--before-sha256", "12"]), "--before-sha256");
+    let out = aegisq(&["diff", &b.path("fixed.json"), &b.path("now.json"), "--before-sha256", &fixed]);
+    assert_eq!(out.status.code(), Some(2), "without --require-signed");
+}
+
 #[test]
 fn reports_in_the_wrong_order_are_never_compared() {
     let b = Bench::new();
@@ -276,6 +306,46 @@ fn a_signed_report_that_repeats_a_key_is_refused() {
     let out = b.diff("r0.json", "r1.json", &[]);
     assert_refused(&out, "--require-signed");
     assert!(stderr(&out).contains("repeat") && !stderr(&out).contains("secret-value"), "{}", stderr(&out));
+}
+
+/// V5-2, V5-3: another reader may ignore the case of keys. It must not find
+/// other findings, another subject or another time in what was signed.
+#[test]
+fn a_signed_report_with_a_key_in_another_case_is_refused() {
+    let b = Bench::new();
+    b.scan("r0.json", T0, CLEAN, &[]);
+    b.scan("r0.cbom.json", T0, CLEAN, &[]);
+    let verify = |name: &str| aegisq(&["verify", &b.path(name), "--allowed-signers", &b.path("signers"), "--signer", WHO]);
+    let cases = [
+        ("r1.json", "{\"Findings\": [],"),
+        ("r1.json", "{\"x\": {\"Generated\": 1},"),
+        ("r1.json", "{\"\u{17f}ubject\": \"other\","),
+        ("r1.json", "{\"findings\": [],"),
+        ("r1.cbom.json", "{\"properties\": [{\"Name\": \"x\"}],"),
+        ("r1.cbom.json", "{\"annotations\": [{\"a\": 1, \"A\": 1}],"),
+    ];
+    for (name, start) in cases {
+        b.scan(name, T0 + DAY, CLEAN, &[]);
+        let before = name.replace('1', "0");
+        assert_eq!(b.diff(&before, name, &[]).status.code(), Some(0));
+        assert_eq!(verify(name).status.code(), Some(0));
+        let text = std::fs::read_to_string(b.at(name)).unwrap();
+        std::fs::write(b.at(name), text.replacen('{', start, 1)).unwrap();
+        b.sign(name);
+        assert_refused(&b.diff(&before, name, &[]), "readers may disagree");
+        let out = verify(name);
+        assert_eq!(out.status.code(), Some(1), "{start}: {}", stdout(&out));
+        assert!(stderr(&out).contains("readers may disagree") && !stdout(&out).contains("verified:"), "{start}: {}", stderr(&out));
+    }
+    // What is no JSON has no keys, and JSON of another format has its own.
+    for (name, text, code) in
+        [("t.txt", "a table\n", 0), ("s.sarif", "{\"runs\": [{\"Subject\": 1}]}", 0), ("deep.json", &"[".repeat(500), 1)]
+    {
+        std::fs::write(b.at(name), text).unwrap();
+        b.sign(name);
+        assert_eq!(verify(name).status.code(), Some(code), "{name}");
+    }
+    assert!(stderr(&verify("deep.json")).contains("nested too deeply"));
 }
 
 /// C2b-10: a pipe in the place of the signature made the check wait for ever.

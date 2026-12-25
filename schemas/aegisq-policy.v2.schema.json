@@ -395,7 +395,7 @@
     },
     "Destination": {
       "additionalProperties": false,
-      "description": "A declared destination. Contractual attributes are operator-declared,\nnever verified, and lapse after `review_by`.",
+      "description": "A declared destination. Contractual attributes are operator-declared,\nnever verified, and count from `declared_on` to `review_by`.",
       "properties": {
         "api": {
           "$ref": "#/$defs/DestinationApi",
@@ -415,7 +415,7 @@
         },
         "declared_on": {
           "$ref": "#/$defs/PolicyDate",
-          "description": "When they were declared."
+          "description": "When they were declared: before this date retention, training_use and jurisdictions read as unknown."
         },
         "deployments": {
           "default": null,
@@ -478,7 +478,7 @@
         },
         "review_by": {
           "$ref": "#/$defs/PolicyDate",
-          "description": "After this date the declaration lapses: retention and training_use read as unknown."
+          "description": "After this date the declaration lapses: retention, training_use and jurisdictions read as unknown."
         },
         "tee": {
           "$ref": "#/$defs/TeeRequirement",

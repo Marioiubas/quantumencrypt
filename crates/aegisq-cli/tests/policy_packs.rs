@@ -335,6 +335,55 @@ fn the_nist_pack_does_not_call_a_key_pending_that_is_disallowed_today() {
 }
 
 /// PACKb-3, PACKb-4: what the reader of an output or a header has to know.
+/// V11-5: a CBOM of another tool does not say what a key is for.
+#[test]
+fn the_nist_pack_does_not_pass_a_weak_key_of_unknown_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let cbom = dir.path().join("cbom.json");
+    let of_cbom = |component: Value| {
+        let doc = serde_json::json!({"bomFormat": "CycloneDX", "specVersion": "1.6", "components": component});
+        std::fs::write(&cbom, doc.to_string()).unwrap();
+        let args = ["policy", "check", "--policy", NIST, cbom.to_str().unwrap(), "--as-of", "2026-12-25", "--fail-on", "high", "--format"];
+        let out = aegisq(&[&args[..], &["json"]].concat());
+        let doc: Value = serde_json::from_slice(&out.stdout).expect("policy check JSON");
+        (out.status.code(), states(&doc))
+    };
+    let named = |name: &str| {
+        of_cbom(
+            serde_json::json!([{"type": "cryptographic-asset", "bom-ref": "a", "name": name, "cryptoProperties": {"assetType": "algorithm"}}]),
+        )
+    };
+    for name in ["RSA-1024", "DH-1024", "FFDH-1024", "ECDH-P192", "P-192", "DSA-1024", "DSA-768", "dsa1024", "DSA_1024"] {
+        let (code, found) = named(name);
+        assert!(code == Some(1) && found.iter().any(|(r, s)| r.starts_with("nist-sp800-131a") && s == "violation"), "{name}: {found:?}");
+    }
+    for name in ["RSA-2048", "DH-2048", "FFDH-3072", "ECDH-P256", "P-256", "DSA-2048", "DSA-3072", "DSA"] {
+        let (code, found) = named(name);
+        assert!(code == Some(0) && !found.is_empty() && found.iter().all(|(_, s)| s == "pending"), "{name}: {found:?}");
+    }
+    // The size of the key, where the name does not say it.
+    let key = |size: u32| {
+        let material = serde_json::json!({"type": "public-key", "algorithmRef": "a", "size": size});
+        let properties = serde_json::json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": material});
+        of_cbom(serde_json::json!([
+            {"type": "cryptographic-asset", "bom-ref": "a", "name": "DSA", "cryptoProperties": {"assetType": "algorithm"}},
+            {"type": "cryptographic-asset", "bom-ref": "k", "name": "k", "cryptoProperties": properties},
+        ]))
+    };
+    assert_eq!((key(1024).0, key(2048).0), (Some(1), Some(0)));
+}
+
+#[test]
+fn the_nist_pack_names_the_weak_ciphers_it_does_not_match() {
+    let header = std::fs::read_to_string(repo().join(NIST)).unwrap().replace("\n#", "");
+    let left_out = &header[header.find("Left out on purpose").unwrap()..];
+    assert!(left_out.contains("3DES, DES, RC4 and MD5: no rule of this pack matches them"));
+    // When a rule does, the header has to change.
+    let weak = "import hashlib\nh = hashlib.md5(x)\nc = DES3.new(k)\nd = DES.new(k)\ne = ARC4.new(k)\n";
+    let found = check_project(NIST, "2040-01-01", &[("a.py", weak)]);
+    assert!(found.is_empty(), "{found:?}");
+}
+
 #[test]
 fn every_pack_says_that_pending_is_not_allowed_and_that_tls_1_2_passes() {
     for pack in PACKS {
@@ -499,4 +548,31 @@ fn the_cnsa_pack_dates_rsa_encryption_with_key_establishment() {
     let oaep = "class C { void c() { Cipher.getInstance(\"RSA/ECB/OAEPWithSHA-384AndMGF1Padding\"); } }\n";
     let found = check_project(CNSA, "2031-01-01", &[("C.java", oaep)]);
     assert!(found.contains(&("cnsa2-quantum-vulnerable-key-establishment".into(), "violation".into())), "{found:?}");
+}
+
+/// A hint says that a rule is probably mistaken: the rules shipped here are
+/// not, whatever the report holds.
+#[test]
+fn no_example_pack_gets_a_hint_about_its_own_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let cbom = dir.path().join("cbom.json");
+    std::fs::write(
+        &cbom,
+        r#"{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"cryptographic-asset","bom-ref":"a","name":"AES-256-GCM"}]}"#,
+    )
+    .unwrap();
+    let mut packs = 0;
+    for pack in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/policies")).unwrap() {
+        let pack = pack.unwrap().path();
+        if pack.extension().is_none_or(|e| e != "toml") {
+            continue;
+        }
+        packs += 1;
+        let out =
+            aegisq(&["policy", "check", "--policy", pack.to_str().unwrap(), cbom.to_str().unwrap(), "--as-of", "2026-12-25", "-f", "json"]);
+        let doc: Value = serde_json::from_slice(&out.stdout).expect("policy check JSON");
+        let hints: Vec<&Value> = doc["unmatched_rules"].as_array().unwrap().iter().filter(|r| !r["hint"].is_null()).collect();
+        assert!(hints.is_empty(), "{}: {hints:?}", pack.display());
+    }
+    assert!(packs >= 3, "{packs}");
 }

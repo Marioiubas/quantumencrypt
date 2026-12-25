@@ -90,10 +90,10 @@ pub struct DestinationStatus {
     /// True when the lint date is after `review_by`.
     pub lapsed: bool,
     pub declared_retention: String,
-    /// `unknown` once the declaration lapsed.
+    /// `unknown` once the declaration lapsed, and before it is made.
     pub retention: String,
     pub declared_training_use: String,
-    /// `unknown` once the declaration lapsed.
+    /// `unknown` once the declaration lapsed, and before it is made.
     pub training_use: String,
 }
 
@@ -512,7 +512,7 @@ fn flows(cx: &mut Ctx, p: &DataPolicy) {
                         "require-never-met",
                         &loc,
                         format!(
-                            "no destination it matches meets its require on {} (lapsed declarations read as unknown), so it only denies",
+                            "no destination it matches meets its require on {} (a declaration that lapsed, or is not made yet, reads as unknown), so it only denies",
                             format_date(cx.as_of)
                         ),
                     );
@@ -690,7 +690,7 @@ fn destination_status(cx: &mut Ctx, d: &Destination) -> DestinationStatus {
             "declaration-lapsed",
             &loc,
             format!(
-                "review_by {} has passed: retention and training_use read as unknown, so rules that require them stop allowing it",
+                "review_by {} has passed: retention, training_use and jurisdictions read as unknown, so rules that require them stop allowing it",
                 format_date(d.review_by.0)
             ),
         );
@@ -702,7 +702,11 @@ fn destination_status(cx: &mut Ctx, d: &Destination) -> DestinationStatus {
             Severity::Warning,
             "declared-in-the-future",
             &loc,
-            format!("declared_on {} is after the date of this check: nobody has declared this yet", format_date(d.declared_on.0)),
+            format!(
+                "declared_on {} is after the date of this check: nobody has declared this yet, so until then retention, training_use \
+                 and jurisdictions read as unknown",
+                format_date(d.declared_on.0)
+            ),
         );
     }
     // An `xn--` name is exact, but it may look like another one to a reader.
@@ -725,7 +729,7 @@ fn destination_status(cx: &mut Ctx, d: &Destination) -> DestinationStatus {
     }
     let retention = d.effective_retention(cx.as_of);
     let training = d.effective_training_use(cx.as_of);
-    debug_assert!(!d.lapsed(cx.as_of) || (retention == Retention::Unknown && training == TrainingUse::Unknown));
+    debug_assert!(d.in_force(cx.as_of) || (retention == Retention::Unknown && training == TrainingUse::Unknown));
     DestinationStatus {
         id: d.id.clone(),
         declared_by: d.declared_by.clone(),

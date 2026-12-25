@@ -51,8 +51,9 @@ pub const REPORT_VERSION: u32 = 1;
 pub const MAX_BASELINE_BYTES: usize = 16 * 1024 * 1024;
 /// Most cases in one run.
 pub const MAX_RUN_CASES: usize = 65_536;
-/// Most work in one run, in the steps of [`Engine::evaluate_within`]: under a
-/// minute for the slowest input found, on a machine busy with other work.
+/// Most work in one run, in the steps of [`Engine::evaluate_within`]: about a
+/// minute and a half for the slowest input found (9 ns a step, many flows with
+/// a transform) and half a minute for others.
 pub const MAX_RUN_STEPS: u64 = 10_000_000_000;
 /// Most ids (rules, waivers, categories, and the flows and categories of
 /// obligations) that the decisions of one run record together. Every flow
@@ -172,9 +173,11 @@ pub struct CoverageItem {
     pub id: String,
     /// Some case met it: for a flow, a case that it matched.
     pub exercised: bool,
-    /// A flow that matched and decided nothing in any case: another rule was
-    /// always the more restrictive, and no transform of it was required. No
-    /// case shows what it says.
+    /// A flow that matched and decided nothing in any case: what was decided
+    /// was always another outcome than it asks for, by a rule, a limit or a
+    /// built-in invariant that is more restrictive, and no transform of it
+    /// was required. No case shows what it says. Of several flows that ask
+    /// for the same outcome, none is overridden by another (V9-4).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub always_overridden: bool,
 }
@@ -720,8 +723,9 @@ pub fn run(r: Run) -> Result<TestReport, ReplayError> {
 
     let mut cases = Vec::with_capacity(total);
     let mut exercised = Exercised::default();
-    // The flows that decided a case: named as the deciding rule, or with a
-    // transform that the decision requires.
+    // The flows with a transform that a decision requires, or that take the
+    // request elsewhere in place of a deny; see [`Exercised::decided`] for
+    // the others.
     let mut deciding: BTreeSet<String> = BTreeSet::new();
     let engine = Engine::new(p);
     let (mut steps, mut recorded_ids) = (MAX_RUN_STEPS, 0usize);
@@ -738,7 +742,8 @@ pub fn run(r: Run) -> Result<TestReport, ReplayError> {
                 return Err(ReplayError::TooMuchRecorded { fixture: name.clone(), case: c.id.clone() });
             }
             let required = d.obligations.iter().chain(d.would_be_effects.iter().flat_map(|e| &e.obligations));
-            for id in std::iter::once(d.rule()).chain(required.flat_map(|o| &o.flows).map(String::as_str)) {
+            let instead = (d.outcome == Outcome::Reroute && d.would_be == Outcome::Deny).then(|| d.rule());
+            for id in instead.into_iter().chain(required.flat_map(|o| &o.flows).map(String::as_str)) {
                 if !deciding.contains(id) {
                     deciding.insert(id.to_string());
                 }
@@ -760,7 +765,7 @@ pub fn run(r: Run) -> Result<TestReport, ReplayError> {
     let mut items = Vec::new();
     let mut add = |kind: Kind, id: &str| {
         let met = exercised.contains(kind, id);
-        let always_overridden = kind == Kind::Flow && met && !deciding.contains(id);
+        let always_overridden = kind == Kind::Flow && met && !exercised.decided(id) && !deciding.contains(id);
         items.push(CoverageItem { kind: kind.label(), id: id.to_string(), exercised: met, always_overridden });
     };
     for f in &p.file.flow {

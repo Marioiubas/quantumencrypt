@@ -82,7 +82,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
@@ -105,9 +105,11 @@ pub const MAX_ENTRIES: usize = 500_000;
 /// At most this many bytes of text in all entries together: each is written
 /// out with its rule's description and its finding.
 pub const MAX_ENTRY_BYTES: usize = 256 * 1024 * 1024;
-/// At most this many steps of matching in one evaluation (see [`Looks`]):
-/// under a minute at the slowest patterns found, on a busy machine (U9b-4). It is a count,
-/// not a time, so what is refused does not depend on the machine.
+/// At most this many steps of matching in one evaluation (see [`Looks`]). A
+/// step is about 5 ns for ordinary patterns, and up to 10 ns for the slowest
+/// found (a release build, measured), so this is one minute or two at most.
+/// It is a count, not a time, so what is refused does not depend on the
+/// machine.
 pub const MAX_STEPS: u64 = 10_000_000_000;
 /// The built-in rule that makes every private-key finding a violation.
 pub const PRIVATE_KEY_RULE_ID: &str = "aegisq.private-key";
@@ -465,6 +467,10 @@ pub struct Rule {
     pub verified_by: Option<String>,
     /// The patterns of `match.algorithm`.
     algorithm: Vec<String>,
+    /// Deny rules: what the names in `match.algorithm` are in AegisQ's own
+    /// spelling (`SHA-1` for `SHA1`), in lower case. A finding of all the
+    /// names of one entry is one the rule names.
+    readings: Vec<Vec<String>>,
     criteria: Criteria,
 }
 
@@ -491,23 +497,37 @@ struct Criteria {
 struct Patterns {
     /// Those that `globset` looks up in a table.
     plain: GlobSet,
-    /// Those it runs as regular expressions, which takes time in the product
-    /// of the patterns and the text.
+    /// Those it runs as regular expressions.
     open: GlobSet,
-    /// The characters of the patterns in `open`.
-    expression: u64,
+    /// The steps `open` takes for each byte of a text ([`rate`]).
+    rate: u64,
     /// What a text starts with that one of `open` matches: `src/a/` for
     /// `src/a/*.py`. A rule file for a large tree has a rule or more for each
     /// directory, and most paths are in another one.
     heads: Vec<String>,
+    /// The same for `plain`: `src/a/` for `src/a/**`.
+    plain_heads: Vec<String>,
 }
 
 impl Patterns {
-    /// Whether one of `open` can match `text`. A backslash is a separator to
-    /// `globset` on some systems.
-    fn may_match(&self, text: &str) -> bool {
-        self.heads.iter().any(|h| text.starts_with(h.as_str())) || (!self.heads.is_empty() && text.contains('\\'))
+    /// The steps of a look at `plain`. The search for what a text starts with
+    /// is the slow part of it (measured: 1.6 us, and 0.1 us for the rest). It
+    /// runs for a text that has none of `plain_heads` only beside a pattern
+    /// such as `*.rs`, which has to be tried on every text.
+    fn table_steps(&self) -> u64 {
+        let any = |empty: bool| self.plain_heads.iter().any(|h| h.is_empty() == empty);
+        if any(true) && any(false) {
+            300
+        } else {
+            LOOK_STEPS
+        }
     }
+}
+
+/// Whether a pattern that starts with one of `heads` can match `text`. A
+/// backslash is a separator to `globset` on some systems.
+fn may_match(heads: &[String], text: &str) -> bool {
+    heads.iter().any(|h| text.starts_with(h.as_str())) || (!heads.is_empty() && text.contains('\\'))
 }
 
 /// Whether `globset` looks `pattern` up in a table: exact text with at most
@@ -517,6 +537,48 @@ fn is_plain(pattern: &str) -> bool {
     let front = pattern.strip_prefix("**/").or_else(|| pattern.strip_prefix('*'));
     let back = pattern.strip_suffix("/**").or_else(|| pattern.strip_suffix('*'));
     [Some(pattern), front, back].into_iter().flatten().any(|rest| !open(rest))
+}
+
+/// The steps that `patterns`, run together as one regular expression, take
+/// for each byte of a text.
+///
+/// The engine builds a table of states as it goes, and then takes one look-up
+/// for each byte. That fails when there is too much to remember: which of the
+/// texts before a `*` inside a pattern have been seen, and where a `?` or a
+/// class after a `*` began. Then it follows every place of every pattern at
+/// each byte. Measured with globset 0.4 (V11-6): 7 ns a byte for one pattern
+/// such as `**/vendor/*.rs`, 20 for four of them, and 1 to 9 for each byte and
+/// character of the patterns once the table fails, with 600 more for `?`.
+fn rate(patterns: &[&str]) -> u64 {
+    let characters: u64 = patterns.iter().map(|p| p.len() as u64).sum();
+    let (mut memory, mut single) = (0, false);
+    for p in patterns {
+        let mut star = false;
+        let inner = p.trim_matches('*');
+        star |= inner.len() < p.len() && p.starts_with('*');
+        let mut last = ' ';
+        for c in inner.chars() {
+            match c {
+                '*' => {
+                    memory += u64::from(last != '*');
+                    star = true;
+                }
+                '?' | '[' if star => {
+                    memory += 1;
+                    single = true;
+                }
+                _ => {}
+            }
+            last = c;
+        }
+    }
+    if memory <= 10 {
+        patterns.len() as u64 + 1
+    } else if single {
+        100 + 2 * characters
+    } else {
+        characters
+    }
 }
 
 /// Which key of a rule a pattern belongs to.
@@ -542,15 +604,23 @@ struct Looks<'a> {
     /// The answers for names, of which there are few. Those after the first
     /// [`MAX_REMEMBERED`] are matched, and counted, each time.
     names: HashMap<(Key, &'a str), Vec<Option<bool>>>,
+    /// The answers for the algorithms of a finding ([`Subjects`]), which most
+    /// findings share with others. Limited like `names`.
+    subjects: HashMap<usize, Vec<Option<bool>>>,
 }
 
 const MAX_REMEMBERED: usize = 4096;
 /// The steps of a rule that looks at a finding, patterns aside.
 const RULE_STEPS: u64 = 10;
+/// The steps of a look at a text, however short it is, and of one that is
+/// remembered.
+const LOOK_STEPS: u64 = 50;
+const HEAD_STEPS: u64 = 5;
+const REMEMBERED_STEPS: u64 = 10;
 
 impl<'a> Looks<'a> {
     fn new(rules: usize) -> Self {
-        Looks { rules, limit: MAX_STEPS, steps: 0, path: ("", vec![None; rules]), names: HashMap::new() }
+        Looks { rules, limit: MAX_STEPS, steps: 0, path: ("", vec![None; rules]), names: HashMap::new(), subjects: HashMap::new() }
     }
 
     fn over(&self) -> bool {
@@ -565,10 +635,12 @@ impl<'a> Looks<'a> {
 
     fn look(&mut self, p: &Patterns, text: &str) -> bool {
         let n = text.len() as u64 + 1;
-        if !self.step(n + p.heads.len() as u64) {
+        // The starts are compared first, which for most of them is one look.
+        if !self.step(HEAD_STEPS + n / 8 + (p.heads.len() + p.plain_heads.len()) as u64) {
             return false;
         }
-        p.plain.is_match(text) || (p.may_match(text) && self.step(n.saturating_mul(p.expression)) && p.open.is_match(text))
+        (may_match(&p.plain_heads, text) && self.step(p.table_steps() + n) && p.plain.is_match(text))
+            || (may_match(&p.heads, text) && self.step(LOOK_STEPS + n.saturating_mul(p.rate)) && p.open.is_match(text))
     }
 
     fn path(&mut self, rule: usize, p: &Patterns, path: &'a str) -> bool {
@@ -585,6 +657,9 @@ impl<'a> Looks<'a> {
     }
 
     fn name(&mut self, rule: usize, key: Key, p: &Patterns, name: &'a str) -> bool {
+        if !self.step(REMEMBERED_STEPS) {
+            return false;
+        }
         if let Some(known) = self.names.get(&(key, name)).and_then(|answers| answers[rule]) {
             return known;
         }
@@ -593,6 +668,16 @@ impl<'a> Looks<'a> {
             self.names.entry((key, name)).or_insert_with(|| vec![None; self.rules])[rule] = Some(answer);
         }
         answer
+    }
+
+    fn subject(&self, rule: usize, subject: &Subject) -> Option<bool> {
+        self.subjects.get(&subject.id).and_then(|answers| answers[rule])
+    }
+
+    fn remember(&mut self, rule: usize, subject: &Subject, answer: bool) {
+        if self.subjects.len() < MAX_REMEMBERED || self.subjects.contains_key(&subject.id) {
+            self.subjects.entry(subject.id).or_insert_with(|| vec![None; self.rules])[rule] = Some(answer);
+        }
     }
 }
 
@@ -694,15 +779,77 @@ impl<'a> Parts<'a> {
         }
         all
     }
+}
 
-    /// The parts of each algorithm of `f`, with the name the report has.
-    fn named(&self, f: &'a AssessedFinding) -> impl Iterator<Item = (&'a str, &[Part])> {
-        let own = algorithms(f).into_iter().map(|a| (a.name.as_str(), Some(a.family), a.oid.as_deref()));
-        own.chain(offered(f).iter().map(|n| (n.as_str(), None, None))).filter_map(|key| Some((key.0, self.0.get(&key)?.as_slice())))
+/// The names of a finding's algorithms, and of what it offers.
+fn names_of(f: &AssessedFinding) -> Vec<Named<'_>> {
+    let own = algorithms(f).into_iter().map(|a| (a.name.as_str(), Some(a.family), a.oid.as_deref()));
+    own.chain(offered(f).iter().map(|n| (n.as_str(), None, None))).collect()
+}
+
+/// All that a rule can look at in the algorithms of a finding. The findings
+/// of one report have few of these, and each rule answers once for each.
+struct Subject<'a> {
+    id: usize,
+    /// The algorithms, as the report has them.
+    own: Vec<(Family, &'a str)>,
+    /// Each name of the report, with what is recognised in it.
+    parts: Vec<(&'a str, &'a [Part])>,
+    /// Every algorithm of `own` and `parts`, once.
+    every: Vec<(Family, &'a str)>,
+    /// The families of every name in `every`, by the name in lower case.
+    families: HashMap<String, Vec<Family>>,
+}
+
+impl<'a> Subject<'a> {
+    fn new(id: usize, names: &[Named<'a>], parts: &'a Parts<'a>) -> Self {
+        let own: Vec<_> = names.iter().filter_map(|(name, family, _)| Some(((*family)?, *name))).collect();
+        let parts: Vec<_> = names.iter().filter_map(|key| Some((key.0, parts.0.get(key)?.as_slice()))).collect();
+        let recognised = parts.iter().flat_map(|(_, parts)| *parts).map(|p| (p.family, p.name.as_str()));
+        let (mut every, mut families) = (Vec::new(), HashMap::<String, Vec<Family>>::new());
+        for (family, name) in own.iter().copied().chain(recognised) {
+            let of_name = families.entry(name.to_ascii_lowercase()).or_default();
+            if !of_name.contains(&family) {
+                of_name.push(family);
+                every.push((family, name));
+            }
+        }
+        Subject { id, own, parts, every, families }
     }
 
-    fn get(&self, f: &'a AssessedFinding) -> impl Iterator<Item = &Part> {
-        self.named(f).flat_map(|(_, parts)| parts)
+    /// What is recognised beside the names of the report.
+    fn recognised(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.parts.iter().flat_map(|(_, parts)| *parts).map(|p| p.name.clone()).collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+}
+
+/// The [`Subject`]s of a report, each once.
+struct Subjects<'a> {
+    parts: &'a Parts<'a>,
+    ids: HashMap<Vec<Named<'a>>, usize>,
+    list: Vec<Subject<'a>>,
+}
+
+impl<'a> Subjects<'a> {
+    fn new(parts: &'a Parts<'a>) -> Self {
+        Subjects { parts, ids: HashMap::new(), list: Vec::new() }
+    }
+
+    fn of(&mut self, f: &'a AssessedFinding) -> &Subject<'a> {
+        let names = names_of(f);
+        let id = match self.ids.get(&names) {
+            Some(id) => *id,
+            None => {
+                let id = self.list.len();
+                self.list.push(Subject::new(id, &names, self.parts));
+                self.ids.insert(names, id);
+                id
+            }
+        };
+        &self.list[id]
     }
 }
 
@@ -740,43 +887,74 @@ impl Rule {
     /// matches AI assets never matches a cryptographic finding.
     pub fn matches(&self, f: &AssessedFinding) -> bool {
         let parts = Parts::of([f]);
-        self.selects(0, f, &parts, &mut Looks::new(1))
+        let mut subjects = Subjects::new(&parts);
+        self.selects(0, f, subjects.of(f), &mut Looks::new(1))
     }
 
     /// [`Rule::matches`] for the rule at `index` of its file.
-    fn selects<'a>(&self, index: usize, f: &'a AssessedFinding, parts: &'a Parts<'a>, looks: &mut Looks<'a>) -> bool {
-        let c = &self.criteria;
-        self.selects_place(index, f, looks)
-            && (c.family.is_empty() && c.algorithm.is_none()
-                || self.names_algorithm(index, f, looks)
-                || parts.get(f).any(|p| self.names(index, p.family, &p.name, looks)))
+    fn selects<'a>(&self, index: usize, f: &'a AssessedFinding, subject: &Subject<'a>, looks: &mut Looks<'a>) -> bool {
+        self.selects_place(index, f, looks) && self.answer(index, subject, looks, Rule::names_one)
     }
 
-    /// Whether this waive rule exempts `f`: it names one of the algorithms as
-    /// the report has it, and also everything else that is recognised in
-    /// their names and OIDs. A waiver for RSA, or for `*RSA*`, is none for the
-    /// SHA-1 in `SHA1withRSA`; one that gives that name in full is.
-    fn waives<'a>(&self, index: usize, f: &'a AssessedFinding, parts: &'a Parts<'a>, looks: &mut Looks<'a>) -> bool {
-        let c = &self.criteria;
-        self.selects_place(index, f, looks)
-            && (c.family.is_empty() && c.algorithm.is_none()
-                || self.names_algorithm(index, f, looks)
-                    && parts.named(f).all(|(name, parts)| {
-                        let in_full = || self.algorithm.iter().any(|n| n == name);
-                        parts.iter().all(|p| p.spelling || self.names(index, p.family, &p.name, looks) || (p.by_name && in_full()))
-                    }))
+    /// Whether this waive rule exempts `f`: it names every algorithm that the
+    /// report has for it, and also everything else that is recognised in
+    /// their names and OIDs. A waiver for ECDSA is none for the RSA-1024 key
+    /// of a certificate that ECDSA signs, and one for RSA, or for `*RSA*`, is
+    /// none for the SHA-1 in `SHA1withRSA`; one that gives that name in full
+    /// is.
+    fn waives<'a>(&self, index: usize, f: &'a AssessedFinding, subject: &Subject<'a>, looks: &mut Looks<'a>) -> bool {
+        self.selects_place(index, f, looks) && self.answer(index, subject, looks, Rule::names_all)
+    }
+
+    /// `question` of the algorithms, asked once for each subject. A rule has
+    /// one question only: [`Rule::selects`] or [`Rule::waives`].
+    fn answer<'a>(
+        &self,
+        index: usize,
+        subject: &Subject<'a>,
+        looks: &mut Looks<'a>,
+        question: fn(&Rule, usize, &Subject<'a>, &mut Looks<'a>) -> bool,
+    ) -> bool {
+        if self.criteria.family.is_empty() && self.criteria.algorithm.is_none() {
+            return true;
+        }
+        if let Some(known) = looks.subject(index, subject) {
+            return known;
+        }
+        let answer = question(self, index, subject, looks);
+        looks.remember(index, subject, answer);
+        answer
+    }
+
+    /// Whether the rule names one of the algorithms, or of what is recognised
+    /// in them.
+    fn names_one<'a>(&self, index: usize, subject: &Subject<'a>, looks: &mut Looks<'a>) -> bool {
+        let family = |f: &Family| self.criteria.family.is_empty() || self.criteria.family.contains(f);
+        subject.every.iter().any(|(f, name)| self.names(index, *f, name, looks))
+            || self.readings.iter().any(|names| {
+                looks.step(REMEMBERED_STEPS * names.len() as u64)
+                    && names.iter().all(|n| subject.families.contains_key(n))
+                    && names.iter().filter_map(|n| subject.families.get(n)).flatten().any(family)
+            })
+    }
+
+    /// Whether the rule names all of them.
+    fn names_all<'a>(&self, index: usize, subject: &Subject<'a>, looks: &mut Looks<'a>) -> bool {
+        !subject.own.is_empty()
+            && subject.own.iter().all(|(f, name)| self.names(index, *f, name, looks))
+            && subject.parts.iter().all(|(name, parts)| {
+                let in_full = looks.step(1 + self.algorithm.len() as u64) && self.algorithm.iter().any(|n| n == name);
+                parts.iter().all(|p| p.spelling || (p.by_name && in_full) || self.names(index, p.family, &p.name, looks))
+            })
     }
 
     /// Whether `family` and `algorithm` hold for an algorithm of this family
     /// and name.
     fn names<'a>(&self, index: usize, family: Family, name: &'a str, looks: &mut Looks<'a>) -> bool {
         let c = &self.criteria;
-        (c.family.is_empty() || c.family.contains(&family))
+        looks.step(1)
+            && (c.family.is_empty() || c.family.contains(&family))
             && c.algorithm.as_ref().is_none_or(|g| looks.name(index, Key::Algorithm, g, name))
-    }
-
-    fn names_algorithm<'a>(&self, index: usize, f: &'a AssessedFinding, looks: &mut Looks<'a>) -> bool {
-        algorithms(f).into_iter().any(|a| self.names(index, a.family, &a.name, looks))
     }
 
     /// Whether everything but `family` and `algorithm` selects `f`.
@@ -876,8 +1054,84 @@ impl Rule {
         if !self.criteria.family.is_empty() && !self.algorithm.is_empty() && self.algorithm.iter().all(excluded) {
             return Some("no algorithm named in match.algorithm is of a family in match.family, and a match needs both".into());
         }
-        None
+        // `dsa1[0-9]*` beside `dsa?1[0-9]*`: the other pattern has the name as
+        // AegisQ writes it, and this one is there for more.
+        let there: HashSet<String> =
+            self.algorithm.iter().flat_map(|p| pieces(p)).map(|p| p.trim_end_matches(['-', ' ', '/']).to_ascii_lowercase()).collect();
+        let covered = |p: &String| {
+            let mut names = pieces(p).flat_map(written_piece).peekable();
+            !is_name(p) && names.peek().is_some() && names.all(|n| there.contains(&n.to_ascii_lowercase()))
+        };
+        self.algorithm.iter().filter(|p| !covered(p)).find_map(|p| spelling_hint(p, self.action))
     }
+}
+
+/// Whether `pattern` is a name, without a character that is special in a
+/// glob.
+fn is_name(pattern: &str) -> bool {
+    !pattern.contains(['*', '?', '[', ']', '{', '}', '\\'])
+}
+
+/// What AegisQ writes for `name`: more than one name for `SHA1withRSA`, and
+/// none for what it does not recognise.
+fn written(name: &str) -> Vec<String> {
+    named(name).into_iter().filter(understood).map(|a| a.name).collect()
+}
+
+/// Whether every number in `name` is in `written` too. `SHA256withRSA` and
+/// `DSA-1024` are written `RSA` and `DSA`, which is less than they say.
+fn says_as_much(name: &str, written: &[String]) -> bool {
+    let numbers = |s: &str| -> Vec<String> { s.split(|c: char| !c.is_ascii_digit()).map(str::to_string).filter(|n| n.len() > 1).collect() };
+    let kept: Vec<String> = written.iter().flat_map(|w| numbers(w)).collect();
+    numbers(name).iter().all(|n| kept.contains(n))
+}
+
+/// The names of a deny rule in AegisQ's own spelling, where that is another
+/// one, in lower case. Not for a name that says more than AegisQ would write:
+/// a rule on `SHA256withRSA` is none on all of RSA. A waiver is never read in
+/// this way.
+fn readings(algorithm: &[String]) -> Vec<Vec<String>> {
+    let reading = |p: &String| {
+        let names = written(p);
+        let same = names.len() == 1 && names[0].eq_ignore_ascii_case(p);
+        (!names.is_empty() && !same && says_as_much(p, &names)).then(|| names.iter().map(|n| n.to_ascii_lowercase()).collect())
+    };
+    algorithm.iter().filter(|p| is_name(p)).filter_map(reading).collect()
+}
+
+/// The parts of a pattern between its special characters.
+fn pieces(pattern: &str) -> impl Iterator<Item = &str> {
+    pattern.split(['*', '?', '[', ']', '{', '}', '\\', ',']).filter(|p| p.len() > 1)
+}
+
+/// What AegisQ writes for a piece of a pattern.
+fn written_piece(piece: &str) -> Vec<String> {
+    written(piece.trim_matches(['-', ' ', '_', '/']))
+}
+
+/// The spelling AegisQ uses, for a pattern that names an algorithm in another
+/// one.
+fn spelling_hint(pattern: &str, action: Action) -> Option<String> {
+    let says = |names: &[String]| Some(format!("for a name in match.algorithm, AegisQ writes {}", names.join(" and ")));
+    if is_name(pattern) {
+        let names = written(pattern);
+        let same = names.iter().any(|n| n.eq_ignore_ascii_case(pattern));
+        // One that a deny rule matches in either spelling is no mistake.
+        let covered = action == Action::Deny && names.len() == 1 && says_as_much(pattern, &names);
+        return if names.is_empty() || same || covered { None } else { says(&names) };
+    }
+    pieces(pattern).find_map(|piece| {
+        let names = written_piece(piece);
+        // `RSA` in `RSA-????` is written so; `RSA_` is not.
+        let written_so = |n: &String| n.to_ascii_lowercase().contains(&piece.trim_end_matches(['-', '/', ' ']).to_ascii_lowercase());
+        if names.is_empty() || names.iter().any(written_so) {
+            None
+        } else if piece.contains('_') && names.iter().any(|n| n.eq_ignore_ascii_case(&piece.trim_matches('_').replace('_', "-"))) {
+            Some(format!("AegisQ writes '-', not '_', in the name of an algorithm ({})", names[0]))
+        } else {
+            says(&names)
+        }
+    })
 }
 
 /// A loaded, validated rule file.
@@ -952,25 +1206,26 @@ fn check_list<T>(what: &str, list: Option<Vec<T>>) -> Result<Vec<T>, RulesError>
 
 fn glob_set(what: &str, patterns: &[String], case_insensitive: bool) -> Result<Patterns, RulesError> {
     let (mut plain, mut open) = (GlobSetBuilder::new(), GlobSetBuilder::new());
-    let (mut expression, mut heads) = (0, Vec::new());
+    let (mut run, mut heads, mut plain_heads) = (Vec::new(), Vec::new(), Vec::new());
     for p in patterns {
         check_text(what, p, MAX_SHORT, false)?;
         if p.trim().is_empty() {
             return Err(invalid(format!("{what}: an empty pattern can match nothing")));
         }
         let g = GlobBuilder::new(p).case_insensitive(case_insensitive).build().map_err(|_| bad_glob(what))?;
+        let head = p.split(['*', '?', '[', ']', '{', '}', '\\']).next().unwrap_or_default();
         // Without regard to case, `globset` has no tables.
         if !case_insensitive && is_plain(p) {
             plain.add(g);
+            plain_heads.push(head.to_string());
             continue;
         }
-        expression += p.len() as u64;
+        run.push(p.as_str());
         open.add(g);
-        let head = p.split(['*', '?', '[', ']', '{', '}', '\\']).next().unwrap_or_default();
         heads.push(if case_insensitive { String::new() } else { head.to_string() });
     }
     let build = |b: GlobSetBuilder| b.build().map_err(|_| bad_glob(what));
-    Ok(Patterns { plain: build(plain)?, open: build(open)?, expression, heads })
+    Ok(Patterns { plain: build(plain)?, open: build(open)?, rate: rate(&run), heads, plain_heads })
 }
 
 /// An invalid glob, by key path only: `globset`'s message quotes the glob.
@@ -1208,6 +1463,7 @@ fn validate(index: usize, raw: RawRule) -> Result<Rule, RulesError> {
         retrieved: raw.retrieved.map(|d| d.0),
         quote: raw.quote,
         verified_by: raw.verified_by,
+        readings: if raw.action == Action::Deny { readings(&algorithm) } else { Vec::new() },
         algorithm,
         criteria,
     })
@@ -1442,10 +1698,7 @@ impl Evaluation {
     }
 }
 
-fn finding_ref(f: &AssessedFinding, parts: &Parts) -> FindingRef {
-    let mut recognised: Vec<String> = parts.get(f).map(|p| p.name.clone()).collect();
-    recognised.sort();
-    recognised.dedup();
+fn finding_ref(f: &AssessedFinding, recognised: Vec<String>) -> FindingRef {
     FindingRef {
         fingerprint: f.fingerprint.clone(),
         path: f.finding.location.path.clone(),
@@ -1584,6 +1837,16 @@ fn evaluate_all(
     ai_assets: Option<&[AiAsset]>,
     as_of: Date,
 ) -> Result<Evaluation, RulesError> {
+    evaluate_counted(rules, findings, ai_assets, as_of).map(|(result, _)| result)
+}
+
+/// The result, and the steps it took.
+fn evaluate_counted(
+    rules: &RuleSet,
+    findings: &[AssessedFinding],
+    ai_assets: Option<&[AiAsset]>,
+    as_of: Date,
+) -> Result<(Evaluation, u64), RulesError> {
     let of = |action: Action| -> Vec<Shared> {
         rules.rules.iter().enumerate().filter(|(_, r)| r.action == action).map(|(i, r)| Shared::new(i, r)).collect()
     };
@@ -1596,6 +1859,7 @@ fn evaluate_all(
     let mut matched = vec![false; rules.rules.len()];
     let mut entries = Entries::default();
     let parts = Parts::of(findings);
+    let mut subjects = Subjects::new(&parts);
     let mut looks = Looks::new(rules.rules.len());
     // By path, each of which is then matched once per rule. The entries are
     // sorted below; those that compare equal are of one path and keep the
@@ -1604,9 +1868,10 @@ fn evaluate_all(
     findings.sort_by_key(|f| f.finding.location.path.as_str());
     for f in findings {
         let private = is_private_key(f);
+        let subject = subjects.of(f);
         // Built once, when something matches.
         let mut shared: Option<Arc<FindingRef>> = None;
-        let mut finding = || shared.get_or_insert_with(|| Arc::new(finding_ref(f, &parts))).clone();
+        let mut finding = || shared.get_or_insert_with(|| Arc::new(finding_ref(f, subject.recognised()))).clone();
         if private {
             entries.push(Entry {
                 state: State::Violation,
@@ -1622,12 +1887,12 @@ fn evaluate_all(
         } else {
             for w in &waive {
                 if !matched[w.index] {
-                    matched[w.index] = w.rule.waives(w.index, f, &parts, &mut looks);
+                    matched[w.index] = w.rule.waives(w.index, f, subject, &mut looks);
                 }
             }
         }
         for rule in &deny {
-            if !rule.rule.selects(rule.index, f, &parts, &mut looks) {
+            if !rule.rule.selects(rule.index, f, subject, &mut looks) {
                 continue;
             }
             matched[rule.index] = true;
@@ -1642,7 +1907,7 @@ fn evaluate_all(
             } else if let Some(reason) = &f.finding.suppressed {
                 suppression_reason = Some(safe_field(reason, MAX_REASON).into());
                 State::Suppressed
-            } else if let Some(w) = waive.iter().filter(in_force).find(|w| w.rule.waives(w.index, f, &parts, &mut looks)) {
+            } else if let Some(w) = waive.iter().filter(in_force).find(|w| w.rule.waives(w.index, f, subject, &mut looks)) {
                 waived_by = Some(w.id.clone());
                 State::Waived
             } else {
@@ -1744,7 +2009,7 @@ fn evaluate_all(
             State::Suppressed => summary.suppressed += 1,
         }
     }
-    Ok(Evaluation { as_of: format_date(as_of), summary, entries, unmatched })
+    Ok((Evaluation { as_of: format_date(as_of), summary, entries, unmatched }, looks.steps))
 }
 
 // ---------------------------------------------------------------------------
@@ -1853,6 +2118,9 @@ impl PolicyCheck {
         }
         if report.coverage.is_none() {
             warnings.push("the report does not say whether its scan was complete (written before AegisQ 1.1 or by another tool)".into());
+        }
+        if let Some(scope) = report.coverage.as_ref().and_then(|c| c.scope.as_ref()) {
+            warnings.extend(scope.left_out());
         }
         let scoped = rules.scoped_rules().len();
         if scoped > 0 && report.policy_origin == Some(PolicyOrigin::ScannedTree) {
@@ -2018,4 +2286,67 @@ pub fn rules_ai_schema() -> String {
         rejected. Generated from the Rust types."
         .into();
     serde_json::to_string_pretty(&root).expect("a schema serialises") + "\n"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aegisq_core::{Finding, Location, ProtocolInfo};
+
+    /// Protocols as a CBOM of another tool has them: 300 suites each, of
+    /// which some name what is recognised beside the key exchange.
+    fn protocols(n: usize, same: bool) -> Vec<AssessedFinding> {
+        let one = |i: usize| {
+            let own = if same { 0 } else { i };
+            let p = ProtocolInfo {
+                protocol: "tls".into(),
+                directive: String::new(),
+                offered: (0..300).map(|k| format!("TLS_RSA_WITH_3DES_EDE_CBC_SHA_{own}_{k}")).collect(),
+                pq_offered: false,
+                classical_offered: true,
+                weak_versions: Vec::new(),
+            };
+            let at = Location { path: "nginx.conf".into(), line: Some(i) };
+            Finding::new(AssetKind::Protocol(p), None, Usage::Unknown, at, CBOM_DETECTOR)
+        };
+        crate::assess_all((0..n).map(one).collect(), &crate::Policy::default())
+    }
+
+    fn rules(n: usize, body: &str) -> RuleSet {
+        let rule = |i: usize| format!("[[rule]]\nid='r{i}'\ndescription='d'\nmatch={{{body}}}\nseverity='low'\n");
+        RuleSet::from_bytes(("schema_version = 1\n".to_string() + &(0..n).map(rule).collect::<String>()).as_bytes()).unwrap()
+    }
+
+    fn steps(rules: &RuleSet, findings: &[AssessedFinding]) -> u64 {
+        let (result, steps) = evaluate_counted(rules, findings, None, Date::MIN).unwrap();
+        assert!(result.entries.is_empty());
+        steps
+    }
+
+    /// V11-4: a rule looks once at the names of a protocol, not once for each
+    /// place the protocol is used in; and what it looks at is counted.
+    #[test]
+    fn the_names_in_a_report_are_looked_at_once_and_counted() {
+        for body in ["family=['fn-dsa']", "algorithm=['zz']"] {
+            let rs = rules(50, body);
+            let (few, many) = (steps(&rs, &protocols(10, true)), steps(&rs, &protocols(200, true)));
+            assert_eq!(many - few, 190 * 50 * RULE_STEPS, "{body}");
+            let (few, many) = (steps(&rs, &protocols(10, false)), steps(&rs, &protocols(20, false)));
+            assert!(many - few > 10 * 50 * RULE_STEPS, "{body}: other names, and none of them counted");
+        }
+    }
+
+    /// V11-6: the cost of a pattern follows what makes it slow.
+    #[test]
+    fn a_pattern_counts_by_what_it_has_to_remember() {
+        for p in ["**/vendor12/*.rs", "*a*b*", "src/a/*.py", "**/[a-z]*/x.rs", "*a????z"] {
+            assert_eq!(rate(&[p]), 2, "{p}");
+        }
+        assert!(rate(&[&format!("*b{}z", "?".repeat(250))]) > 500);
+        assert!(rate(&[&format!("*b{}z", "[ab]".repeat(50))]) > 400);
+        let many: Vec<String> = (0..64).map(|i| format!("**/a{i}/*.rs")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert_eq!(rate(&many), many.iter().map(|p| p.len() as u64).sum::<u64>());
+        assert_eq!(rate(&["*.rs", "*.py", "*.js"]), 4);
+    }
 }

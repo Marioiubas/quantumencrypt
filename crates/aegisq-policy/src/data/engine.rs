@@ -353,24 +353,35 @@ impl Kind {
 
 /// The rules, limits, waivers and built-ins one decision used.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Exercised(BTreeSet<(Kind, String)>);
+pub struct Exercised {
+    used: BTreeSet<(Kind, String)>,
+    /// The flows that say what was decided (`would_be`), every one of
+    /// several that say the same (V9-4).
+    decided: BTreeSet<String>,
+}
 
 impl Exercised {
     fn add(&mut self, kind: Kind, id: &str) {
-        self.0.insert((kind, id.to_string()));
+        self.used.insert((kind, id.to_string()));
     }
 
     /// Everything `other` used was used too.
     pub fn extend(&mut self, other: &Exercised) {
-        for x in &other.0 {
-            if !self.0.contains(x) {
-                self.0.insert(x.clone());
+        for x in &other.used {
+            if !self.used.contains(x) {
+                self.used.insert(x.clone());
             }
         }
+        add_names(&mut self.decided, &other.decided);
+    }
+
+    /// Whether flow `id` asked for what was decided, in some decision.
+    pub fn decided(&self, id: &str) -> bool {
+        self.decided.contains(id)
     }
 
     pub fn contains(&self, kind: Kind, id: &str) -> bool {
-        self.0.contains(&(kind, id.to_string()))
+        self.used.contains(&(kind, id.to_string()))
     }
 }
 
@@ -601,7 +612,63 @@ fn binding_matches(p: &DataPolicy, b: &SourceBinding, s: &SourceFacts) -> bool {
     any
 }
 
-fn classify(p: &DataPolicy, f: &Facts) -> Request {
+/// The categories that the bindings and detectors of a policy add, by number,
+/// in the order of the names. A policy has few of them (`MAX_CATEGORIES`) and
+/// thousands of bindings that can each add all of them, so the union for a
+/// part is made of numbers, and only the result of names (V9-1).
+struct Categories<'a> {
+    names: Vec<&'a str>,
+    /// For each binding and each detector of the file, what it adds.
+    bindings: Vec<FlowSet>,
+    detectors: Vec<FlowSet>,
+}
+
+impl<'a> Categories<'a> {
+    fn new(p: &'a DataPolicy) -> Categories<'a> {
+        let bindings = || p.file.source.iter().map(|b| b.categories.as_ref());
+        let detectors = || p.file.detector.iter().map(|d| d.adds.as_ref());
+        let names: BTreeSet<&str> =
+            bindings().chain(detectors()).flatten().flatten().map(String::as_str).chain([CREDENTIALS_CATEGORY]).collect();
+        let names: Vec<&str> = names.into_iter().collect();
+        let set = |l: Option<&Vec<String>>| {
+            let mut s = FlowSet::none(names.len());
+            l.into_iter().flatten().filter_map(|c| names.binary_search(&c.as_str()).ok()).for_each(|i| s.insert(i));
+            s
+        };
+        let (bindings, detectors) = (bindings().map(set).collect(), detectors().map(set).collect());
+        Categories { names, bindings, detectors }
+    }
+
+    fn none(&self) -> FlowSet {
+        FlowSet::none(self.names.len())
+    }
+
+    fn named(&self, s: &FlowSet) -> BTreeSet<String> {
+        s.iter().map(|i| self.names[i].to_string()).collect()
+    }
+}
+
+/// What a name costs in every set it is copied to, in steps
+/// ([`Engine::evaluate_within`]), with looking for it and comparing it later.
+const COPY: u64 = 40;
+
+/// Adds the names of `from` that are not there yet, without a copy of others.
+fn add_names(to: &mut BTreeSet<String>, from: &BTreeSet<String>) {
+    for c in from {
+        if !to.contains(c) {
+            to.insert(c.clone());
+        }
+    }
+}
+
+/// `take` is told what the copies for a part cost before they are made; the
+/// rest is in [`Layer::steps_to_classify`].
+fn classify(
+    p: &DataPolicy,
+    known: &Categories,
+    f: &Facts,
+    take: &mut dyn FnMut(u64) -> Result<(), TooMuchWork>,
+) -> Result<Request, TooMuchWork> {
     let default = p.file.default_class.unwrap_or(Class::Restricted);
     let labels = p.file.labels.as_ref();
     let map = labels.and_then(|l| l.map.as_ref());
@@ -627,16 +694,16 @@ fn classify(p: &DataPolicy, f: &Facts) -> Request {
         let mut bare_detections: BTreeMap<String, Class> = BTreeMap::new();
         // The categories the part's provenance gives it; none makes it
         // `uncategorised`, whatever a detector adds (W1-19e).
-        let mut cats: BTreeSet<String> = BTreeSet::new();
-        let mut sources: BTreeSet<String> = BTreeSet::new();
+        let mut cats = known.none();
+        let mut ids: Vec<&str> = Vec::new();
         if let Some(src) = &part.source {
-            for b in p.file.source.iter().filter(|b| binding_matches(p, b, src)) {
+            for (b, adds) in p.file.source.iter().zip(&known.bindings).filter(|(b, _)| binding_matches(p, b, src)) {
                 provenance = Some(provenance.map_or(b.class, |c| c.max(b.class)));
                 if b.categories.as_ref().is_none_or(Vec::is_empty) {
                     bare = bare.max(Some(b.class));
                 }
-                cats.extend(b.categories.iter().flatten().cloned());
-                sources.insert(b.id.clone());
+                cats.add(adds);
+                ids.push(&b.id);
             }
         }
         // A label is compared code point for code point; one that the map
@@ -660,33 +727,40 @@ fn classify(p: &DataPolicy, f: &Facts) -> Request {
             req.unmapped.push(n);
         }
         req.provenance = req.provenance.max(class);
-        if cats.is_empty() {
-            cats.insert(UNCATEGORISED_CATEGORY.to_string());
-        }
-        req.sources.extend(sources.iter().cloned());
-        if sources.is_empty() {
-            sources.insert(UNBOUND_SOURCE.to_string());
-        }
-        let mut detections: Vec<(String, BTreeSet<String>)> = Vec::new();
+        let mut hits: BTreeMap<&str, FlowSet> = BTreeMap::new();
         for d in part.detections.iter().filter(|d| d.count > 0) {
-            req.detected.insert(d.detector.clone());
-            let mut adds = BTreeSet::new();
+            let adds = hits.entry(&d.detector).or_insert_with(|| known.none());
             if CREDENTIAL_DETECTORS.contains(&d.detector.as_str()) {
-                adds.insert(CREDENTIALS_CATEGORY.to_string());
+                known.names.binary_search(&CREDENTIALS_CATEGORY).iter().for_each(|i| adds.insert(*i));
             }
-            for cfg in p.file.detector.iter().filter(|c| c.name == d.detector) {
+            for (cfg, more) in p.file.detector.iter().zip(&known.detectors).filter(|(c, _)| c.name == d.detector) {
                 class = class.max(cfg.raises_to);
                 if cfg.adds.as_ref().is_none_or(Vec::is_empty) {
                     let c = bare_detections.entry(d.detector.clone()).or_insert(cfg.raises_to);
                     *c = (*c).max(cfg.raises_to);
                 }
-                adds.extend(cfg.adds.iter().flatten().cloned());
-            }
-            match detections.iter_mut().find(|(name, _)| *name == d.detector) {
-                Some((_, a)) => a.extend(adds),
-                None => detections.push((d.detector.clone(), adds)),
+                adds.add(more);
             }
         }
+        // The names of the part, of each detection with and without the
+        // taint, and of the view of each ([`ClassifiedPart::new`]).
+        let count = |s: &FlowSet| s.iter().count() as u64 + 1;
+        let (own, tainted) = (count(&cats) + ids.len() as u64, taint.len() as u64);
+        let views = if taint.is_empty() { hits.len() as u64 } else { 2 * hits.len() as u64 + 1 };
+        let added = 2 * hits.values().map(&count).sum::<u64>() + tainted * (hits.len() as u64 + 1);
+        take(COPY.saturating_mul(3 * own + own * views + 3 * added))?;
+        let mut cats = known.named(&cats);
+        if cats.is_empty() {
+            cats.insert(UNCATEGORISED_CATEGORY.to_string());
+        }
+        let mut sources: BTreeSet<String> = ids.into_iter().map(str::to_string).collect();
+        add_names(&mut req.sources, &sources);
+        if sources.is_empty() {
+            sources.insert(UNBOUND_SOURCE.to_string());
+        }
+        let mut detections: Vec<(String, BTreeSet<String>)> =
+            hits.into_iter().map(|(d, adds)| (d.to_string(), known.named(&adds))).collect();
+        req.detected.extend(detections.iter().map(|(d, _)| d.clone()));
         // The session taint colours every part, as a detection does: it adds
         // views and takes none away, so what the taint brings can never
         // stand in for a category of the part itself (F16).
@@ -705,9 +779,9 @@ fn classify(p: &DataPolicy, f: &Facts) -> Request {
             }
         }
         detections.sort();
-        req.categories.extend(cats.iter().cloned());
+        add_names(&mut req.categories, &cats);
         for (_, adds) in &detections {
-            req.categories.extend(adds.iter().cloned());
+            add_names(&mut req.categories, adds);
         }
         req.class = req.class.max(class);
         req.parts.push(ClassifiedPart::new(cats, sources, detections, class, bare, bare_detections));
@@ -716,7 +790,12 @@ fn classify(p: &DataPolicy, f: &Facts) -> Request {
         req.provenance = req.provenance.max(t.class);
         req.categories.extend(t.categories.iter().cloned());
     }
-    req
+    Ok(req)
+}
+
+/// [`classify`] without a limit.
+fn classify_all(p: &DataPolicy, known: &Categories, f: &Facts) -> Request {
+    classify(p, known, f, &mut |_| Ok(())).unwrap_or_else(|TooMuchWork| unreachable!("nothing limits it"))
 }
 
 /// One data part as coverage sees it (W1-19e): what its provenance gives
@@ -817,7 +896,7 @@ pub struct Classified {
 /// tests that compare the engine with the resolver's reference model.
 #[doc(hidden)]
 pub fn classified(policy: &DataPolicy, facts: &Facts) -> Classified {
-    let r = classify(policy, facts);
+    let r = classify_all(policy, &Categories::new(policy), facts);
     Classified {
         class: r.class,
         provenance_class: r.provenance,
@@ -1094,6 +1173,9 @@ struct Stage<'a> {
     leaves: Option<Class>,
     reroute_to: Option<&'a str>,
     rules: Vec<&'a str>,
+    /// The limits among `rules` that were exceeded and changed nothing; what
+    /// stands in for the stage names them too (V9-6).
+    noted: Vec<&'a str>,
     waivers: Vec<&'a str>,
     /// For a deny of [`CLASS_NOT_LOWERED`].
     not_lowered: Unlowered,
@@ -1117,6 +1199,7 @@ impl<'a> Stage<'a> {
             leaves: None,
             reroute_to: None,
             rules,
+            noted: Vec::new(),
             waivers: Vec::new(),
             not_lowered: Unlowered::new(),
             alternative: None,
@@ -1207,6 +1290,7 @@ fn rules_with<'a>(first: &'a str, matched: &[Matched<'a>]) -> Vec<&'a str> {
 struct Layer<'a> {
     p: &'a DataPolicy,
     index: Index<'a>,
+    categories: Categories<'a>,
 }
 
 /// A request as one layer classifies it, with the flows that hold on it.
@@ -1221,6 +1305,9 @@ struct Asked<'a> {
 struct Used<'a> {
     flows: FlowSet,
     others: BTreeSet<(Kind, &'a str)>,
+    /// For each stage, what its flows and their waivers come to, with the
+    /// flows that say so.
+    stands: Vec<(Outcome, FlowSet)>,
 }
 
 /// One policy judging the request at one class.
@@ -1241,8 +1328,8 @@ struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     fn new(asked: &'a Asked<'a>, f: &'a Facts, class: Class, waive: bool) -> Self {
-        let Layer { p, index } = &asked.layers[asked.layer];
-        let used = Used { flows: FlowSet::none(index.flows.len()), others: BTreeSet::new() };
+        let Layer { p, index, .. } = &asked.layers[asked.layer];
+        let used = Used { flows: FlowSet::none(index.flows.len()), others: BTreeSet::new(), stands: Vec::new() };
         Ctx { asked, p, index, f, r: &asked.r, class, waive, used, kept: Vec::new() }
     }
 
@@ -1626,6 +1713,10 @@ impl<'a> Ctx<'a> {
             st.clear_effects();
             st.outcome = g;
         }
+        if let Some(top) = matched.iter().map(|m| m.outcome).max_by_key(|o| o.restrictiveness()) {
+            let same = self.set(matched.iter().filter(|m| m.outcome == top));
+            self.used.stands.push((if grant.is_some() { st.outcome } else { top }, same));
+        }
 
         // Velocity limits.
         let p = self.p;
@@ -1675,6 +1766,7 @@ impl<'a> Ctx<'a> {
                 st.deny_first(REROUTE_FAILED);
             } else {
                 st.rules.push(&l.id);
+                st.noted.push(&l.id);
             }
         }
         add_ids(&mut st.waivers, kept);
@@ -1694,7 +1786,10 @@ impl<'a> Ctx<'a> {
         if self.killed(target) || self.f.unreachable.iter().any(|u| u == target) || t.tee == Tee::Required {
             return None;
         }
+        let before = self.used.stands.len();
         let st = self.stage(t);
+        // What the target allows is what lets the reroute stand.
+        self.used.stands[before..].iter_mut().for_each(|(o, _)| *o = Outcome::Reroute);
         (!matches!(st.outcome, Outcome::Deny | Outcome::Reroute)).then_some(st)
     }
 }
@@ -1959,6 +2054,7 @@ impl<'a> Cells<'a> {
             Mode::Transform => match (st.replaceable, st.alternative.take()) {
                 (true, Some(mut alt)) => {
                     add_ids(&mut alt.waivers, st.waivers);
+                    add_ids(&mut alt.rules, st.noted);
                     self.settle(i, *alt)
                 }
                 _ => st,
@@ -2159,8 +2255,12 @@ pub struct Engine<'a> {
 
 impl<'a> Engine<'a> {
     pub fn new(policy: &'a DataPolicy) -> Engine<'a> {
-        let layers = policy.org.as_deref().into_iter().chain([policy]).map(|p| Layer { p, index: Index::new(&p.file.flow) }).collect();
-        Engine { layers }
+        let layers = policy.org.as_deref().into_iter().chain([policy]).map(|p| Layer {
+            p,
+            index: Index::new(&p.file.flow),
+            categories: Categories::new(p),
+        });
+        Engine { layers: layers.collect() }
     }
 
     /// [`evaluate`] for this policy.
@@ -2169,19 +2269,22 @@ impl<'a> Engine<'a> {
     }
 
     /// [`evaluate`], when it takes at most `left` steps, which are then
-    /// taken off; a step is a few nanoseconds. The number is an upper bound
-    /// worked out before the work is done (U10b-1): it depends on the policy
-    /// and the facts alone, so the same input is always refused or never.
+    /// taken off; a step is a few nanoseconds. Each number is an upper bound
+    /// worked out before the work it stands for is done (U10b-1): it depends
+    /// on the policy and the facts alone, so the same input is always
+    /// refused or never. The number of names that the classification copies
+    /// is known when it has matched the bindings, one part after another, and
+    /// is taken then (V9-1).
     pub fn evaluate_within(&self, facts: &Facts, left: &mut u64) -> Result<Decision, TooMuchWork> {
         let mut take = |steps: u64| left.checked_sub(steps).map(|l| *left = l).ok_or(TooMuchWork);
         take(self.layers.iter().map(|l| l.steps_to_classify(facts)).fold(0, u64::saturating_add))?;
-        let requests: Vec<Request> = self.layers.iter().map(|l| classify(l.p, facts)).collect();
+        let requests = self.layers.iter().map(|l| classify(l.p, &l.categories, facts, &mut take)).collect::<Result<Vec<_>, _>>()?;
         take(self.layers.iter().zip(&requests).map(|(l, r)| l.steps_to_decide(r)).fold(0, u64::saturating_add))?;
         Ok(self.decide(facts, &self.asked(requests)))
     }
 
     fn ask(&self, facts: &Facts) -> Vec<Asked<'_>> {
-        self.asked(self.layers.iter().map(|l| classify(l.p, facts)).collect())
+        self.asked(self.layers.iter().map(|l| classify_all(l.p, &l.categories, facts)).collect())
     }
 
     fn asked(&self, requests: Vec<Request>) -> Vec<Asked<'_>> {
@@ -2227,6 +2330,9 @@ impl<'a> Engine<'a> {
         for c in &cells.cells {
             c.cx.used.flows.iter().for_each(|i| exercised.add(Kind::Flow, &c.cx.index.flows[i].id));
             c.cx.used.others.iter().for_each(|(k, id)| exercised.add(*k, id));
+            for i in c.cx.used.stands.iter().filter(|(o, _)| *o == all.draft.would_be).flat_map(|(_, s)| s.iter()) {
+                exercised.decided.insert(c.cx.index.flows[i].id.clone());
+            }
         }
         mode_waivers.iter().for_each(|w| exercised.add(Kind::Waiver, w));
         if all.conflict {
@@ -2268,8 +2374,10 @@ fn len<T>(l: &Option<Vec<T>>) -> u64 {
 }
 
 impl Layer<'_> {
-    /// An upper bound on the work of [`classify`]: every value of a part's
-    /// source is compared with every pattern of its key. Measured with 4,096
+    /// An upper bound on the work of [`classify`] but for the names it
+    /// copies: every value of a part's source is compared with every pattern
+    /// of its key, and the numbers of what a binding or a detector adds are
+    /// added to those of the part. Measured with 4,096
     /// patterns of 90 characters that fail late: 0.6 us for a value of two
     /// characters, 4 us for one of 254.
     fn steps_to_classify(&self, f: &Facts) -> u64 {
@@ -2285,7 +2393,8 @@ impl Layer<'_> {
                 *(if super::format::literal(g) { &mut *literals } else { &mut *patterns }) += 1;
             }
         }
-        let each = (file.source.len() + file.detector.len()) as u64 + 1;
+        let words = self.categories.names.len() as u64 / 64 + 1;
+        let each = (file.source.len() + file.detector.len()) as u64 * (2 + words) + 1;
         let mut steps = 0u64;
         for part in &f.parts {
             steps = steps.saturating_add(each + part.detections.len() as u64 * each);

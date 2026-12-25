@@ -113,6 +113,7 @@ fn coverage(targets: usize, gaps: &[Gap]) -> Coverage {
              presented in the TLS 1.3 and 1.2 handshakes. SSH: the version banner and the algorithm lists. Not tested: \
              other groups (P-521, X448, ffdhe) and cipher suites, SSL 3.0, and TLS 1.0 and 1.1 after STARTTLS."
         ),
+        target: Some(aegisq_policy::evidence::TargetKind::Endpoints),
         ..Scope::default()
     };
     let mut items: Vec<CoverageItem> = Vec::new();

@@ -266,9 +266,128 @@ fn the_digest_in_a_signature_algorithm_counts() {
     // Nothing changes where a name says one thing.
     let ordinary = finding(algorithm::rsa(None));
     assert_eq!(states(sha1, &ordinary), (0, 0));
-    assert_eq!(states(&format!("{all}{}", waive("algorithm = [\"RSA-2048\"]")), &ordinary), (0, 1));
+    assert_eq!(states(&format!("{all}{}", waive("algorithm = [\"RSA-2048\", \"RSA\"]")), &ordinary), (0, 1));
+    // The key that signed is not said to be RSA-2048.
+    assert_eq!(states(&format!("{all}{}", waive("algorithm = [\"RSA-2048\"]")), &ordinary), (1, 0));
     let e = evaluate(&load(&one_rule(all)), &ordinary, date!(2026 - 01 - 01)).unwrap();
     assert!(e.entries[0].finding.recognised.is_empty(), "{:?}", e.entries[0].finding);
+}
+
+/// V11-1: a waiver has to name every algorithm of a finding. One for ECDSA
+/// said nothing about the RSA-1024 key of a certificate that a P-256 key
+/// signed, and exempted it.
+#[test]
+fn a_waiver_for_one_algorithm_of_a_certificate_leaves_the_other() {
+    let cert = |signature, key| CertificateInfo {
+        subject: "CN=leaf".into(),
+        issuer: "CN=ca".into(),
+        not_before: "2020-01-01T00:00:00Z".into(),
+        not_after: "2030-01-01T00:00:00Z".into(),
+        remaining_years: 4.0,
+        is_ca: false,
+        self_signed: false,
+        signature_algorithm: signature,
+        public_key_algorithm: key,
+        public_key_bits: Some(1024),
+        format: "PEM".into(),
+    };
+    let ecdsa = || Some(algorithm::ecdsa(Some("P-256")));
+    let rsa = || Some(algorithm::rsa(Some(1024)));
+    let of = |primary, signature, key| {
+        let asset = AssetKind::Certificate(Box::new(cert(signature, key)));
+        findings(vec![Finding::new(asset, primary, Usage::Authentication, at("certs/mixed.pem", 1), "x509")])
+    };
+    let state = |waive: &str, f: &[AssessedFinding]| {
+        let rules = format!(
+            "id = 'd'\ndescription = 'x'\nmatch = {{ asset = ['certificate'] }}\nseverity = 'high'\n\
+             [[rule]]\nid = 'w'\ndescription = 'x'\naction = 'waive'\npaths = ['certs/mixed.pem']\n{waive}"
+        );
+        let s = evaluate(&load(&one_rule(&rules)), f, date!(2026 - 01 - 01)).unwrap().summary;
+        (s.violations, s.waived)
+    };
+    // Whichever of the two is the finding's own algorithm, or none.
+    for primary in [rsa(), ecdsa(), None] {
+        let mixed = of(primary.clone(), ecdsa(), rsa());
+        for one in ["family = ['ecdsa']", "family = ['rsa']", "algorithm = ['ECDSA*']", "algorithm = ['RSA-1024']"] {
+            assert_eq!(state(&format!("match = {{ {one} }}"), &mixed), (1, 0), "{one}, {primary:?}");
+        }
+        for both in ["family = ['ecdsa', 'rsa']", "algorithm = ['ECDSA*', 'RSA-1024']", "algorithm = ['*']"] {
+            assert_eq!(state(&format!("match = {{ {both} }}"), &mixed), (0, 1), "{both}, {primary:?}");
+        }
+        assert_eq!(state("", &mixed), (0, 1), "a waiver by path alone is for all of it");
+    }
+    // A finding without an algorithm is not one that a name exempts.
+    assert_eq!(state("match = { algorithm = ['*'] }", &of(None, None, None)), (1, 0));
+}
+
+/// V11-3: a rule in another spelling of a known name was no rule, and a
+/// report with SHA-1 passed `algorithm = ["SHA1"]` without a word.
+#[test]
+fn a_deny_rule_holds_in_every_spelling_of_a_name() {
+    let run = |action: &str, pattern: &str, a: aegisq_core::Algorithm| {
+        let rules = format!(
+            "id = 'all'\ndescription = 'x'\npaths = ['**']\nseverity = 'low'\n[[rule]]\nid = 'r'\ndescription = 'x'\n{action}\n\
+             match = {{ algorithm = ['{pattern}'] }}"
+        );
+        let e = evaluate(&load(&one_rule(&rules)), &findings(vec![alg(a, Usage::Unknown, "a.py", 1)]), date!(2026 - 01 - 01)).unwrap();
+        let hint = e.unmatched.iter().find(|u| u.id == "r").map(|u| u.hint.clone().unwrap_or_default());
+        (e.entries.iter().filter(|x| &*x.rule_id == "r").count() + e.summary.waived, hint)
+    };
+    let named = |name: &str| aegisq_core::identify(name).unwrap();
+    let deny = |pattern: &str, a| run("severity = 'high'", pattern, a);
+    let waive = |pattern: &str, a| run("action = 'waive'", pattern, a);
+    for (pattern, name) in [
+        ("SHA1", "SHA-1"),
+        ("sha_1", "SHA-1"),
+        ("TripleDES", "3DES"),
+        ("DESede", "3DES"),
+        ("RSA1024", "RSA-1024"),
+        ("rsa_1024", "RSA-1024"),
+        ("ES256", "ECDSA-P256"),
+        ("arcfour", "RC4"),
+    ] {
+        assert_eq!(named(name).name, name);
+        assert_eq!(deny(pattern, named(name)), (1, None), "{pattern}");
+        // A waiver is not widened, and says how the name is written.
+        let (waived, hint) = waive(pattern, named(name));
+        assert!(waived == 0 && hint.as_ref().unwrap().contains(&format!("AegisQ writes {name}")), "{pattern}: {hint:?}");
+        assert_eq!(waive(name, named(name)), (1, None), "{name}");
+    }
+    // Wildcards stay what they are, with a hint when nothing matched.
+    for (pattern, name, want) in [
+        ("DES-EDE3*", "3DES", "writes 3DES"),
+        ("SHA1*", "SHA-1", "writes SHA-1"),
+        ("*TripleDES*", "3DES", "writes 3DES"),
+        ("{SHA1,MD-5}", "SHA-1", "writes SHA-1"),
+        ("RSA_*", "RSA-1024", "'-', not '_'"),
+    ] {
+        for (matches, hint) in [deny(pattern, named(name)), waive(pattern, named(name))] {
+            assert!(matches == 0 && hint.as_ref().unwrap().contains(want), "{pattern}: {hint:?}");
+        }
+    }
+    // Two names in one: both have to be there.
+    let both = aegisq_core::Algorithm { name: "SHA1withRSA".into(), oid: None, ..algorithm::rsa(None) };
+    assert_eq!(deny("RSAwithSHA1", both), (1, None));
+    let (matches, hint) = deny("PBEWithMD5AndDES", algorithm::md5());
+    assert!(matches == 0 && hint.unwrap().contains("writes PBE-MD5 and DES"));
+    assert_eq!(deny("SHA1withRSA", algorithm::rsa(None)).0, 0, "not every use of RSA");
+    // A name that says more than AegisQ writes is not widened to all of it.
+    for (pattern, name) in [("SHA256withRSA", "RSA"), ("DSA-1024", "DSA")] {
+        let (matches, hint) = deny(pattern, named(name));
+        assert!(matches == 0 && hint.unwrap().contains(&format!("writes {name}")), "{pattern}");
+    }
+    // Nothing to say about a name that is right, or that nobody knows.
+    for pattern in ["MD5", "RSA*", "RSA-????", "*GCM*", "Foo-1", "ML-KEM-*", "AES-*-GCM"] {
+        assert_eq!(deny(pattern, algorithm::sha1()), (0, Some(String::new())), "{pattern}");
+    }
+    // Both keys hold for one algorithm, in this spelling too.
+    let rules = |family: &str| {
+        load(&one_rule(&format!("id='r'\ndescription='x'\nseverity='low'\nmatch={{ family=['{family}'], algorithm=['SHA1'] }}")))
+    };
+    let sha1 = findings(vec![alg(algorithm::sha1(), Usage::Unknown, "a.py", 1)]);
+    for (family, n) in [("sha1", 1), ("md5", 0)] {
+        assert_eq!(evaluate(&rules(family), &sha1, date!(2026 - 01 - 01)).unwrap().entries.len(), n, "{family}");
+    }
 }
 
 /// A name that AegisQ itself writes says one thing, whatever it is made of:
@@ -706,7 +825,7 @@ fn a_rule_that_matches_nothing_is_not_silent() {
     ));
     let e = evaluate(&rs, &estate(), date!(2027 - 07 - 01)).unwrap();
     let ids: Vec<(&str, bool)> = e.unmatched.iter().map(|u| (u.id.as_str(), u.hint.is_some())).collect();
-    assert_eq!(ids, [("dot", true), ("typo", false), ("waive-typo", false)]);
+    assert_eq!(ids, [("dot", true), ("typo", false), ("waive-typo", true)]);
     let doc = rules::PolicyCheck::new(&rs, None, Default::default(), e, None);
     assert!(doc.warnings.iter().any(|w| w.starts_with("rule dot matched nothing: ")), "{:?}", doc.warnings);
 }
@@ -773,6 +892,103 @@ fn a_rule_file_that_takes_too_long_to_match_is_refused() {
     let tree =
         findings((0..20_000).map(|i| alg(algorithm::rsa(None), Usage::Unknown, &format!("services/x/module{i}/handler.py"), i)).collect());
     assert_eq!(evaluate(&rs, &tree, date!(2027 - 07 - 01)).unwrap().unmatched.len(), 200);
+}
+
+/// V11-6: what is counted is near what it costs. 600 rules for a directory
+/// each took one second over 20,000 files, and were refused.
+#[test]
+fn ordinary_patterns_are_not_refused() {
+    let rule = |i: usize| format!("[[rule]]\nid='r{i}'\ndescription='d'\npaths=['**/vendor{i}/*.rs']\nseverity='low'\n");
+    let rs = load(&("schema_version = 1\n".to_string() + &(0..600).map(rule).collect::<String>()));
+    let path = |i: usize| format!("services/s{}/vendor{i}/module{i}/handler.rs", i % 7);
+    let tree = findings((0..20_000).map(|i| alg(algorithm::rsa(None), Usage::Unknown, &path(i), 1)).collect());
+    let e = evaluate(&rs, &tree, date!(2027 - 07 - 01)).unwrap();
+    assert_eq!((e.entries.len(), e.unmatched.len()), (600, 0));
+}
+
+/// A rule for a directory is the most ordinary one there is. Each took a look
+/// at the tables of `globset` for every path, of which it counted little:
+/// 4,096 of them over 20,000 files took two and a half minutes.
+#[test]
+fn a_rule_for_another_directory_costs_next_to_nothing() {
+    let rules = |start: &str, end: &str| {
+        let rule = |i: usize| format!("[[rule]]\nid='r{i}'\ndescription='d'\npaths=['{start}/app{i}/{end}']\nseverity='low'\n");
+        load(&("schema_version = 1\n".to_string() + &(0..1000).map(rule).collect::<String>()))
+    };
+    let tree = findings(
+        (0..2000).map(|i| alg(algorithm::rsa(None), Usage::Unknown, &format!("services/app{}/src/file{i}.rs", i % 700), 1)).collect(),
+    );
+    let time = |rs: &RuleSet| {
+        let run = || {
+            let started = std::time::Instant::now();
+            assert_eq!(evaluate(rs, &tree, date!(2027 - 07 - 01)).unwrap().entries.len(), 2000);
+            started.elapsed()
+        };
+        (0..3).map(|_| run()).min().unwrap()
+    };
+    // Those of the second kind have to be run on every path.
+    let (directory, anywhere) = (time(&rules("services", "**")), time(&rules("**", "src/*.rs")));
+    assert!(directory * 2 < anywhere, "{directory:?} for `services/app1/**`, {anywhere:?} for `**/app1/src/*.rs`");
+}
+
+/// What a pattern is compared with first must not change what it matches.
+#[test]
+fn the_shortcuts_match_what_the_glob_matches() {
+    let globs = [
+        "src/**",
+        "src/*",
+        "src*",
+        "src",
+        "src/a.rs",
+        "**/src/**",
+        "**/src",
+        "**/a.rs",
+        "*.rs",
+        "*a.rs",
+        "**",
+        "*",
+        "src/**/a.rs",
+        "src/?.rs",
+        "s[r]c/**",
+        "{src,lib}/**",
+        "/src/**",
+        "./src/**",
+        "src/a/**",
+        "src\\\\a/**",
+        "Src/**",
+    ];
+    let paths = [
+        "src",
+        "src/",
+        "src/a.rs",
+        "src/a/b.rs",
+        "src/a/a.rs",
+        "lib/src/a.rs",
+        "lib/src",
+        "srcs/a.rs",
+        "a.rs",
+        "/src/a.rs",
+        "./src/a.rs",
+        "Src/a.rs",
+        "src\\a.rs",
+        "src\\a/b.rs",
+        "x",
+    ];
+    let mut matched = 0;
+    for g in globs {
+        let rs = RuleSet::from_bytes(
+            format!("schema_version = 1\n[[rule]]\nid='r'\ndescription='d'\nseverity='low'\npaths=[\"{g}\", 'never/**', '*.never']\n")
+                .as_bytes(),
+        );
+        let Ok(rs) = rs else { continue };
+        let glob = globset::Glob::new(&g.replace("\\\\", "\\")).unwrap().compile_matcher();
+        for path in paths {
+            let e = evaluate(&rs, &findings(vec![alg(algorithm::rsa(None), Usage::Unknown, path, 1)]), date!(2027 - 07 - 01)).unwrap();
+            assert_eq!(!e.entries.is_empty(), glob.is_match(path), "{g} on {path}");
+            matched += e.entries.len();
+        }
+    }
+    assert!(matched > 60, "{matched}");
 }
 
 /// A pattern starts with the directory it is about, and most paths are in
@@ -854,7 +1070,9 @@ fn a_rule_that_can_never_match_says_why() {
     };
     for (keys, want) in [
         ("scope=' Payments'", "starts or ends with a space"),
-        ("match={algorithm=['RSA ']}", "starts or ends with a space"),
+        ("match={algorithm=['RSA* ']}", "starts or ends with a space"),
+        // `RSA ` is one more spelling of RSA, which a deny rule reads (V11-3).
+        ("match={algorithm=['Foo ']}", "starts or ends with a space"),
         ("match={family=['rsa'], algorithm=['ML-KEM-768']}", "a match needs both"),
         ("match={family=['aes','rsa'], algorithm=['MD5*', 'SHA-1']}", "a match needs both"),
         ("paths=['services//**']", "two '/' in a row"),
@@ -865,8 +1083,15 @@ fn a_rule_that_can_never_match_says_why() {
     ] {
         assert!(hint(keys).contains(want), "{keys}: {}", hint(keys));
     }
+    assert!(hint("match={algorithm=['dsa1[0-9]*', 'md?']}").contains("AegisQ writes DSA"));
     // A rule that could match, and one that says enough already.
-    for keys in ["match={family=['md5'], algorithm=['MD5']}", "match={family=['md5'], algorithm=['MD*', 'RSA*']}", "paths=['{a/,b/}*']"] {
+    for keys in [
+        "match={family=['md5'], algorithm=['MD5']}",
+        "match={family=['md5'], algorithm=['MD*', 'RSA*']}",
+        "paths=['{a/,b/}*']",
+        // One pattern is AegisQ's spelling, the other one is for more.
+        "match={algorithm=['dsa1[0-9]*', 'dsa?1[0-9]*']}",
+    ] {
         assert_eq!(hint(keys), "", "{keys}");
     }
 }

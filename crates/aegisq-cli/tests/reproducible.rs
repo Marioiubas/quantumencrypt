@@ -230,7 +230,7 @@ mod golden {
         assert_eq!(at, version);
         let needle = format!("\"version\": \"{version}\"");
         assert_eq!(text.matches(&needle).count(), 1, "{format}: the tool version must appear exactly once");
-        let mut out = text.replace(&needle, "\"version\": \"<AEGISQ_VERSION>\"");
+        let mut out = without_place(&text.replace(&needle, "\"version\": \"<AEGISQ_VERSION>\""));
         if format == "cbom" {
             let serial = v["serialNumber"].as_str().unwrap();
             assert!(serial.starts_with("urn:uuid:") && serial.len() == 45, "{serial}");
@@ -238,6 +238,47 @@ mod golden {
             out = out.replace(serial, "urn:uuid:<CONTENT_DERIVED>");
         }
         out
+    }
+
+    /// Without the place of the example in its repository, which a source
+    /// archive without `.git` does not have. tests/diff_scope.rs tests it.
+    fn without_place(text: &str) -> String {
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let mut out = String::new();
+        let mut i = 0;
+        while i < lines.len() {
+            if lines.get(i + 1).is_some_and(|l| l.contains("\"aegisq:coverage.targetPath\"")) {
+                i += 4; // `{`, the name, the value, `},`
+            } else {
+                if !lines[i].contains("\"target_path\": ") {
+                    out.push_str(lines[i]);
+                } else if !lines[i].trim_end().ends_with(',') {
+                    // The last member: the one before it has no comma then.
+                    assert_eq!(out.split_off(out.len() - 2), ",\n");
+                    out.push('\n');
+                }
+                i += 1;
+            }
+        }
+        out
+    }
+
+    /// What the normalisation leaves out must not break the text around it.
+    #[test]
+    fn golden_reports_are_json() {
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+        let mut seen = 0;
+        for dir in ["", "ai", "experimental-helpers"] {
+            for file in std::fs::read_dir(golden.join(dir)).unwrap() {
+                let path = file.unwrap().path();
+                if path.extension().is_some_and(|e| e == "json" || e == "sarif") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    serde_json::from_str::<Value>(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen >= 10, "{seen}");
     }
 
     /// The examples whose reports differ with helper following

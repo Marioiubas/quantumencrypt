@@ -42,9 +42,71 @@ pub struct DeclaredScope {
     include_tfstate: bool,
     syntax_analysis: bool,
     languages_with_rules: Vec<String>,
+    /// `None` in a report of AegisQ 1.x, and for a kind that this AegisQ
+    /// does not know. The two fields after it are missing there too.
+    #[serde(default, deserialize_with = "known_target")]
+    target: Option<TargetKind>,
+    #[serde(default)]
+    target_path: Option<String>,
+    /// 0 for a report that does not say.
+    #[serde(default)]
+    kms_exports: u64,
+}
+
+/// What a scan was started on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TargetKind {
+    Directory,
+    File,
+    /// A container image (`--image`).
+    Image,
+    /// Only the files named with `--kms-export`.
+    KmsExports,
+    /// The endpoints of an allow-list (`aegisq probe`).
+    Endpoints,
+}
+
+impl TargetKind {
+    const ALL: [Self; 5] = [Self::Directory, Self::File, Self::Image, Self::KmsExports, Self::Endpoints];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TargetKind::Directory => "directory",
+            TargetKind::File => "file",
+            TargetKind::Image => "image",
+            TargetKind::KmsExports => "kms-exports",
+            TargetKind::Endpoints => "endpoints",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.label() == s)
+    }
+
+    /// Whether it is a place in a repository.
+    fn has_path(self) -> bool {
+        matches!(self, TargetKind::Directory | TargetKind::File)
+    }
+}
+
+fn known_target<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<TargetKind>, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.as_deref().and_then(TargetKind::parse))
 }
 
 impl DeclaredScope {
+    /// With what a CBOM says of the target beside the statement: the values
+    /// of its properties `aegisq:coverage.target`, `.targetPath` and
+    /// `.kmsExports`.
+    pub fn with_target(self, target: Option<&str>, path: Option<&str>, kms_exports: Option<&str>) -> Self {
+        DeclaredScope {
+            target: target.and_then(TargetKind::parse).or(self.target),
+            target_path: path.map(str::to_string),
+            kms_exports: kms_exports.and_then(|n| n.parse().ok()).unwrap_or(0),
+            ..self
+        }
+    }
+
     /// From the statement of the scope, which is all a CBOM of AegisQ has.
     /// `None` for a statement in other words.
     pub fn from_statement(s: &str) -> Option<Self> {
@@ -53,7 +115,7 @@ impl DeclaredScope {
         // was found at each target.
         let targets = s.split_once(" allow-listed endpoint(s), ").is_some_and(|(n, _)| n.parse::<usize>().is_ok());
         if targets {
-            return Some(DeclaredScope::default());
+            return Some(DeclaredScope { target: Some(TargetKind::Endpoints), ..DeclaredScope::default() });
         }
         let (head, rest) = s.split_once(", except: ")?;
         // The patterns can hold anything, so what follows them is looked for
@@ -73,6 +135,7 @@ impl DeclaredScope {
             include_tfstate: before_state.is_none(),
             syntax_analysis: !rest.ends_with("line rules only (--no-syntax)."),
             languages_with_rules: languages.split(", ").map(str::to_string).collect(),
+            ..DeclaredScope::default()
         })
     }
 
@@ -85,6 +148,21 @@ impl DeclaredScope {
     /// Whether the scan left out what a flag named, or used line rules only.
     pub fn is_reduced(&self) -> bool {
         !self.exclude.is_empty() || !self.syntax_analysis
+    }
+
+    /// What the user of the scan left out with a flag, for whoever reads a
+    /// result of it alone: nothing in that result shows it (V11-8). Made of
+    /// fixed text and numbers.
+    pub fn left_out(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        match self.patterns().len() {
+            0 => {}
+            n => out.push(format!("the scan left out the files that {n} --exclude pattern(s) match; what they hold was not checked")),
+        }
+        if !self.syntax_analysis {
+            out.push("the scan used line rules only (--no-syntax), which find less than syntax analysis".into());
+        }
+        out
     }
 
     /// What is in the scope `earlier` and not in this one, one line each;
@@ -112,7 +190,47 @@ impl DeclaredScope {
         if lost > 0 {
             out.push(format!("it had no rules for {lost} source language(s) that the earlier scan had rules for"));
         }
+        if earlier.kms_exports > self.kms_exports {
+            out.push(format!("it read {} --kms-export file(s) and the earlier scan {}", self.kms_exports, earlier.kms_exports));
+        }
+        if let (Some(now), Some(then)) = (self.kind(), earlier.kind()) {
+            // The exports are counted above, whatever was scanned with them.
+            let same = now == then || then == TargetKind::KmsExports || (now, then) == (TargetKind::Directory, TargetKind::File);
+            if !same {
+                out.push(format!("its target is of another kind ({}, and the earlier one {})", now.label(), then.label()));
+            } else if now.has_path() && then.has_path() {
+                let elsewhere = |p: &str, q: &str| {
+                    let under = now == TargetKind::Directory && (p == "." || q.strip_prefix(p).is_some_and(|r| r.starts_with('/')));
+                    p != q && !under
+                };
+                if let (Some(p), Some(q)) = (&self.target_path, &earlier.target_path) {
+                    if elsewhere(p, q) {
+                        out.push("its target is not the part of the repository that the earlier scan covered, nor above it".into());
+                    }
+                }
+            }
+        }
         out
+    }
+
+    /// Why [`DeclaredScope::missing`] cannot tell whether both scans had the
+    /// same target; `None` when it can.
+    pub fn unknown_target(&self, earlier: &DeclaredScope) -> Option<&'static str> {
+        let (Some(now), Some(then)) = (self.kind(), earlier.kind()) else {
+            return Some("a report does not say what its scan was started on (it was written before AegisQ recorded it)");
+        };
+        let placed = |s: &DeclaredScope, k: TargetKind| !k.has_path() || s.target_path.is_some();
+        // Nothing to compare with exports, and no place when the kinds differ.
+        if !then.has_path() || !now.has_path() || (placed(self, now) && placed(earlier, then)) {
+            return None;
+        }
+        Some("a scan target was not in a repository, so its place in one is not recorded")
+    }
+
+    /// The kind of the target. A probe of AegisQ 1.x has no rules for source
+    /// and does not name it.
+    fn kind(&self) -> Option<TargetKind> {
+        self.target.or_else(|| self.languages_with_rules.is_empty().then_some(TargetKind::Endpoints))
     }
 }
 
@@ -363,15 +481,18 @@ impl Claims {
         out
     }
 
-    /// A summary that counts more findings than the report holds: some were
-    /// taken out after the scan. (A CBOM can hold more than it counts: a
-    /// private key without an occurrence is added when it is read.)
+    /// A summary that counts another number of findings than the report
+    /// holds: it was changed after the scan (V8-6). A CBOM of AegisQ gives
+    /// every finding an occurrence, so there a component without one, which
+    /// is a finding as well, was added too.
     fn counted(&mut self, total: Option<u64>, findings: usize) {
-        if let Some(n) = total.filter(|n| *n > findings as u64) {
-            self.contradictions.push(format!(
-                "the report's summary counts {n} finding(s) and the report has {findings}: findings may have been taken out of it"
-            ));
-        }
+        let what = match total.map(|n| n.cmp(&(findings as u64))) {
+            Some(std::cmp::Ordering::Greater) => "findings may have been taken out of it",
+            Some(std::cmp::Ordering::Less) => "findings may have been added to it, or the summary changed",
+            _ => return,
+        };
+        let n = total.unwrap_or_default();
+        self.contradictions.push(format!("the report's summary counts {n} finding(s) and the report has {findings}: {what}"));
     }
 
     fn read_cbom(&mut self, bytes: &[u8], findings: usize, origin: impl Fn(Option<String>) -> OriginClaim) {
@@ -420,6 +541,7 @@ mod tests {
             include_tfstate: tfstate,
             syntax_analysis: syntax,
             languages_with_rules: languages.iter().map(|s| s.to_string()).collect(),
+            ..DeclaredScope::default()
         };
         let all = of(&[], true, true, true, &["Go", "Python"]);
         let some = of(&["gen/**", "a, b"], false, false, false, &["Go"]);
@@ -436,6 +558,61 @@ mod tests {
             let c: EvidenceCoverage = serde_json::from_str(&format!(r#"{{"complete": true, "scope": {scope}}}"#)).unwrap();
             assert!(c.complete && c.scope.is_none(), "{scope}");
         }
+    }
+
+    /// V8-1: a scan of a part, or of fewer exports, covers less.
+    #[test]
+    fn another_target_covers_less_or_is_not_known() {
+        let of = |kind: &str, path: Option<&str>, exports: u32| {
+            DeclaredScope { languages_with_rules: vec!["Go".into()], ..DeclaredScope::default() }.with_target(
+                Some(kind),
+                path,
+                Some(&exports.to_string()),
+            )
+        };
+        let dir = |p: &str| of("directory", Some(p), 0);
+        let file = |p: &str| of("file", Some(p), 0);
+        let (kms, image) = (of("kms-exports", None, 2), of("image", None, 0));
+        // (later, earlier, whether it covers less, whether it is unknown)
+        for (now, then, less, unknown) in [
+            (dir("."), dir("."), false, false),
+            (dir("."), dir("docs"), false, false),
+            (dir("a"), dir("a/b"), false, false),
+            (dir("docs"), dir("."), true, false),
+            (dir("a/b"), dir("a"), true, false),
+            (dir("a"), dir("ab"), true, false),
+            (dir("a"), dir("b"), true, false),
+            (dir("a"), file("a/x.py"), false, false),
+            (file("a"), file("a/x.py"), true, false),
+            (file("a.py"), file("a.py"), false, false),
+            (file("a.py"), dir("."), true, false),
+            (image.clone(), image.clone(), false, false),
+            (image.clone(), dir("."), true, false),
+            (dir("."), image.clone(), true, false),
+            (dir("."), of("directory", Some("."), 1), true, false),
+            (of("directory", Some("."), 2), kms.clone(), false, false),
+            (of("directory", Some("."), 1), kms.clone(), true, false),
+            (kms.clone(), kms.clone(), false, false),
+            (kms.clone(), dir("."), true, false),
+            (of("directory", None, 0), dir("."), false, true),
+            (dir("."), of("directory", None, 0), false, true),
+            (of("directory", None, 0), of("directory", None, 0), false, true),
+            (dir("."), of("moon", Some("."), 0), false, true),
+            (of("endpoints", None, 0), dir("."), true, false),
+        ] {
+            let missing = now.missing(&then);
+            assert_eq!((!missing.is_empty(), now.unknown_target(&then).is_some()), (less, unknown), "{now:?} {then:?} {missing:?}");
+        }
+        // The native report, and one without the fields.
+        let read = |more: &str| {
+            let scope = r#""include_vendored": false, "exclude": [], "include_tfstate": false, "syntax_analysis": true"#;
+            let c = format!(r#"{{"complete": true, "scope": {{{scope}, "languages_with_rules": ["Go"]{more}}}}}"#);
+            serde_json::from_str::<EvidenceCoverage>(&c).unwrap().scope.unwrap()
+        };
+        let old = read("");
+        let new = read(r#", "target": "directory", "target_path": "docs", "kms_exports": 0"#);
+        assert!(new.missing(&old).is_empty() && new.unknown_target(&old).is_some() && old.unknown_target(&old).is_some());
+        assert_eq!(new, DeclaredScope { syntax_analysis: true, ..dir("docs") });
     }
 
     #[test]

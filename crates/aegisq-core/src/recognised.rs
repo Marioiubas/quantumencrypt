@@ -5,7 +5,7 @@
 //! OID beside a name can add another. Whoever decides by algorithm has to
 //! look at all of them ([`recognised`]).
 
-use crate::algorithm::{aes, chacha20_poly1305, from_oid, hash_from_oid, hmac, sha1, sha2};
+use crate::algorithm::{aes, chacha20_poly1305, des, from_oid, hash_from_oid, hmac, md5, rc4, sha1, sha2, triple_des};
 use crate::untrusted::MAX_NAME;
 use crate::{identify_all, Algorithm};
 
@@ -32,6 +32,26 @@ pub fn oid_algorithms(oid: &str) -> Option<Vec<Algorithm>> {
         "1.2.840.113549.2.9" => vec![hmac(&sha2(256))],
         "1.2.840.113549.2.10" => vec![hmac(&sha2(384))],
         "1.2.840.113549.2.11" => vec![hmac(&sha2(512))],
+        "1.3.6.1.5.5.8.1.1" => vec![hmac(&md5())],
+        "1.3.6.1.5.5.8.1.2" => vec![hmac(&sha1())],
+        // Ciphers of RFC 8018 (appendix B.2) and of OIW, and the key wraps
+        // of RFC 3370.
+        "1.2.840.113549.3.7" | "1.2.840.113549.1.9.16.3.6" | "1.3.14.3.2.17" => vec![triple_des()],
+        "1.2.840.113549.3.4" => vec![rc4()],
+        "1.2.840.113549.3.2" | "1.2.840.113549.1.9.16.3.7" => identify_all("RC2"),
+        "1.3.14.3.2.6" | "1.3.14.3.2.7" | "1.3.14.3.2.8" | "1.3.14.3.2.9" => vec![des()],
+        // Password-based encryption: PBES1 (RFC 8018 appendix A.3) and
+        // PKCS#12 (RFC 7292 appendix C). PBES2 has its cipher in its
+        // parameters, which an OID does not show.
+        "1.2.840.113549.1.5.1" => identify_all("PBEWithMD2AndDES"),
+        "1.2.840.113549.1.5.3" => identify_all("PBEWithMD5AndDES"),
+        "1.2.840.113549.1.5.4" => identify_all("PBEWithMD2AndRC2"),
+        "1.2.840.113549.1.5.6" => identify_all("PBEWithMD5AndRC2"),
+        "1.2.840.113549.1.5.10" => identify_all("PBEWithSHA1AndDES"),
+        "1.2.840.113549.1.5.11" => identify_all("PBEWithSHA1AndRC2"),
+        "1.2.840.113549.1.12.1.1" | "1.2.840.113549.1.12.1.2" => identify_all("PBEWithSHA1AndRC4"),
+        "1.2.840.113549.1.12.1.3" | "1.2.840.113549.1.12.1.4" => identify_all("PBEWithSHA1And3DES"),
+        "1.2.840.113549.1.12.1.5" | "1.2.840.113549.1.12.1.6" => identify_all("PBEWithSHA1AndRC2"),
         // RFC 8103.
         "1.2.840.113549.1.9.16.3.18" => vec![chacha20_poly1305()],
         // PBKDF2 (RFC 8018) and HKDF with a digest (RFC 8619).
@@ -52,9 +72,14 @@ pub struct Recognised {
     pub by_oid: Vec<Algorithm>,
 }
 
-/// Every algorithm named in the first [`MAX_NAME`] characters of `name`.
+/// Every algorithm named in the first [`MAX_NAME`] characters of `name`. Some
+/// tools write an OID there.
 pub fn named(name: &str) -> Vec<Algorithm> {
-    identify_all(name.char_indices().nth(MAX_NAME).map_or(name, |(end, _)| &name[..end]))
+    let found = identify_all(name.char_indices().nth(MAX_NAME).map_or(name, |(end, _)| &name[..end]));
+    if found.is_empty() {
+        return oid_algorithms(name.trim()).unwrap_or_default();
+    }
+    found
 }
 
 /// See [`Recognised`].
@@ -90,6 +115,38 @@ mod tests {
         assert_eq!(families("Signature-A", Some("1.2.840.113549.1.1.5")), [Family::Rsa, Family::Sha1]);
         assert_eq!(families("RSA", Some("1.2.840.113549.1.1.4")), [Family::Rsa, Family::Rsa, Family::Md5]);
         assert_eq!(families("Signature-A", Some("1.2.3")), []);
+    }
+
+    /// V11-9: what an old cipher or a password-based encryption is called by
+    /// its OID alone, beside the name or in its place.
+    #[test]
+    fn the_oid_of_a_weak_cipher_names_it() {
+        use Family::*;
+        for (oid, want) in [
+            ("1.2.840.113549.3.7", &[TripleDes][..]),
+            ("1.2.840.113549.3.4", &[Rc4]),
+            ("1.3.14.3.2.7", &[Des]),
+            ("1.2.840.113549.1.5.3", &[Kdf, Des]),
+            ("1.2.840.113549.1.5.10", &[Kdf, Des]),
+            ("1.2.840.113549.1.12.1.1", &[Kdf, Rc4]),
+            ("1.2.840.113549.1.12.1.3", &[Kdf, TripleDes]),
+        ] {
+            assert_eq!(families("Cipher-A", Some(oid)), want, "{oid}");
+            assert_eq!(families(oid, None), want, "{oid} as the name");
+        }
+        // Each of the list has a weak part.
+        for oid in ["3.2", "3.4", "3.7", "1.5.1", "1.5.3", "1.5.4", "1.5.6", "1.5.10", "1.5.11", "1.9.16.3.6", "1.9.16.3.7"]
+            .into_iter()
+            .map(|tail| format!("1.2.840.113549.{tail}"))
+            .chain((1..=6).map(|n| format!("1.2.840.113549.1.12.1.{n}")))
+            .chain([6, 7, 8, 9, 17].map(|n| format!("1.3.14.3.2.{n}")))
+        {
+            let found = oid_algorithms(&oid).unwrap_or_default();
+            assert!(found.iter().any(|a| a.status == QuantumStatus::ClassicallyBroken), "{oid}: {found:?}");
+        }
+        for no in ["1.2.840.113549.1.5.13", "1.2.840.113549.3.70", "1.2.840.113549.1.12.1.7", "1.3.14.3.2", "3.7"] {
+            assert_eq!(oid_algorithms(no), None, "{no}");
+        }
     }
 
     #[test]

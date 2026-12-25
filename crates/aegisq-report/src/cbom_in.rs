@@ -31,9 +31,10 @@
 //! classified by this AegisQ's taxonomy and findings assessed with the
 //! default assumptions, usage unknown (so the worst case). Whatever a
 //! component says about its algorithm counts, and the worst of it decides:
-//! the name, the OID, the primitive, the size, the curve, the mode and the
-//! components it refers to. A reference to nothing is an unknown algorithm,
-//! and so is one with a property that is not understood or does not fit.
+//! the name, the OID, the primitive, the size, the curve, the mode, the
+//! security level, the size of a key and the components it refers to. A
+//! reference to nothing is an unknown algorithm, and so is one with a
+//! property that is not understood or does not fit.
 //!
 //! **Components are read wherever CycloneDX has them**: in `components` and
 //! `metadata.component`, and, when they are cryptographic assets, also in
@@ -41,10 +42,15 @@
 //! `pedigree`. A CBOM whose `compositions` call a part incomplete is read as
 //! one of an incomplete scan.
 //!
-//! **What is left out** is said in the snapshot's notes: assets without
-//! occurrences, related material other than public and private keys, and
-//! components that are not cryptographic assets. A private key is never left
-//! out: without an occurrence it is a finding at its component's `bom-ref`.
+//! **An asset without an occurrence** is a finding at its component's
+//! `bom-ref`, and a note says how many there are: `evidence.occurrences` is
+//! optional in CycloneDX. An algorithm or a public key that a certificate, a
+//! key or a protocol refers to is a part of that finding and none of its own.
+//! An asset that has no `cryptoProperties` is classified by its name.
+//!
+//! **What is left out** is said in the snapshot's notes, with the place of
+//! the first few: related material other than public and private keys. So is
+//! the number of components that are not cryptographic assets.
 //! A kind of asset or a top-level field that CycloneDX 1.6 does not define
 //! is an error.
 //!
@@ -54,7 +60,8 @@
 use crate::cbom::{OccurrenceIdentity, ASSUMPTIONS_PROPERTY, OCCURRENCE_PROPERTY, POLICY_ORIGIN_PROPERTY};
 use crate::diff::{FromCbom, InputFormat, Snapshot};
 use crate::json_in::{json_error, Obj};
-use aegisq_core::recognised::{oid_algorithms, recognised};
+use aegisq_core::algorithm::{dh, rsa};
+use aegisq_core::recognised::{named, oid_algorithms, recognised};
 use aegisq_core::untrusted::{is_unsafe_char, safe_name, MAX_NAME};
 use aegisq_core::{
     fingerprint, identify_all, Algorithm, AssetKind, CertificateInfo, Confidence, Family, Finding, KeyMaterialKind, LibraryInfo, Location,
@@ -86,6 +93,11 @@ pub const MAX_STRING_CHARS: usize = 1024;
 /// finding keeps. Past them a name can say anything, so a longer one is
 /// unknown at best.
 const MAX_CLASSIFIED_CHARS: usize = MAX_NAME;
+/// Below this strength a public-key algorithm is broken today
+/// (SP 800-131A).
+const MIN_CLASSICAL_BITS: u64 = 112;
+/// How many places a note names.
+const NAMED_PLACES: usize = 5;
 /// The CycloneDX version AegisQ reads.
 pub const SPEC_VERSION: &str = "1.6";
 /// The detector recorded on findings read from a CBOM.
@@ -118,6 +130,74 @@ impl std::error::Error for CbomError {}
 // ---------------------------------------------------------------------------
 // The parts of CycloneDX 1.6 that are read. Anything not named here,
 // including every key-material `value`, is skipped by serde unread.
+
+/// The names of the fields below, for [`crate::attest::check_signed_report`].
+#[cfg(feature = "signing")]
+pub(crate) const FIELDS: &[&str] = &[
+    "aggregate",
+    "algorithmProperties",
+    "algorithmRef",
+    "algorithms",
+    "ancestors",
+    "annotations",
+    "assetType",
+    "bom-ref",
+    "bomFormat",
+    "certificateFormat",
+    "certificateProperties",
+    "cipherSuites",
+    "classicalSecurityLevel",
+    "component",
+    "components",
+    "compositions",
+    "cryptoProperties",
+    "cryptoRefArray",
+    "curve",
+    "declarations",
+    "definitions",
+    "dependencies",
+    "descendants",
+    "description",
+    "evidence",
+    "externalReferences",
+    "format",
+    "formulation",
+    "ikev2TransformTypes",
+    "issuerName",
+    "line",
+    "location",
+    "metadata",
+    "mode",
+    "name",
+    "nistQuantumSecurityLevel",
+    "notValidAfter",
+    "notValidBefore",
+    "occurrences",
+    "oid",
+    "parameterSetIdentifier",
+    "pedigree",
+    "primitive",
+    "properties",
+    "protocolProperties",
+    "purl",
+    "relatedCryptoMaterialProperties",
+    "serialNumber",
+    "services",
+    "signature",
+    "signatureAlgorithmRef",
+    "size",
+    "specVersion",
+    "subjectName",
+    "subjectPublicKeyRef",
+    "targets",
+    "timestamp",
+    "tools",
+    "type",
+    "value",
+    "variants",
+    "version",
+    "vulnerabilities",
+];
 
 /// Every top-level field of CycloneDX 1.6, so that a misspelt `Components`
 /// is an error and not a CBOM without components.
@@ -594,9 +674,10 @@ fn stated(name: &str, named: &[Algorithm], props: &AlgorithmProperties) -> State
     if !matches!(mode, "other" | "unknown") {
         add(mode, "-", lead.and_then(|a| a.mode.as_deref()).filter(|m| *m != "other"));
     }
-    // Below 112 bits (SP 800-131A) and below what the name stands for.
+    // Below 112 bits (SP 800-131A) and below what the name stands for. For a
+    // public-key algorithm that is a key size ([`algorithm_of`]).
     let known = lead.and_then(|a| a.classical_bits).unwrap_or(u16::MAX);
-    out.unclear |= props.classical_bits.is_some_and(|b| b < 112 && b < u64::from(known));
+    out.unclear |= props.classical_bits.is_some_and(|b| b < MIN_CLASSICAL_BITS && b < u64::from(known));
     out
 }
 
@@ -613,14 +694,20 @@ fn algorithm_of(c: &Component) -> Algorithm {
     let props = crypto.and_then(|p| p.algorithm.as_ref());
     let oid = crypto.and_then(|p| clean_opt(&p.oid));
     let head: String = name.chars().take(MAX_CLASSIFIED_CHARS).collect();
-    let named = identify_all(&head);
+    let named = named(&head);
     let by_oid = oid.as_deref().map(|o| oid_algorithms(o.trim()));
     let unknown_oid = matches!(by_oid, Some(None));
     let by_oid = by_oid.flatten().unwrap_or_default();
     let primitive = props.and_then(|p| p.primitive.as_deref()).map(parse_primitive).unwrap_or(Primitive::Unknown);
-    let Stated { algorithms: by_property, unclear } = props.map(|p| stated(&head, &named, p)).unwrap_or_default();
+    let Stated { algorithms: mut by_property, unclear } = props.map(|p| stated(&head, &named, p)).unwrap_or_default();
 
     let candidates = || named.iter().chain(&by_oid);
+    // RSA of 80 bits is RSA-1024, whatever else the component says.
+    if props.and_then(|p| p.classical_bits).is_some_and(|b| b < MIN_CLASSICAL_BITS) {
+        by_property.extend(
+            candidates().find(|a| a.is_shor_breakable()).map(|a| Algorithm { status: QuantumStatus::ClassicallyBroken, ..a.clone() }),
+        );
+    }
     let contradicted = purpose(primitive).is_some_and(|p| {
         let mut known = candidates().filter_map(|a| purpose(a.primitive)).peekable();
         known.peek().is_some() && !known.any(|k| k == p)
@@ -675,11 +762,48 @@ fn algorithm_of(c: &Component) -> Algorithm {
     }
 }
 
+/// `a` with a key of `size` bits. A name that says no size gets it
+/// (`RSA` is `RSA-1024`), and so does one that says a larger one; in every
+/// case a key below 112 bits of security makes the status "broken".
+fn with_size(a: &Algorithm, size: u32) -> Algorithm {
+    let sized = match a.family {
+        Family::Rsa => rsa(Some(size)),
+        Family::Dh => dh(Some(size)),
+        Family::Dsa => Algorithm { name: format!("DSA-{size}"), parameter_set: Some(size.to_string()), ..dh(Some(size)) },
+        // Half the size of the field, to within a bit.
+        Family::Ecdsa | Family::Ecdh | Family::EdDsa | Family::Xdh => {
+            let status = if size < 224 { QuantumStatus::ClassicallyBroken } else { a.status };
+            Algorithm { name: String::new(), status, classical_bits: u16::try_from(size / 2).ok(), ..a.clone() }
+        }
+        // The size of a key says nothing about the parameters of ML-KEM.
+        _ => return a.clone(),
+    };
+    let status = worst_status([a.status, sized.status]);
+    if sized.status != QuantumStatus::ClassicallyBroken && a.parameter_set.is_some()
+        || a.classical_bits.zip(sized.classical_bits).is_some_and(|(a, by_size)| a <= by_size)
+        || sized.name.is_empty() && status == a.status
+    {
+        return Algorithm { status, ..a.clone() };
+    }
+    // `RSA`, `DH` or `RSA-2048`, and not `SHA1withRSA`.
+    let base = a.name.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '-' | '_' | ' '));
+    let plain = !sized.name.is_empty() && ["rsa", "dh", "ffdh", "dsa"].contains(&base.to_ascii_lowercase().as_str());
+    Algorithm {
+        name: if plain { sized.name } else { a.name.clone() },
+        parameter_set: if plain { sized.parameter_set } else { a.parameter_set.clone() },
+        classical_bits: sized.classical_bits,
+        status,
+        ..a.clone()
+    }
+}
+
 /// Components by `bom-ref`, and the algorithms of the algorithm components.
 struct Index<'a> {
     bom: &'a Bom,
     components: BTreeMap<&'a str, &'a Component>,
     algorithms: BTreeMap<&'a str, Known>,
+    /// The algorithms of keys that say their size, with it.
+    keys: BTreeMap<&'a str, Known>,
 }
 
 /// An algorithm component, and the names of everything recognised in it.
@@ -689,8 +813,7 @@ struct Known {
 }
 
 impl Known {
-    fn new(c: &Component) -> Self {
-        let algorithm = algorithm_of(c);
+    fn new(algorithm: Algorithm) -> Self {
         let found = recognised(&algorithm);
         Known { names: found.by_name.into_iter().chain(found.by_oid).map(|a| a.name).collect(), algorithm }
     }
@@ -711,11 +834,22 @@ impl<'a> Index<'a> {
                     place(bom, first)
                 )));
             }
-            if c.crypto.as_ref().is_some_and(|p| p.asset_type == "algorithm") && !algorithms.contains_key(r) {
-                algorithms.insert(r, Known::new(c));
+            // Without cryptoProperties its name is all there is.
+            let algorithm = c.crypto.as_ref().is_none_or(|p| p.asset_type == "algorithm");
+            if c.kind == "cryptographic-asset" && algorithm && !algorithms.contains_key(r) {
+                algorithms.insert(r, Known::new(algorithm_of(c)));
             }
         }
-        Ok(Index { bom, components, algorithms })
+        let mut index = Index { bom, components, algorithms, keys: BTreeMap::new() };
+        let sized = |(r, c): (&&'a str, &&'a Component)| {
+            let m = c.crypto.as_ref()?.material.as_ref()?;
+            // 0 is no size.
+            let size = u32::try_from(m.size?).ok().filter(|s| *s > 0)?;
+            Some((*r, Known::new(with_size(&index.known(m.algorithm.as_deref())?.algorithm, size))))
+        };
+        let keys = index.components.iter().filter_map(sized).collect();
+        index.keys = keys;
+        Ok(index)
     }
 
     fn known(&self, r: Option<&str>) -> Option<&Known> {
@@ -738,9 +872,14 @@ impl<'a> Index<'a> {
     /// `subjectPublicKeyRef`: a key component, or the algorithm itself.
     fn public_key(&self, r: Option<&str>) -> (Option<&Known>, Option<u32>) {
         match r.and_then(|r| self.crypto(r)).and_then(|p| p.material.as_ref()) {
-            Some(m) => (self.known(m.algorithm.as_deref()), m.size.and_then(|s| u32::try_from(s).ok())),
+            Some(m) => (self.of_key(r, m), m.size.and_then(|s| u32::try_from(s).ok())),
             None => (self.known(r), None),
         }
+    }
+
+    /// The algorithm of the key `r`, with its size.
+    fn of_key(&self, r: Option<&str>, m: &MaterialProperties) -> Option<&Known> {
+        r.and_then(|r| self.keys.get(r)).or_else(|| self.known(m.algorithm.as_deref()))
     }
 
     /// The algorithms a protocol's reference stands for: an algorithm, or
@@ -750,14 +889,14 @@ impl<'a> Index<'a> {
     /// times.
     fn referenced(&self, r: &str) -> impl Iterator<Item = Option<&Known>> {
         let (one, two) = match self.crypto(r) {
-            None => (Some(None), None),
+            None => (Some(self.known(Some(r))), None),
             Some(p) => match (p.asset_type.as_str(), &p.certificate, &p.material) {
                 ("algorithm", ..) => (Some(self.known(Some(r))), None),
                 ("certificate", Some(c), _) => {
                     (Some(self.known(c.signature_algorithm.as_deref())), Some(self.public_key(c.public_key.as_deref()).0))
                 }
                 (_, _, Some(m)) => match (&m.algorithm, m.kind.as_deref()) {
-                    (Some(a), _) => (Some(self.known(Some(a))), None),
+                    (Some(_), _) => (Some(self.of_key(Some(r), m)), None),
                     (None, Some("private-key" | "public-key" | "secret-key" | "key")) => (Some(None), None),
                     // A nonce or a tag is no algorithm.
                     (None, _) => (None, None),
@@ -1033,6 +1172,24 @@ fn check_kinds(bom: &Bom, c: &Component) -> Result<(), CbomError> {
     }
 }
 
+/// The kind of key a component is, if it is one that AegisQ reports.
+fn key_kind(c: &Component) -> Option<KeyMaterialKind> {
+    match c.crypto.as_ref()?.material.as_ref()?.kind.as_deref() {
+        Some(PRIVATE_KEY) => Some(KeyMaterialKind::PrivateKey),
+        Some("public-key") => Some(KeyMaterialKind::PublicKey),
+        _ => None,
+    }
+}
+
+/// Whether [`asset_of`] makes something of a cryptographic asset, without
+/// making it.
+fn is_reported(c: &Component) -> bool {
+    c.crypto.as_ref().is_none_or(|p| match p.asset_type.as_str() {
+        "related-crypto-material" => key_kind(c).is_some(),
+        t => ASSET_TYPES.contains(&t),
+    })
+}
+
 /// What kind of finding a component is, if any.
 fn asset_of(c: &Component, index: &Index) -> Option<AssetKind> {
     if c.kind == "library" {
@@ -1054,7 +1211,8 @@ fn asset_of(c: &Component, index: &Index) -> Option<AssetKind> {
     if c.kind != "cryptographic-asset" {
         return None;
     }
-    let p = c.crypto.as_ref()?;
+    // The type alone says that it is one; its name says which.
+    let Some(p) = c.crypto.as_ref() else { return Some(AssetKind::Algorithm) };
     match p.asset_type.as_str() {
         "algorithm" => Some(AssetKind::Algorithm),
         "certificate" => {
@@ -1081,13 +1239,8 @@ fn asset_of(c: &Component, index: &Index) -> Option<AssetKind> {
         }
         "protocol" => Some(AssetKind::Protocol(protocol_of(c, index))),
         "related-crypto-material" => {
-            let m = p.material.as_ref()?;
-            let kind = match m.kind.as_deref() {
-                Some(PRIVATE_KEY) => KeyMaterialKind::PrivateKey,
-                Some("public-key") => KeyMaterialKind::PublicKey,
-                _ => return None,
-            };
-            Some(AssetKind::KeyMaterial { kind, format: clean_opt(&m.format).unwrap_or_else(|| "format not given".into()) })
+            let format = p.material.as_ref().and_then(|m| clean_opt(&m.format)).unwrap_or_else(|| "format not given".into());
+            Some(AssetKind::KeyMaterial { kind: key_kind(c)?, format })
         }
         _ => None,
     }
@@ -1099,7 +1252,8 @@ fn primary_algorithm(c: &Component, asset: &AssetKind, index: &Index) -> Option<
         AssetKind::Algorithm => index.algorithm(c.bom_ref.as_deref()).or_else(|| Some(algorithm_of(c))),
         AssetKind::Certificate(info) => info.public_key_algorithm.clone().or_else(|| info.signature_algorithm.clone()),
         AssetKind::KeyMaterial { .. } => {
-            index.algorithm(c.crypto.as_ref().and_then(|p| p.material.as_ref()).and_then(|m| m.algorithm.as_deref()))
+            let known = c.crypto.as_ref().and_then(|p| p.material.as_ref()).and_then(|m| index.of_key(c.bom_ref.as_deref(), m));
+            known.map(|k| k.algorithm.clone())
         }
         AssetKind::Protocol(_) | AssetKind::Library(_) => None,
     }
@@ -1143,10 +1297,6 @@ impl Budget {
     }
 }
 
-fn is_private_key(asset: &AssetKind) -> bool {
-    matches!(asset, AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, .. })
-}
-
 /// The identity of a best-effort finding: the component, its algorithm and
 /// the path, exactly as the CBOM has them. Each is hashed with its length,
 /// so that no two sets of fields give one identity by where they are cut or
@@ -1175,9 +1325,54 @@ impl Identity {
     }
 }
 
+fn occurrences(c: &Component) -> &[Obj<Occurrence>] {
+    c.evidence.as_ref().map(|e| e.occurrences.as_slice()).unwrap_or_default()
+}
+
+/// A component for [`FromCbom`], by its exact `bom-ref`.
+fn component_id(c: &Component) -> [u8; 32] {
+    Sha256::digest(c.bom_ref.as_deref().unwrap_or(&c.name)).into()
+}
+
+/// The components that the findings of `of` hold already: the algorithms
+/// they refer to, and the key of a certificate. An algorithm refers to
+/// nothing, and a key only to an algorithm, so nothing covers itself.
+fn covered<'a>(of: &[&'a Component], index: &Index) -> BTreeSet<&'a str> {
+    let mut out = BTreeSet::new();
+    for c in of.iter().filter(|c| c.kind == "cryptographic-asset" && is_reported(c)) {
+        let Some(p) = c.crypto.as_ref().filter(|p| p.asset_type != "algorithm") else { continue };
+        out.extend(references(c).into_iter().filter(|r| index.algorithms.contains_key(r)));
+        let key = p.certificate.as_ref().filter(|_| p.asset_type == "certificate").and_then(|cp| cp.public_key.as_deref());
+        let is_public = |r: &&str| index.components.get(r).and_then(|c| key_kind(c)) == Some(KeyMaterialKind::PublicKey);
+        out.extend(key.filter(is_public));
+    }
+    out
+}
+
+/// The places of the first few of `of`.
+fn places(of: &[&Component], index: &Index) -> String {
+    let mut names: Vec<String> = of.iter().take(NAMED_PLACES).map(|c| index.place(c)).collect();
+    if of.len() > names.len() {
+        names.push("...".into());
+    }
+    names.join(", ")
+}
+
+/// What is said of the assets that are findings without a location.
+fn nowhere_note(of: &[&Component], index: &Index) -> Option<String> {
+    (!of.is_empty()).then(|| {
+        format!(
+            "{} cryptographic asset(s) of a CBOM have no evidence.occurrences, so where they are is not known; each is listed once, at \
+             its bom-ref: {}.",
+            of.len(),
+            places(of, index)
+        )
+    })
+}
+
 /// The findings of one component read best effort, one per occurrence, each
-/// with its identity. A private key without an occurrence is one finding, at
-/// the component's `bom-ref`.
+/// with its identity. An asset without an occurrence is one finding, at the
+/// component's `bom-ref`.
 fn best_effort_findings(
     c: &Component,
     asset: AssetKind,
@@ -1185,7 +1380,7 @@ fn best_effort_findings(
     policy: &Policy,
     budget: &mut Budget,
 ) -> Result<Vec<(String, AssessedFinding)>, CbomError> {
-    let occurrences = c.evidence.as_ref().map(|e| e.occurrences.as_slice()).unwrap_or_default();
+    let occurrences = occurrences(c);
     let algorithm = primary_algorithm(c, &asset, index);
     let identity = Identity::new(c, algorithm.as_ref());
     let nowhere = Location { path: component_ref(c), line: None };
@@ -1228,25 +1423,20 @@ fn is_fingerprint(s: &str) -> bool {
     (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Findings of a CBOM with AegisQ's per-occurrence identities.
-/// `digests` gets those of their evidence, as far as it has them.
-fn exact(
-    all: &[&Component],
-    index: &Index,
-    notes: &mut Vec<String>,
-    digests: &mut Vec<Option<String>>,
-) -> Result<Vec<AssessedFinding>, CbomError> {
+/// Findings of a CBOM with AegisQ's per-occurrence identities. `from_cbom`
+/// gets the digests of their evidence, as far as it has them.
+fn exact(all: &[&Component], index: &Index, notes: &mut Vec<String>, from_cbom: &mut FromCbom) -> Result<Vec<AssessedFinding>, CbomError> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
     let mut unidentified = 0;
     let mut budget = Budget::default();
-    let mut keys = Vec::new();
+    let mut nowhere = Vec::new();
     // What the identified components stand on: their algorithms and keys
     // have no occurrence of their own.
     let mut used: BTreeSet<&str> = BTreeSet::new();
     let mut unused: Vec<&Component> = Vec::new();
     for c in all {
-        let occurrences = c.evidence.as_ref().map(|e| e.occurrences.as_slice()).unwrap_or_default();
+        let occurrences = occurrences(c);
         let ids: Vec<&str> =
             c.properties.iter().filter(|p| p.name == OCCURRENCE_PROPERTY).map(|p| p.value.as_deref().unwrap_or("")).collect();
         if ids.is_empty() {
@@ -1262,12 +1452,7 @@ fn exact(
             }
             unidentified += usize::from(!occurrences.is_empty());
             if c.kind == "cryptographic-asset" {
-                match asset_of(c, index) {
-                    Some(asset) if is_private_key(&asset) => {
-                        keys.extend(best_effort_findings(c, asset, index, &Policy::default(), &mut budget)?)
-                    }
-                    _ => unused.push(c),
-                }
+                unused.push(c);
             }
             continue;
         }
@@ -1326,15 +1511,10 @@ fn exact(
                 // when compared (AQ-06).
                 return Err(CbomError::Invalid(format!("a fingerprint appears more than once, the second time in {}", index.place(c))));
             }
-            digests.push(id.evidence.filter(|e| is_fingerprint(e)));
+            from_cbom.components.push(component_id(c));
+            from_cbom.evidence.push(id.evidence.filter(|e| is_fingerprint(e)));
             out.push(AssessedFinding { finding: f, assessment, fingerprint });
         }
-    }
-    for f in with_fingerprints(keys) {
-        if !seen.insert(f.fingerprint.clone()) {
-            return Err(CbomError::Invalid("the fingerprint of a private key without an identity appears more than once".into()));
-        }
-        out.push(f);
     }
     if unidentified > 0 {
         notes.push(format!("{unidentified} CBOM component(s) with occurrences but no {OCCURRENCE_PROPERTY} identity were not compared."));
@@ -1346,15 +1526,31 @@ fn exact(
         let next = index.components.get(r).map(|c| references(c)).unwrap_or_default();
         todo.extend(next.into_iter().filter(|r| used.insert(r)));
     }
-    unused.retain(|c| c.bom_ref.as_deref().is_none_or(|r| !used.contains(r)));
-    if !unused.is_empty() {
-        let names: Vec<String> = unused.iter().take(5).map(|c| index.place(c)).collect();
-        let more = if unused.len() > names.len() { ", ..." } else { "" };
+    // A private key is never a part of something else.
+    let private = |c: &Component| key_kind(c) == Some(KeyMaterialKind::PrivateKey);
+    unused.retain(|c| c.bom_ref.as_deref().is_none_or(|r| !used.contains(r)) || private(c));
+    let held = covered(&unused, index);
+    unused.retain(|c| c.bom_ref.as_deref().is_none_or(|r| !held.contains(r)));
+    let (listed, left_out): (Vec<&Component>, Vec<&Component>) = unused.into_iter().partition(|c| is_reported(c));
+    for c in &listed {
+        let Some(asset) = asset_of(c, index) else { continue };
+        nowhere.extend(best_effort_findings(c, asset, index, &Policy::default(), &mut budget)?);
+        from_cbom.components.push(component_id(c));
+        from_cbom.unplaced.insert(component_id(c));
+    }
+    for f in with_fingerprints(nowhere) {
+        if !seen.insert(f.fingerprint.clone()) {
+            return Err(CbomError::Invalid("the fingerprint of an asset without an identity appears more than once".into()));
+        }
+        out.push(f);
+    }
+    notes.extend(nowhere_note(&listed, index));
+    if !left_out.is_empty() {
         notes.push(format!(
             "{} cryptographic asset(s) of a CBOM have neither an occurrence nor a finding that refers to them and were not compared or \
-             checked: {}{more}.",
-            unused.len(),
-            names.join(", ")
+             checked: {}.",
+            left_out.len(),
+            places(&left_out, index)
         ));
     }
     Ok(out)
@@ -1362,42 +1558,60 @@ fn exact(
 
 /// Findings of a CBOM without per-occurrence identities: one per occurrence
 /// of a cryptographic asset, identified by the component's bom-ref, its
-/// algorithm and the occurrence's path, numbered by line.
-fn best_effort(all: &[&Component], index: &Index, notes: &mut Vec<String>) -> Result<Vec<AssessedFinding>, CbomError> {
+/// algorithm and the occurrence's path, numbered by line, and one for each
+/// asset without an occurrence that no other finding holds.
+fn best_effort(
+    all: &[&Component],
+    index: &Index,
+    notes: &mut Vec<String>,
+    from_cbom: &mut FromCbom,
+) -> Result<Vec<AssessedFinding>, CbomError> {
     let policy = Policy::default();
     let mut budget = Budget::default();
     let mut out: Vec<(String, AssessedFinding)> = Vec::new();
-    let (mut no_occurrences, mut other_material, mut vague_material, mut not_crypto) = (0, 0, 0, 0);
+    let held = covered(all, index);
+    let (mut nowhere, mut other_material, mut vague_material, mut not_crypto) = (Vec::new(), Vec::new(), Vec::new(), 0);
     for c in all {
         if c.kind != "cryptographic-asset" {
             not_crypto += 1;
             continue;
         }
+        if occurrences(c).is_empty() {
+            from_cbom.unplaced.insert(component_id(c));
+        }
         let Some(asset) = asset_of(c, index) else {
+            // Its place is not what the later CBOM leaves out.
+            from_cbom.unplaced.insert(component_id(c));
             // A `key` can be a private key: it is not said.
             let kind = c.crypto.as_ref().and_then(|p| p.material.as_ref()).and_then(|m| m.kind.as_deref());
             match kind {
-                None | Some("key" | "other" | "unknown") => vague_material += 1,
-                Some(_) => other_material += 1,
+                None | Some("key" | "other" | "unknown") => vague_material.push(*c),
+                Some(_) => other_material.push(*c),
             }
             continue;
         };
-        if !is_private_key(&asset) && c.evidence.as_ref().is_none_or(|e| e.occurrences.is_empty()) {
-            no_occurrences += 1;
-            continue;
+        if occurrences(c).is_empty() {
+            if c.bom_ref.as_deref().is_some_and(|r| held.contains(r)) {
+                continue;
+            }
+            nowhere.push(*c);
         }
-        out.extend(best_effort_findings(c, asset, index, &policy, &mut budget)?);
+        let found = best_effort_findings(c, asset, index, &policy, &mut budget)?;
+        from_cbom.components.extend(std::iter::repeat_n(component_id(c), found.len()));
+        out.extend(found);
     }
+    notes.extend(nowhere_note(&nowhere, index));
     let mut skipped = Vec::new();
-    for (n, what) in [
-        (no_occurrences, "cryptographic asset(s) without evidence.occurrences"),
+    for (of, what) in [
         (other_material, "cryptographic asset(s) of a kind AegisQ does not report (secret keys, nonces and other related material)"),
         (vague_material, "cryptographic asset(s) that do not say whether they hold a private key (type key, other, unknown or none)"),
-        (not_crypto, "component(s) that are not cryptographic assets (libraries, applications...)"),
     ] {
-        if n > 0 {
-            skipped.push(format!("{n} {what}"));
+        if !of.is_empty() {
+            skipped.push(format!("{} {what}: {}", of.len(), places(&of, index)));
         }
+    }
+    if not_crypto > 0 {
+        skipped.push(format!("{not_crypto} component(s) that are not cryptographic assets (libraries, applications...)"));
     }
     if !skipped.is_empty() {
         notes.push(format!("Read from a CBOM best effort; not compared: {}.", skipped.join("; ")));
@@ -1438,8 +1652,14 @@ fn coverage_of(properties: &[Obj<Property>], bom: &Bom) -> Result<Option<Evidenc
         values("aegisq:coverage.evidenceStatus"),
         values("aegisq:coverage.failure").chain(said.as_deref()),
     );
-    let mut scopes = values("aegisq:coverage.scope");
-    let scope = scopes.next().filter(|_| scopes.next().is_none()).and_then(DeclaredScope::from_statement);
+    // One that is there twice says nothing.
+    let one = |name| {
+        let mut v = values(name);
+        v.next().filter(|_| v.next().is_none())
+    };
+    let scope = one("aegisq:coverage.scope")
+        .and_then(DeclaredScope::from_statement)
+        .map(|s| s.with_target(one("aegisq:coverage.target"), one("aegisq:coverage.targetPath"), one("aegisq:coverage.kmsExports")));
     Ok(coverage.map(|c| EvidenceCoverage { scope, ..c }))
 }
 
@@ -1503,9 +1723,15 @@ pub fn read(bytes: &[u8]) -> Result<Snapshot, CbomError> {
     all.iter().try_for_each(|c| check_kinds(&bom, c))?;
     let index = Index::new(&bom, &all)?;
     let identified = all.iter().any(|c| c.properties.iter().any(|p| p.name == OCCURRENCE_PROPERTY));
+    let tools = metadata.and_then(|m| m.tools.as_ref()).map(Tools::list).unwrap_or_default();
+    let aegisq = tools.iter().find(|t| t.name == "aegisq");
+    // A scan of AegisQ without a finding has no occurrence to identify.
+    let own = identified || aegisq.is_some() && all.iter().all(|c| occurrences(c).is_empty());
     let mut notes = Vec::new();
-    let mut evidence = Vec::new();
-    let findings = if identified { exact(&all, &index, &mut notes, &mut evidence)? } else { best_effort(&all, &index, &mut notes)? };
+    let subject = described.map(|c| clean(&c.name)).unwrap_or_default();
+    let mut from_cbom = FromCbom { subject_altered: described.is_some_and(|c| c.name != subject), ..FromCbom::default() };
+    let findings =
+        if own { exact(&all, &index, &mut notes, &mut from_cbom)? } else { best_effort(&all, &index, &mut notes, &mut from_cbom)? };
     let dangling = all.iter().flat_map(|c| references(c)).filter(|r| !index.components.contains_key(r)).count();
     if dangling > 0 {
         notes.push(format!("{dangling} reference(s) of a CBOM name no component of it; what they stand for is unknown."));
@@ -1513,15 +1739,9 @@ pub fn read(bytes: &[u8]) -> Result<Snapshot, CbomError> {
 
     let properties = metadata.map(|m| m.properties.as_slice()).unwrap_or_default();
     let origin = properties.iter().find(|p| p.name == POLICY_ORIGIN_PROPERTY).and_then(|p| p.value.as_deref());
-    let tools = metadata.and_then(|m| m.tools.as_ref()).map(Tools::list).unwrap_or_default();
-    let version = tools.iter().find(|t| t.name == "aegisq").and_then(|t| clean_opt(&t.version)).unwrap_or_default();
+    let version = aegisq.and_then(|t| clean_opt(&t.version)).unwrap_or_default();
     let mut digests = properties.iter().filter(|p| p.name == ASSUMPTIONS_PROPERTY).map(|p| p.value.as_deref());
-    let subject = described.map(|c| clean(&c.name)).unwrap_or_default();
-    let from_cbom = FromCbom {
-        evidence,
-        subject_altered: described.is_some_and(|c| c.name != subject),
-        assumptions_sha256: digests.next().flatten().filter(|d| is_fingerprint(d) && digests.next().is_none()).map(str::to_string),
-    };
+    from_cbom.assumptions_sha256 = digests.next().flatten().filter(|d| is_fingerprint(d) && digests.next().is_none()).map(str::to_string);
     let mut snapshot = Snapshot {
         schema_version: None,
         subject,
@@ -1534,7 +1754,7 @@ pub fn read(bytes: &[u8]) -> Result<Snapshot, CbomError> {
         findings,
         ai_assets: None,
         format: InputFormat::Cbom,
-        best_effort: !identified,
+        best_effort: !own,
         notes,
         from_cbom,
     };
@@ -1545,6 +1765,28 @@ pub fn read(bytes: &[u8]) -> Result<Snapshot, CbomError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "signing")]
+    /// Every field that is read stands in [`FIELDS`], or a signed CBOM could
+    /// have it in another case.
+    #[test]
+    fn the_list_of_fields_is_whole() {
+        let source = include_str!("cbom_in.rs");
+        let types = source.split_once("deny_unknown_fields)]").unwrap().1.split_once("/// Refuse a document").unwrap().0;
+        let (mut renamed, mut seen) = (None, 0);
+        for line in types.lines().map(str::trim) {
+            if let Some((_, r)) = line.split_once("rename = \"") {
+                renamed = r.split('"').next();
+            } else if let Some((name, _)) =
+                line.split_once(": ").filter(|(n, _)| n.chars().all(|c| c.is_ascii_lowercase() || "_0123456789".contains(c)))
+            {
+                let name = renamed.take().unwrap_or(name);
+                assert!(name == "$schema" || FIELDS.contains(&name), "{name}");
+                seen += 1;
+            }
+        }
+        assert!(seen >= FIELDS.len(), "{seen}");
+    }
 
     #[test]
     fn clean_caps_and_strips() {

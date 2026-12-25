@@ -6,6 +6,7 @@ use aegisq_discovery::binary::oci;
 use aegisq_discovery::{scan, scan_kms_exports, ScanOptions, ScanResult};
 use aegisq_discovery::{GapClass, LANGUAGES_WITH_RULES};
 use aegisq_policy::assess_all;
+use aegisq_policy::evidence::TargetKind;
 use aegisq_report::{Coverage, CoverageItem, Report, RuntimeSelection, Scope};
 use anyhow::{bail, Context, Result};
 use std::path::PathBuf;
@@ -407,6 +408,14 @@ fn coverage(a: &ScanArgs, stats: &aegisq_discovery::ScanStats) -> Coverage {
         include_tfstate: a.include_tfstate,
         syntax_analysis: !a.no_syntax,
         languages_with_rules: LANGUAGES_WITH_RULES.iter().map(|l| l.to_string()).collect(),
+        target: Some(match &a.path {
+            _ if a.image.is_some() => TargetKind::Image,
+            None => TargetKind::KmsExports,
+            Some(p) if p.is_dir() => TargetKind::Directory,
+            Some(_) => TargetKind::File,
+        }),
+        target_path: a.path.as_deref().and_then(super::path_in_repository),
+        kms_exports: Some(a.kms_export.len()),
     };
     let (mut failures, mut exclusions, mut uncertain) = (Vec::new(), Vec::new(), Vec::new());
     for g in stats.coverage_gaps() {

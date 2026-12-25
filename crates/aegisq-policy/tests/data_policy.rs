@@ -571,6 +571,24 @@ fn a_declaration_past_review_by_reads_as_unknown() {
     assert!(lint_text(&org(), "2027-11-10").findings.iter().any(|f| f.code == "declaration-lapses-soon"));
 }
 
+/// V9-2: before `declared_on`, as after `review_by`.
+#[test]
+fn a_declaration_that_nobody_has_made_yet_reads_as_unknown() {
+    let before = lint_text(&org(), "2026-11-29");
+    let d = before.destinations.iter().find(|d| d.id == "openai-eu-gpt").unwrap();
+    assert!(!d.lapsed);
+    assert_eq!((d.retention.as_str(), d.training_use.as_str()), ("unknown", "unknown"));
+    assert!(before.findings.iter().any(|f| f.code == "declared-in-the-future" && f.location == "destination 'openai-eu-gpt'"));
+    assert!(before.findings.iter().any(|f| f.code == "require-never-met" && f.location == "flow 'conf-pii-to-eu-llm-redacted'"));
+    let on = lint_text(&org(), "2026-11-30");
+    let d = on.destinations.iter().find(|d| d.id == "openai-eu-gpt").unwrap();
+    assert_eq!((d.retention.as_str(), d.training_use.as_str()), ("zdr-contracted", "excluded-by-contract"));
+    let p = policy(&org());
+    let d = p.destination("openai-eu-gpt").unwrap();
+    let there = |day: &str| d.effective_jurisdictions(date(day)).to_vec();
+    assert_eq!((there("2026-11-29").len(), there("2026-11-30"), there("2027-12-01").len()), (0, d.jurisdictions.clone(), 0));
+}
+
 #[test]
 fn lint_reports_the_checks_of_section_14() {
     // Missing default_class.

@@ -15,6 +15,8 @@ use crate::diff::Diff;
 use crate::{AiFields, Report};
 use schemars::generate::SchemaSettings;
 use schemars::JsonSchema;
+#[cfg(feature = "signing")]
+use std::collections::BTreeSet;
 
 /// Draft 2020-12 schema for `T`, with a fixed title and description, as
 /// pretty JSON ending in a newline. The output is deterministic (properties
@@ -24,6 +26,29 @@ fn render<T: JsonSchema>(title: &str, description: &str) -> String {
     schema.insert("title".into(), title.into());
     schema.insert("description".into(), description.into());
     serde_json::to_string_pretty(&schema).expect("a schema serialises") + "\n"
+}
+
+/// The names of every field of the native report, with those of the AI
+/// assets, as their schemas give them.
+#[cfg(feature = "signing")]
+pub(crate) fn report_fields() -> BTreeSet<String> {
+    fn collect(v: &serde_json::Value, out: &mut BTreeSet<String>) {
+        match v {
+            serde_json::Value::Object(o) => {
+                if let Some(serde_json::Value::Object(p)) = o.get("properties") {
+                    out.extend(p.keys().cloned());
+                }
+                o.values().for_each(|v| collect(v, out));
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|v| collect(v, out)),
+            _ => {}
+        }
+    }
+    let mut out = BTreeSet::new();
+    for schema in [report(), report_ai()] {
+        collect(&serde_json::from_str(&schema).expect("a schema is JSON"), &mut out);
+    }
+    out
 }
 
 /// The schema of the native JSON report (`aegisq scan --format json`,

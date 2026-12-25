@@ -11,8 +11,8 @@
 # `verified_by` is empty.
 #
 # Text read: NIST.IR.8547.pdf, 34 pages, SHA-256
-# 3049cdfdd7c20417cf588a3d55ace6e8813982d1499502b7ef69e9593b2dc280. The two
-# rules named `nist-sp800-131a` rest on NIST SP 800-131A Revision 2 (March
+# 3049cdfdd7c20417cf588a3d55ace6e8813982d1499502b7ef69e9593b2dc280. The
+# three rules named `nist-sp800-131a` rest on NIST SP 800-131A Revision 2 (March
 # 2019), which the report refers to (p. 14) for what is acceptable or
 # disallowed today: 33 pages, SHA-256
 # 5c81a1095e0eee35ce0e627b8cc672c1c2239367b0de9bb53d7271c9ab9d7d27.
@@ -54,10 +54,14 @@
 #   - The `nist-sp800-131a` rules are violations today, so that `--fail-on
 #     high` does not pass RSA-1024 until 2036. That document gives no date for
 #     them: these keys were disallowed when it was published, in March 2019,
-#     so the end of that month stands under `after`. DSA is not in them: that
-#     document still accepts DSA with 2048-bit parameters. A scan cannot tell
-#     signing from verifying, which is "legacy use" for these keys: waive
-#     such findings by path, with a date.
+#     so the end of that month stands under `after`. The rule for DSA is for
+#     a name that gives a size below 2048 bits (`DSA-1024`): that document
+#     still accepts DSA with 2048-bit parameters, so DSA of another or of an
+#     unknown size, which is what a scan of source code finds, stays PENDING.
+#     A finding whose use is unknown can match the rule for signatures and
+#     the one for key establishment. A scan cannot tell signing from
+#     verifying, which is "legacy use" for these keys: waive such findings by
+#     path, with a date.
 #
 # Left out on purpose (see docs/research/VISION_REVIEW.md):
 #   - The earlier federal deadlines: key establishment by December 31, 2030
@@ -78,6 +82,11 @@
 #     sentence does not say whether that is the start or the end of 2030.
 #   - SHA-1 (disallowed in validated modules after 2030): not a post-quantum
 #     transition date, and AegisQ already reports SHA-1 as classically broken.
+#   - 3DES, DES, RC4 and MD5: no rule of this pack matches them, at any date,
+#     so they PASS it. The report's tables are about public-key cryptography,
+#     and what SP 800-131A says of ciphers and digests was not mapped. AegisQ
+#     reports all four as classically broken: add a rule with
+#     `match.family = ["triple-des", "des", "rc4", "md5"]` to fail on them.
 schema_version = 1
 name = "NIST IR 8547 transition timeline (example, UNREVIEWED)"
 description = """Example timeline pack: mapping, not legal advice; verify against source. \
@@ -99,9 +108,22 @@ quote = "Private-key lengths providing less than 112 bits of security shall not 
 verified_by = ""
 
 [[rule]]
+id = "nist-sp800-131a-weak-dsa-key"
+description = "NIST SP 800-131A Rev. 2, Sec. 3: a DSA key below 112 bits of security, such as DSA-1024, is disallowed today for signing (interpretation: also where AegisQ could not tell the use; verifying old signatures is legacy use)"
+# DSA with a size of 512 to 1999 bits in its name.
+match = { family = ["dsa"], algorithm = ["dsa[5-9][0-9][0-9]", "dsa?[5-9][0-9][0-9]", "dsa1[0-9][0-9][0-9]", "dsa?1[0-9][0-9][0-9]"] }
+after = 2019-03-31
+severity = "high"
+source = "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-131Ar2.pdf"
+retrieved = 2026-12-24
+# SP 800-131A Rev. 2 p. 9.
+quote = "Private-key lengths providing less than 112 bits of security shall not be used to generate digital signatures."
+verified_by = ""
+
+[[rule]]
 id = "nist-sp800-131a-weak-key-establishment"
-description = "NIST SP 800-131A Rev. 2, Sec. 5 and 6: key establishment below 112 bits of security, such as a 1024-bit DH group or RSA-1024, is disallowed today"
-match = { status = ["classically-broken"], family = ["rsa", "dh", "ecdh", "xdh"], usage = ["key-establishment", "data-encryption"] }
+description = "NIST SP 800-131A Rev. 2, Sec. 5 and 6: key establishment below 112 bits of security, such as a 1024-bit DH group or RSA-1024, is disallowed today (interpretation: also where AegisQ could not tell the use)"
+match = { status = ["classically-broken"], family = ["rsa", "dh", "ecdh", "xdh"], usage = ["key-establishment", "data-encryption", "unknown"] }
 after = 2019-03-31
 severity = "high"
 source = "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-131Ar2.pdf"
