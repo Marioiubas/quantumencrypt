@@ -24,6 +24,7 @@ pub mod cli_json;
 pub mod terraform;
 
 use crate::binary::{Scanned, Session};
+use aegisq_core::{Algorithm, Family};
 
 /// What a module read from a file.
 #[derive(Debug, Default)]
@@ -42,6 +43,23 @@ pub struct Outcome {
 fn not_in_table(spec: &str, evidence: &str) -> String {
     let shown = if evidence.contains(&format!("\"{spec}\"")) { format!("{spec} ") } else { "(value not shown) ".to_string() };
     format!("key spec {shown}is not in AegisQ's KMS name table, so it is not classified")
+}
+
+/// The family of a key whose type is known and whose size or curve is not one
+/// a provider has: the key is still an RSA or an EC key (V7-8). `what` names
+/// the attribute.
+fn family_alone(family: Option<Algorithm>, what: &str, partial: &mut bool, notes: &mut Vec<String>) -> Option<Algorithm> {
+    if family.is_some() {
+        *partial = true;
+        notes.push(format!("{what} is not one that AegisQ knows for this type of key, so the size is taken as unknown"));
+    }
+    family
+}
+
+/// Whether the versions of a Google key with this in its version template can
+/// be weaker than the template says.
+fn post_quantum(family: Family) -> bool {
+    matches!(family, Family::MlDsa | Family::SlhDsa | Family::MlKem | Family::HybridKem)
 }
 
 /// Hand a text file to the KMS module for its type. `ext` is the lowercase

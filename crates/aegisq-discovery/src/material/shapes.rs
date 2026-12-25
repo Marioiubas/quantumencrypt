@@ -13,7 +13,8 @@
 //!
 //! Not found: a key that only its name says is one (`WG_KEY=` and 44 base64
 //! characters, 32 bytes in a file without a key file's extension), a JWK in
-//! YAML's block style, PEM text encoded twice, and base64 in lines that are
+//! YAML without quotes or one that a program fills member by member
+//! (`k["d"] = ...`), PEM text encoded twice, and base64 in lines that are
 //! split by anything but a line end.
 
 use super::{loc, pem_label, private_key_format, read_pem_text, ssh_authority_type, Read, MAX_FINDINGS, NOT_READ};
@@ -107,7 +108,8 @@ static HEADERS: LazyLock<Regex> = LazyLock::new(|| {
         r"|(?P<sshcom>---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----)",
         // Bech32: an X25519 key has 58 characters after the `1`.
         r"|(?i:(?P<age>AGE-SECRET-KEY-(?P<pq>PQ-)?1)[02-9AC-HJ-NP-Z]{50})",
-        r"|(?im:^[ \t#;]*(?P<wireguard>PrivateKey)[ \t]*=[ \t]*[A-Za-z0-9+/]{43}=[ \t\r]*$)",
+        // WireGuard's tools take a comment after the value.
+        r"|(?im:^[ \t#;]*(?P<wireguard>PrivateKey)[ \t]*=[ \t]*[A-Za-z0-9+/]{43}=[ \t]*(?:[#;].*)?\r?$)",
         r"|(?m:^(?P<dnssec>Private-key-format): v1\.[0-9])",
         r"|(?m:^(?:Key: *)?\((?P<gpg>(?:protected-)?private-key)[ \t\r]*(?:\(|$))",
     ))
@@ -161,11 +163,13 @@ fn headers(text: &str, out: &mut Vec<Key>) {
     }
 }
 
-/// A brace, or one of the members of a JSON Web Key that matter here, as JSON,
-/// as JSON inside a string and as the map of a programming language.
+/// A bracket, or one of the members of a JSON Web Key that matter here, as
+/// JSON, as JSON inside a string (`\"kty\"`, and `""kty""` in C#) and as the map,
+/// the arguments or the object of a programming language: `{kty: 'EC'}`,
+/// `dict(kty='EC')`, `['kty' => 'EC']`, `Map.of("kty", "EC")`, `{ Kty = "EC" }`.
 static JWK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r#"[{}]|\b(?P<name>kty|crv|alg|d|k|priv)(?:\\*["'])?\s*(?::|=>)\s*\\*["']"#,
+        r#"[{}()\[\]]|\b(?P<name>[Kk]ty|[Cc]rv|[Aa]lg|[DdKk]|[Pp]riv)(?:\\*["']{1,2})?\s*(?::|=>?|,|to\b)\s*\\*["']{1,2}"#,
         r#"(?P<value>[A-Za-z0-9_+/.-]+=*)\\*["']"#,
     ))
     .unwrap()
@@ -174,6 +178,8 @@ static JWK: LazyLock<Regex> = LazyLock::new(|| {
 /// What is known of the object around a place in the text.
 #[derive(Default)]
 struct Object<'t> {
+    /// The bracket that closes it.
+    end: &'static str,
     at: usize,
     kty: Option<&'t str>,
     /// `crv`, or `alg` for a type that has no curve.
@@ -185,7 +191,20 @@ struct Object<'t> {
     private: bool,
 }
 
-impl Object<'_> {
+impl<'t> Object<'t> {
+    /// Takes over the members of `inner`, whose bracket never closed: it was
+    /// one in a text, as in `"kid": "a (b"`.
+    fn take(&mut self, inner: Object<'t>) {
+        if inner.kty.is_some() {
+            (self.kty, self.at) = (inner.kty, inner.at);
+        }
+        self.crv = inner.crv.or(self.crv);
+        self.alg = inner.alg.or(self.alg);
+        self.d |= inner.d;
+        self.k |= inner.k;
+        self.private |= inner.private;
+    }
+
     /// RFC 7518 section 6: `d` is the private part of RSA, EC and (RFC 8037)
     /// OKP keys, `k` the value of a symmetric key. `priv` is the private part
     /// of an `AKP` key (ML-DSA, SLH-DSA).
@@ -218,28 +237,43 @@ impl Object<'_> {
 fn json_web_keys(text: &str, out: &mut Vec<Key>) {
     /// Deeper than any key set; a text of braces must not fill the memory.
     const MAX_DEPTH: usize = 64;
-    if !text.contains("kty") {
+    if !text.contains("kty") && !text.contains("Kty") {
         return;
     }
     let mut open: std::collections::VecDeque<Object> = Default::default();
     for c in JWK.captures_iter(text) {
         let whole = c.get(0).expect("group 0");
         let (Some(name), Some(value)) = (c.name("name"), c.name("value")) else {
-            if whole.as_str() == "{" {
-                if open.len() == MAX_DEPTH {
-                    open.pop_front();
+            let end = match whole.as_str() {
+                "{" => "}",
+                "(" => ")",
+                "[" => "]",
+                // A bracket that nothing opened is part of a text.
+                close if !open.iter().any(|o| o.end == close) => continue,
+                close => {
+                    while let Some(o) = open.pop_back() {
+                        if o.end == close {
+                            out.extend(o.key());
+                            break;
+                        }
+                        if let Some(outer) = open.back_mut() {
+                            outer.take(o);
+                        }
+                    }
+                    continue;
                 }
-                open.push_back(Object::default());
-            } else {
-                out.extend(open.pop_back().and_then(|o| o.key()));
+            };
+            if open.len() == MAX_DEPTH {
+                open.pop_front();
             }
+            open.push_back(Object { end, ..Object::default() });
             continue;
         };
         let Some(o) = open.back_mut() else { continue };
         let value = value.as_str();
         // 16 characters are 12 bytes: less is no key, `...` a placeholder.
         let data = value.len() >= 16 && !value.contains('.');
-        match name.as_str() {
+        match name.as_str().to_ascii_lowercase().as_str() {
             "kty" => (o.kty, o.at) = (Some(value), name.start()),
             "crv" => o.crv = Some(value),
             "alg" => o.alg = Some(value),
@@ -249,7 +283,13 @@ fn json_web_keys(text: &str, out: &mut Vec<Key>) {
         }
     }
     // A file that ends inside a key.
-    out.extend(open.iter().filter_map(Object::key));
+    while let Some(o) = open.pop_back() {
+        match (o.key(), open.back_mut()) {
+            (Some(key), _) => out.push(key),
+            (None, Some(outer)) => outer.take(o),
+            (None, None) => {}
+        }
+    }
 }
 
 /// .NET's `RSA.ToXmlString(true)` and `DSA.ToXmlString(true)`; the elements

@@ -7,6 +7,7 @@
 use aegisq_core::algorithm::{self as alg, Algorithm};
 use aegisq_core::{AssetKind, Confidence, Finding, LibraryInfo, Location, Usage};
 use regex::Regex;
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 struct Known {
@@ -192,8 +193,61 @@ fn finding(path: &str, line: Option<usize>, ecosystem: &str, name: &str, version
     Some(f)
 }
 
-fn line_of(text: &str, needle: &str) -> Option<usize> {
-    text.lines().position(|l| l.contains(needle)).map(|i| i + 1)
+/// The first line of each name in a manifest whose parser gives no position.
+/// Made once: a manifest with many dependencies must not be searched from its
+/// start for each.
+struct Lines<'t> {
+    /// Names before `=`, and the last name of a table (`[dependencies.rsa]`).
+    keys: HashMap<&'t str, usize>,
+    /// What stands between two quotation marks.
+    quoted: HashMap<&'t str, usize>,
+}
+
+impl<'t> Lines<'t> {
+    fn new(text: &'t str, quotes: &[char]) -> Self {
+        let (mut keys, mut quoted) = (HashMap::new(), HashMap::new());
+        for (i, line) in text.lines().enumerate() {
+            let start = line.trim_start();
+            let key = match start.strip_prefix('[') {
+                Some(table) => table.split(']').next().and_then(|t| t.rsplit('.').next()),
+                None => start.split('=').next().filter(|k| k.len() < start.len()),
+            };
+            if let Some(key) = key {
+                keys.entry(key.trim().trim_matches(['"', '\''])).or_insert(i + 1);
+                // `rsa.version = "0.9"`, `rsa.workspace = true`.
+                keys.entry(key.split('.').next().unwrap_or(key).trim()).or_insert(i + 1);
+            }
+            for part in line.split(quotes).skip(1) {
+                quoted.entry(part.trim_end_matches('\\')).or_insert(i + 1);
+            }
+        }
+        Self { keys, quoted }
+    }
+
+    fn of_toml(text: &'t str) -> Self {
+        Self::new(text, &['"', '\''])
+    }
+
+    fn key(&self, name: &str) -> Option<usize> {
+        self.keys.get(name).or_else(|| self.quoted.get(name)).copied()
+    }
+
+    /// The line of a text in quotation marks, which can hold some itself:
+    /// `"rsa; python_version < '3'"`.
+    fn text(&self, text: &str) -> Option<usize> {
+        let first = text.split(['"', '\'']).next().unwrap_or(text);
+        self.quoted.get(first).copied()
+    }
+}
+
+/// The line of each offset, asked for in order.
+fn line_counter(text: &str) -> impl FnMut(usize) -> usize + '_ {
+    let (mut at, mut line) = (0, 1);
+    move |offset| {
+        line += text.as_bytes()[at..offset].iter().filter(|b| **b == b'\n').count();
+        at = offset;
+        line
+    }
 }
 
 /// One dependency declared in a manifest, as the manifest parsers below
@@ -220,6 +274,7 @@ fn dep(ecosystem: &'static str, name: &str, version: Option<&str>, line: Option<
 fn cargo_deps(text: &str) -> Vec<Dependency> {
     let Ok(doc) = text.parse::<toml::Table>() else { return vec![] };
     let mut out = Vec::new();
+    let lines = Lines::of_toml(text);
     let mut tables: Vec<&toml::Table> = Vec::new();
     for key in ["dependencies", "dev-dependencies", "build-dependencies"] {
         if let Some(t) = doc.get(key).and_then(|v| v.as_table()) {
@@ -233,7 +288,7 @@ fn cargo_deps(text: &str) -> Vec<Dependency> {
         for (name, spec) in t {
             let pkg = spec.get("package").and_then(|p| p.as_str()).unwrap_or(name);
             let version = spec.as_str().or_else(|| spec.get("version").and_then(|v| v.as_str()));
-            out.push(dep("cargo", pkg, version, line_of(text, &format!("{name} ")).or_else(|| line_of(text, name))));
+            out.push(dep("cargo", pkg, version, lines.key(name)));
         }
     }
     out
@@ -242,10 +297,11 @@ fn cargo_deps(text: &str) -> Vec<Dependency> {
 fn npm_deps(text: &str) -> Vec<Dependency> {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(without_bom(text)) else { return vec![] };
     let mut out = Vec::new();
+    let lines = Lines::new(text, &['"']);
     for key in ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] {
         if let Some(obj) = v.get(key).and_then(|d| d.as_object()) {
             for (name, ver) in obj {
-                out.push(dep("npm", name, ver.as_str(), line_of(text, &format!("\"{name}\""))));
+                out.push(dep("npm", name, ver.as_str(), lines.quoted.get(name.as_str()).copied()));
             }
         }
     }
@@ -273,17 +329,18 @@ fn requirements_deps(text: &str) -> Vec<Dependency> {
 fn pyproject_deps(text: &str) -> Vec<Dependency> {
     let Ok(doc) = text.parse::<toml::Table>() else { return vec![] };
     let mut out = Vec::new();
+    let lines = Lines::of_toml(text);
     if let Some(deps) = doc.get("project").and_then(|p| p.get("dependencies")).and_then(|d| d.as_array()) {
         for d in deps.iter().filter_map(|d| d.as_str()) {
             if let Some(c) = REQ.captures(d) {
-                out.push(dep("pypi", &c["name"], c.name("ver").map(|m| m.as_str()), line_of(text, d)));
+                out.push(dep("pypi", &c["name"], c.name("ver").map(|m| m.as_str()), lines.text(d)));
             }
         }
     }
     if let Some(deps) = doc.get("tool").and_then(|t| t.get("poetry")).and_then(|p| p.get("dependencies")).and_then(|d| d.as_table()) {
         for (name, spec) in deps {
             let version = spec.as_str().or_else(|| spec.get("version").and_then(|v| v.as_str()));
-            out.push(dep("pypi", name, version, line_of(text, name)));
+            out.push(dep("pypi", name, version, lines.key(name)));
         }
     }
     out
@@ -311,8 +368,12 @@ static GRADLE: LazyLock<Regex> = LazyLock::new(|| {
 
 fn jvm_deps(path: &str, text: &str) -> Vec<Dependency> {
     let re: &Regex = if path.ends_with(".xml") { &POM } else { &GRADLE };
+    let mut line = line_counter(text);
     re.captures_iter(text)
-        .map(|c| dep("maven", &format!("{}:{}", &c["g"], &c["a"]), c.name("v").map(|m| m.as_str()), line_of(text, &c["a"])))
+        .map(|c| {
+            let at = c.name("a").map(|a| line(a.start()));
+            dep("maven", &format!("{}:{}", &c["g"], &c["a"]), c.name("v").map(|m| m.as_str()), at)
+        })
         .collect()
 }
 
@@ -459,6 +520,63 @@ mod tests {
         assert_eq!(names(&f), ["cryptography", "liboqs_python"]);
         let f = scan_pyproject("pyproject.toml", "[project]\ndependencies = [\"web3>=6\", \"numpy\"]\n");
         assert_eq!(names(&f), ["web3"]);
+    }
+
+    #[test]
+    fn the_line_of_a_dependency_is_the_one_that_declares_it() {
+        let lines = |name: &str, text: &str| {
+            let deps = dependencies(name, name, text).unwrap();
+            deps.into_iter().map(|d| (d.name, d.line.unwrap_or(0))).collect::<Vec<_>>()
+        };
+        let own = |v: &[(&str, usize)]| v.iter().map(|(n, l)| (n.to_string(), *l)).collect::<Vec<_>>();
+        let cargo = "[package]\nname = \"rsa-tool\" # rsa\n[dependencies]\nrsa = \"0.9\"\n\"md-5\" = \"0.10\"\nsha1.workspace = true\n[dependencies.des]\nversion = \"0.8\"\n";
+        assert_eq!(lines("Cargo.toml", cargo), own(&[("des", 7), ("md-5", 5), ("rsa", 4), ("sha1", 6)]));
+        let npm = "{\"dependencies\": {\n\"a\": \"1\", \"elliptic\": \"6\",\n\"node-forge\": \"1\"}}";
+        assert_eq!(lines("package.json", npm), own(&[("a", 2), ("elliptic", 2), ("node-forge", 3)]));
+        let python = "[project]\ndependencies = [\n  \"web3>=6\",\n  'rsa; python_version < \"3\"',\n  \"ecdsa; x == \\\"3\\\"\"]\n[tool.poetry.dependencies]\npycrypto = \"2\"\n";
+        assert_eq!(lines("pyproject.toml", python), own(&[("web3", 3), ("rsa", 4), ("ecdsa", 5), ("pycrypto", 7)]));
+        let gradle = "// core\nimplementation 'org.web3j:core:4'\nimplementation 'org.web3j:core:5'\n";
+        assert_eq!(lines("build.gradle", gradle), own(&[("org.web3j:core", 2), ("org.web3j:core", 3)]));
+    }
+
+    /// Each dependency was searched from the start of the file.
+    #[test]
+    fn a_manifest_of_many_dependencies_is_read_in_linear_time() {
+        let many = |n: usize, one: &dyn Fn(usize) -> String| (0..n).map(one).collect::<String>();
+        let run = |(name, text): &(&str, String)| {
+            assert!(dependencies(name, name, text).is_some_and(|d| d.len() > 100));
+        };
+        type Make = Box<dyn Fn(usize) -> (&'static str, String)>;
+        let forms: [Make; 5] = [
+            Box::new(move |n| {
+                ("package.json", format!("{{\"dependencies\": {{{}\n\"z\": \"1\"}}}}", many(n, &|i| format!("\n\"a{i}\": \"{i}\","))))
+            }),
+            Box::new(move |n| ("Cargo.toml", format!("[dependencies]\n{}", many(n, &|i| format!("a{i} = \"{i}\"\n"))))),
+            Box::new(move |n| ("pyproject.toml", format!("[project]\ndependencies = [{}]", many(n, &|i| format!("\n'a{i}==1',"))))),
+            Box::new(move |n| ("pyproject.toml", format!("[tool.poetry.dependencies]\n{}", many(n, &|i| format!("a{i} = \"{i}\"\n"))))),
+            Box::new(move |n| ("build.gradle", many(n, &|i| format!("api 'g:a{i}:1'\n")))),
+        ];
+        for make in forms {
+            crate::growth::assert_linear(make(1).0, 4_000, &make, run);
+        }
+    }
+
+    /// V1-3: the evidence of a dependency says no more than its version.
+    #[test]
+    fn a_credential_in_the_address_of_a_dependency_is_masked_everywhere() {
+        for name in ["key", "sig", "code", "auth", "t", "access", "token"] {
+            let address = format!("https://h/x.tgz?{name}=lr01sunflower");
+            let mut all = scan_package_json("package.json", &format!("{{\"dependencies\": {{\"crypto-js\": \"{address}\"}}}}"));
+            all.extend(scan_cargo_toml("Cargo.toml", &format!("[dependencies]\nrsa = {{ version = \"{address}\" }}\n")));
+            all.extend(scan_jvm_build("pom.xml", &format!("<dependency><groupId>org.bouncycastle</groupId><artifactId>bcprov-jdk18on</artifactId><version>{address}</version></dependency>")));
+            assert_eq!(all.len(), 3);
+            for f in all {
+                let shown = serde_json::to_string(&f).unwrap();
+                assert!(!shown.contains("sunflower"), "{shown}");
+                let AssetKind::Library(l) = &f.asset else { unreachable!() };
+                assert_eq!(f.evidence, format!("{} {}", l.name, l.version.as_deref().unwrap()));
+            }
+        }
     }
 
     #[test]

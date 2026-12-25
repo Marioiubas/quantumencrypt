@@ -25,9 +25,19 @@
 //! is reported as such, without its text. Resource names are kept only when
 //! they look like Terraform identifiers.
 //!
+//! A key whose spec is set by an expression counts as not analysed. The specs
+//! that are written in the expression, or in a local or the default of a
+//! variable of the same file that it names, are reported as possible ones, at
+//! medium confidence: a file of values or a caller can set another
+//! ([`values`]). Names of other files are not looked up.
+//!
 //! Not covered: a key that a module creates (its files are read where they
 //! are in the tree, but its inputs are not followed; a call that sets one of
-//! [`MODULE_SPECS`] counts as not analysed), and resources of other types.
+//! [`MODULE_SPECS`], or may do so through a local of another file or a text
+//! that a function decodes, counts as not analysed), and resources of other
+//! types. A module input that is a variable (`keys = var.keys`) counts only
+//! when its name or the variable's default in the same file says that it is a
+//! key spec.
 //! Variable values (`*.tfvars`), Terragrunt and Terraform Stacks files and
 //! `terraform show -json` output are not read and count as not analysed
 //! ([`unread_input`], [`unread_text`]).
@@ -40,19 +50,27 @@
 //! text (`tls_private_key.private_key_pem`, database passwords, provider
 //! tokens). It is skipped by default (see `crate::scan_bytes_in`). With
 //! `--include-tfstate` it is deserialised so that only the names in
-//! [`ALLOWED`] are kept ([`Allowed`]): no other value is ever retained, and
-//! no other rule (PEM, source, configuration) reads it. Terraform writes
-//! every attribute into state, so a missing one is unknown there and never
-//! the provider's default.
+//! [`ALLOWED`] are kept ([`Allowed`]): no other value is ever retained here.
+//! No other rule (PEM, source, configuration) reads a file that is named as
+//! state. One that is state by its content only is read by them too, as any
+//! other JSON file, so that three fields do not hide a file from them
+//! ([`is_state_text`]). Terraform writes every attribute into state, so a
+//! missing one is unknown there and never the provider's default. State shows
+//! the version template of a Google key; when that is post-quantum and state
+//! has no version of the key, the versions may be classical, and the scan
+//! counts as incomplete.
 //!
 //! Parse errors become a warning that names the line and column only, never
 //! the offending text.
 
+mod values;
+
+use self::values::{Names, Node, Scope};
 use super::Outcome;
 use crate::binary::{Scanned, Session};
 use aegisq_core::kms_names::{self, KmsProvider};
 use aegisq_core::{Algorithm, AssetKind, Confidence, Finding, Location, Usage};
-use hcl::edit::expr::{Expression, ObjectKey};
+use hcl::edit::expr::Expression;
 use hcl::edit::structure::{BlockLabel, Body};
 use hcl::edit::template::Element;
 use hcl::edit::Span;
@@ -75,7 +93,7 @@ pub const ALLOWED: [(&str, &[&str]); 12] = [
     ("aws_kms_replica_external_key", &[]),
     ("awscc_kms_key", AWS),
     ("awscc_kms_replica_key", &[]),
-    ("google_kms_crypto_key", &["purpose", "rotation_period", "version_template.algorithm"]),
+    (GOOGLE_KEY, &["purpose", "rotation_period", "version_template.algorithm"]),
     (GOOGLE_VERSION, &["algorithm"]),
     ("azurerm_key_vault_key", AZURE),
     ("azurerm_key_vault_managed_hardware_security_module_key", AZURE),
@@ -91,6 +109,7 @@ pub const ALLOWED: [(&str, &[&str]); 12] = [
 ];
 const AWS: &[&str] = &["key_spec", "customer_master_key_spec", "key_usage", "enable_key_rotation"];
 const AZURE: &[&str] = &["key_type", "key_size", "curve", "key_opts"];
+const GOOGLE_KEY: &str = "google_kms_crypto_key";
 /// A version of a Google key. Its algorithm is set by the provider, so only
 /// state shows it: a configuration file has nothing to read there.
 const GOOGLE_VERSION: &str = "google_kms_crypto_key_version";
@@ -224,6 +243,9 @@ enum Value {
     Names(Vec<String>),
     /// Not a literal: a variable, reference, template or function call.
     Expression,
+    /// An expression, and the values it can have as far as the file says.
+    /// [`possible_variants`] makes one variant of each.
+    OneOf(Vec<Value>),
     /// A literal that is not a plausible key-spec value; its text is dropped.
     Dropped,
     /// The attribute is there more than once, with more than one value.
@@ -251,7 +273,7 @@ impl Value {
             Value::Int(n) => n.to_string(),
             Value::Bool(b) => b.to_string(),
             Value::Names(v) => format!("[{}]", v.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ")),
-            Value::Expression => "(expression)".into(),
+            Value::Expression | Value::OneOf(_) => "(expression)".into(),
             Value::Dropped => "(value dropped)".into(),
             Value::Several => "(more than one value)".into(),
         }
@@ -285,7 +307,7 @@ fn period(s: &str) -> bool {
 /// A usage or an operation is kept only when it is one the provider has.
 fn conform(attr: &str, v: Value) -> Value {
     let kept = match (attr.rsplit('.').next().unwrap_or(attr), v) {
-        (_, v @ (Value::Expression | Value::Several)) => return v,
+        (_, v @ (Value::Expression | Value::OneOf(_) | Value::Several)) => return v,
         ("rsa_bits" | "key_size", Value::Int(n)) => Some(Value::Int(n)),
         ("rsa_bits" | "key_size", Value::Name(n)) => n.parse().ok().map(Value::Int),
         ("enable_key_rotation", Value::Bool(b)) => Some(Value::Bool(b)),
@@ -335,7 +357,9 @@ struct Declared {
     attrs: Vec<(&'static str, Value)>,
     source: Read,
     /// Why the attributes may not be the key's.
-    doubt: Option<&'static str>,
+    doubts: Vec<&'static str>,
+    /// The attributes whose value is a possible one ([`Value::OneOf`]).
+    possible: Vec<&'static str>,
 }
 
 /// Where a [`Declared`] was read, which says what a missing attribute means.
@@ -363,71 +387,157 @@ const DOUBT_SEVERAL: &str =
 
 const DOUBT_CONTRADICTED: &str = "key_spec and customer_master_key_spec differ; each is reported";
 
+const DOUBT_POSSIBLE: &str = "the key spec is set by an expression: this is a value written in it, or in a variable default \
+     or local that it names, and not known to be the one of the key";
+
 /// The attribute values of one [`Declared`], and why they may not hold.
-type Variant = (Vec<(&'static str, Value)>, Option<&'static str>);
+#[derive(Debug, Default, Clone)]
+struct Variant {
+    attrs: Vec<(&'static str, Value)>,
+    doubts: Vec<&'static str>,
+    possible: Vec<&'static str>,
+}
+
+impl Variant {
+    fn named(&self, attr: &str) -> Option<&Value> {
+        self.attrs.iter().find(|(k, _)| k.rsplit('.').next() == Some(attr)).map(|(_, v)| v)
+    }
+
+    /// Whether the key's type leaves no use for `attr`: a curve of an RSA key.
+    fn unused(&self, attr: &str) -> bool {
+        let kind = self.named("key_type").or(self.named("algorithm")).and_then(Value::name).map(str::to_ascii_uppercase);
+        let of = |start: &str| kind.as_ref().is_some_and(|k| k.starts_with(start));
+        match attr.rsplit('.').next().unwrap_or(attr) {
+            "key_size" => of("EC"),
+            "curve" => of("RSA") || of("OCT"),
+            "rsa_bits" => of("EC") || of("ED"),
+            "ecdsa_curve" => of("RSA") || of("ED"),
+            _ => false,
+        }
+    }
+
+    /// Whether what the key is depends on an expression.
+    fn undecided(&self) -> bool {
+        // A Google key has a default algorithm only for one purpose.
+        let open = |attr: &str| {
+            let spec = !matches!(attr, "key_usage" | "enable_key_rotation" | "rotation_period" | "key_opts");
+            spec && (attr != "purpose" || self.named("algorithm").is_none())
+        };
+        !self.possible.is_empty() || self.attrs.iter().any(|(a, v)| *v == Value::Expression && open(a) && !self.unused(a))
+    }
+}
 
 /// The variants of a resource: its own attributes with those of each block
 /// `nested` finds at the path before the last dot (whether it comes from a
 /// `dynamic` block is said beside it). Two `dynamic` blocks with opposite
 /// conditions are how Terraform chooses a block, so the first is not the
-/// key's (U4b-3).
+/// key's (U4b-3). `own` reads the whole resource, so it is asked once and
+/// not for each block (V7-1).
 fn variants<B>(
     allowed: &[&'static str],
     own: impl Fn(&str) -> Option<Value>,
     nested: impl Fn(&'static str) -> Vec<(B, bool)>,
     inner: impl Fn(&B, &str) -> Option<Value>,
 ) -> Vec<Variant> {
-    let of = |block: Option<&B>| -> Vec<(&'static str, Value)> {
-        let value = |a: &&'static str| match (a.rsplit_once('.'), block) {
-            (None, _) => own(a),
-            (Some((_, last)), Some(b)) => inner(b, last),
-            (Some(_), None) => None,
-        };
-        allowed.iter().filter_map(|a| value(a).map(|v| (*a, conform(a, v)))).collect()
+    // Per name in `allowed`, so that the attributes keep that order.
+    let bare: Vec<Option<Value>> = allowed.iter().map(|a| if a.contains('.') { None } else { own(a).map(|v| conform(a, v)) }).collect();
+    let with = |block: Vec<Option<Value>>| Variant {
+        attrs: allowed
+            .iter()
+            .zip(bare.iter().zip(block))
+            .filter_map(|(a, (own, inner))| Some((*a, inner.or_else(|| own.clone())?)))
+            .collect(),
+        ..Variant::default()
     };
-    let bare = of(None);
-    // Every type has its nested attributes in one kind of block.
-    let Some((path, _)) = allowed.iter().find_map(|a| a.rsplit_once('.')) else { return contradicted(bare) };
-    let mut dynamic = false;
-    let mut seen = HashSet::new();
     let mut out = Vec::new();
-    for (block, conditional) in nested(path) {
-        dynamic |= conditional;
-        let attrs = of(Some(&block));
-        // A block that sets none of them says nothing about the key.
-        if attrs.len() > bare.len() && seen.insert(attrs.clone()) {
-            out.push((attrs, None));
+    // Every type has its nested attributes in one kind of block.
+    if let Some((path, _)) = allowed.iter().find_map(|a| a.rsplit_once('.')) {
+        let mut dynamic = false;
+        let mut seen = HashSet::new();
+        for (block, conditional) in nested(path) {
+            dynamic |= conditional;
+            let set: Vec<Option<Value>> =
+                allowed.iter().map(|a| a.rsplit_once('.').and_then(|(_, last)| inner(&block, last)).map(|v| conform(a, v))).collect();
+            // A block that sets none of them says nothing about the key.
+            if set.iter().any(Option::is_some) && seen.insert(set.clone()) {
+                out.push(with(set));
+            }
+            if out.len() > MAX_RESOURCES {
+                break;
+            }
         }
-        if out.len() > MAX_RESOURCES {
-            break;
+        let doubt = match out.len() {
+            0 | 1 => dynamic.then_some(DOUBT_DYNAMIC),
+            _ => Some(DOUBT_SEVERAL),
+        };
+        if out.is_empty() {
+            out.push(with(vec![None; allowed.len()]));
+        }
+        out.iter_mut().for_each(|v| v.doubts.extend(doubt));
+    } else {
+        out.push(with(vec![None; allowed.len()]));
+    }
+    out.into_iter().flat_map(possible_variants).flat_map(contradicted).collect()
+}
+
+/// At most this many variants are made of the possible values of one
+/// resource; beyond that the values are not told apart.
+const MAX_POSSIBLE_VARIANTS: usize = 64;
+
+/// One variant for each value an attribute can have ([`Value::OneOf`]).
+fn possible_variants(first: Variant) -> Vec<Variant> {
+    let mut done = Vec::new();
+    let mut open = vec![first];
+    while let Some(mut v) = open.pop() {
+        for i in 0..v.attrs.len() {
+            if matches!(v.attrs[i].1, Value::OneOf(_)) && v.unused(v.attrs[i].0) {
+                v.attrs[i].1 = Value::Expression;
+            }
+        }
+        // The first one is the type of the key, which says what the others
+        // are good for.
+        let Some(i) = v.attrs.iter().position(|(_, v)| matches!(v, Value::OneOf(_))) else {
+            done.push(v);
+            continue;
+        };
+        let Value::OneOf(values) = std::mem::replace(&mut v.attrs[i].1, Value::Expression) else { continue };
+        if done.len() + open.len() + values.len() > MAX_POSSIBLE_VARIANTS {
+            open.push(v);
+            continue;
+        }
+        if v.possible.is_empty() {
+            v.doubts.push(DOUBT_POSSIBLE);
+        }
+        v.possible.push(v.attrs[i].0);
+        for value in values.into_iter().rev() {
+            let mut one = v.clone();
+            one.attrs[i].1 = value;
+            open.push(one);
         }
     }
-    let doubt = match out.len() {
-        0 | 1 => dynamic.then_some(DOUBT_DYNAMIC),
-        _ => Some(DOUBT_SEVERAL),
-    };
-    if out.is_empty() {
-        out.push((bare, None));
-    }
-    out.iter_mut().for_each(|v| v.1 = doubt);
-    out
+    done
 }
 
 /// AWS's two names of the key spec ([`AWS`]) with two values, neither of
 /// them the default: AWS refuses that, so none is known to be the key's and
 /// each is reported.
-fn contradicted(attrs: Vec<(&'static str, Value)>) -> Vec<Variant> {
+fn contradicted(v: Variant) -> Vec<Variant> {
     let names = [AWS[0], AWS[1]];
-    let named = |a: &str| attrs.iter().find(|(k, _)| *k == a).and_then(|(_, v)| v.name());
+    let named = |a: &str| v.attrs.iter().find(|(k, _)| *k == a).and_then(|(_, v)| v.name());
     let two = match (named(names[0]), named(names[1])) {
         (Some(a), Some(b)) => !a.eq_ignore_ascii_case(b) && a != "SYMMETRIC_DEFAULT" && b != "SYMMETRIC_DEFAULT",
         _ => false,
     };
     if !two {
-        return vec![(attrs, None)];
+        return vec![v];
     }
-    let without = |a: &str| attrs.iter().filter(|(k, _)| *k != a).cloned().collect();
-    vec![(without(names[1]), Some(DOUBT_CONTRADICTED)), (without(names[0]), Some(DOUBT_CONTRADICTED))]
+    let without = |a: &str| {
+        let mut v = v.clone();
+        v.attrs.retain(|(k, _)| *k != a);
+        v.doubts.push(DOUBT_CONTRADICTED);
+        v
+    };
+    vec![without(names[1]), without(names[0])]
 }
 
 /// One value of the ones an attribute is given: a name given twice is an
@@ -468,7 +578,7 @@ pub(crate) fn scan(file_name: &str, rel_path: &str, text: &str, session: &mut Se
     let json = file_name.to_ascii_lowercase().ends_with(".json");
     let read = if is_override(file_name) { Read::Override } else { Read::Config };
     let declared = if json { declared_in_json(text, read) } else { parse_hcl(text, read) };
-    let Source { declared, module_specs } = match declared {
+    let Source { declared, module_specs, undecided } = match declared {
         Ok(source) => source,
         Err((line, column)) => {
             let what = if json { "JSON" } else { "HCL" };
@@ -483,7 +593,20 @@ pub(crate) fn scan(file_name: &str, rel_path: &str, text: &str, session: &mut Se
     if unread {
         session.warn(
             rel_path,
-            format_args!("{module_specs} module call(s) set a key spec: module inputs are not followed, so these keys are not reported"),
+            format_args!(
+                "{module_specs} module call(s) set a key spec, or may do so in a way that is not followed: \
+                 module inputs are not read, so these keys are not reported"
+            ),
+        );
+    }
+    if undecided > 0 {
+        unread = true;
+        session.warn(
+            rel_path,
+            format_args!(
+                "the key spec of {undecided} resource(s) is set by an expression, so it is not known; \
+                 a spec that the file names for it is reported as a possible one"
+            ),
         );
     }
     if declared.len() > MAX_RESOURCES {
@@ -497,16 +620,38 @@ pub(crate) fn scan(file_name: &str, rel_path: &str, text: &str, session: &mut Se
 /// What a configuration file declares.
 struct Source {
     declared: Vec<Declared>,
-    /// Module calls that set a key spec ([`module_spec`]).
+    /// Module calls that set a key spec ([`Names::sets_spec`]).
     module_specs: usize,
+    /// Resources whose key spec is an expression ([`Variant::undecided`]).
+    undecided: usize,
+}
+
+impl Source {
+    /// Take in the variants of one resource. Whether more are wanted.
+    fn add(&mut self, rtype: &'static str, address: &str, line: Option<usize>, source: Read, found: Vec<Variant>) -> bool {
+        self.undecided += usize::from(found.iter().any(Variant::undecided));
+        self.declared.extend(found.into_iter().map(|v| Declared {
+            rtype,
+            address: address.to_string(),
+            line,
+            attrs: v.attrs,
+            source,
+            doubts: v.doubts,
+            possible: v.possible,
+        }));
+        self.declared.len() <= MAX_RESOURCES
+    }
 }
 
 /// An HCL file, or the line and column of the error.
 fn parse_hcl(text: &str, read: Read) -> Result<Source, (usize, usize)> {
     let body = hcl::edit::parser::parse_body(text).map_err(|e| (e.location().line(), e.location().column()))?;
-    let sets_spec = |b: &Body| b.attributes().any(|a| argument_sets_spec(a.key.as_str(), &a.value));
+    let names = Names::of_body(&body);
+    let sets_spec = |b: &Body| b.attributes().any(|a| names.sets_spec(a.key.as_str(), Node::Expr(&a.value)));
     let module_specs = body.get_blocks("module").filter(|b| sets_spec(&b.body)).count();
-    Ok(Source { declared: declared_in(&body, text, read), module_specs })
+    let mut out = Source { declared: Vec::new(), module_specs, undecided: 0 };
+    declared_in(&body, &names, text, read, &mut out);
+    Ok(out)
 }
 
 /// Whether the argument `name` of a module call, with this value of its own
@@ -541,32 +686,6 @@ fn module_spec(name: &str, value: Option<&Value>) -> bool {
     }
 }
 
-/// [`module_spec`] for an HCL value, and for everything in its lists and
-/// objects: Azure's module and others take a map of keys. The parser caps
-/// the nesting.
-fn argument_sets_spec(name: &str, e: &Expression) -> bool {
-    let inside = |e: &Expression| argument_sets_spec("", e);
-    match e {
-        Expression::Array(a) => module_spec(name, None) || a.iter().any(inside),
-        Expression::Object(o) => {
-            module_spec(name, None)
-                || o.iter().any(|(k, v)| {
-                    let key = match k {
-                        ObjectKey::Ident(i) => i.as_str(),
-                        ObjectKey::Expression(Expression::String(s)) => s.as_str(),
-                        ObjectKey::Expression(Expression::Variable(v)) => v.as_str(),
-                        ObjectKey::Expression(_) => "",
-                    };
-                    argument_sets_spec(key, v.expr())
-                })
-        }
-        Expression::Parenthesis(p) => argument_sets_spec(name, p.inner()),
-        Expression::FuncCall(f) => module_spec(name, Some(&Value::Expression)) || f.args.iter().any(inside),
-        Expression::Conditional(c) => module_spec(name, Some(&Value::Expression)) || inside(&c.true_expr) || inside(&c.false_expr),
-        _ => module_spec(name, expression_value(e).as_ref()),
-    }
-}
-
 /// Whether a block of this type declares a key. An `ephemeral` one is made
 /// for a single run and is not stored, but the run uses it.
 fn declares(block: &str) -> bool {
@@ -574,21 +693,35 @@ fn declares(block: &str) -> bool {
 }
 
 /// The key resources of a parsed body, in file order.
-fn declared_in(body: &Body, text: &str, read: Read) -> Vec<Declared> {
-    let mut out = Vec::new();
+fn declared_in<'a>(body: &'a Body, names: &Names<'a>, text: &str, read: Read, out: &mut Source) {
     let mut lines = Lines::new(text);
     for block in body.blocks().filter(|b| declares(b.ident.as_str())) {
         let [rtype, name] = block.labels.as_slice() else { continue };
         let Some((rtype, allowed)) = allowed_attrs(label(rtype)).filter(|(t, _)| *t != GOOGLE_VERSION) else { continue };
         let line = block.span().map(|s| lines.line_of(s.start));
-        let address = address(rtype, label(name));
-        let found = variants(allowed, |a| attribute(&block.body, a), |p| nested(&block.body, p), |b, a| attribute(b, a));
-        out.extend(found.into_iter().map(|(attrs, doubt)| Declared { rtype, address: address.clone(), line, attrs, source: read, doubt }));
-        if out.len() > MAX_RESOURCES {
-            break;
+        let each = for_each("each", &block.body);
+        let value = |body: &'a Body, attr: &str, made: Option<Scope<'a>>| {
+            attribute(body, attr, |e| {
+                let scopes: Vec<Scope> = each.into_iter().chain(made).collect();
+                names.possible(rtype, attr, Node::Expr(e), &scopes)
+            })
+        };
+        let found = variants(
+            allowed,
+            |a| value(&block.body, a, None),
+            |p| nested(&block.body, p),
+            |(b, made): &(&'a Body, Option<Scope<'a>>), a| value(b, a, *made),
+        );
+        if !out.add(rtype, &address(rtype, label(name)), line, read, found) {
+            return;
         }
     }
-    out
+}
+
+/// What the `for_each` of a block goes through, under the name that stands
+/// for one of it.
+fn for_each<'a>(name: &'a str, body: &'a Body) -> Option<Scope<'a>> {
+    body.attributes().find(|a| a.key.as_str() == "for_each").map(|a| (name, Node::Expr(&a.value)))
 }
 
 fn label(l: &BlockLabel) -> &str {
@@ -598,22 +731,38 @@ fn label(l: &BlockLabel) -> &str {
     }
 }
 
-/// The value of an attribute of `body`.
-fn attribute(body: &Body, name: &str) -> Option<Value> {
-    one(body.attributes().filter(|a| a.key.as_str() == name).filter_map(|a| expression_value(&a.value)))
+/// The value of an attribute of `body`. `possible` gives the values that an
+/// expression can have.
+fn attribute<'a>(body: &'a Body, name: &str, possible: impl Fn(&'a Expression) -> Vec<Value>) -> Option<Value> {
+    let value = |e: &'a Expression| Some(or_possible(expression_value(e)?, || possible(e)));
+    one(body.attributes().filter(|a| a.key.as_str() == name).filter_map(|a| value(&a.value)))
 }
 
-/// The blocks at `path` (`certificate_policy.key_properties`) in `body`, and
-/// whether each is made by a `dynamic` block.
-fn nested<'a>(body: &'a Body, path: &'static str) -> Vec<(&'a Body, bool)> {
-    let mut at = vec![(body, false)];
+/// An expression with the values it can have, when the file names some.
+fn or_possible(v: Value, possible: impl Fn() -> Vec<Value>) -> Value {
+    match v {
+        Value::Expression => Some(possible()).filter(|p| !p.is_empty()).map_or(Value::Expression, Value::OneOf),
+        v => v,
+    }
+}
+
+/// A block of [`nested`], with what its `dynamic` block goes through, and
+/// whether there is one.
+type Nested<B, S> = ((B, Option<S>), bool);
+
+/// The blocks at `path` (`certificate_policy.key_properties`) in `body`.
+fn nested<'a>(body: &'a Body, path: &'static str) -> Vec<Nested<&'a Body, Scope<'a>>> {
+    let mut at = vec![((body, None), false)];
     for name in path.split('.') {
         at = at
             .into_iter()
-            .flat_map(|(body, conditional)| {
+            .flat_map(|((body, scope), conditional)| {
                 let dynamic = body.get_blocks("dynamic").filter(move |b| b.labels.first().is_some_and(|l| label(l) == name));
-                let made = dynamic.flat_map(|b| b.body.get_blocks("content")).map(|b| (&b.body, true));
-                body.get_blocks(name).map(move |b| (&b.body, conditional)).chain(made)
+                let made = dynamic.flat_map(move |b| {
+                    let scope = for_each(name, &b.body);
+                    b.body.get_blocks("content").map(move |b| ((&b.body, scope), true))
+                });
+                body.get_blocks(name).map(move |b| ((&b.body, scope), conditional)).chain(made)
             })
             .collect();
     }
@@ -729,7 +878,10 @@ impl<'de> Visitor<'de> for Seed {
         Ok(Json::Other)
     }
     fn visit_str<E: Error>(self, s: &str) -> Result<Json, E> {
-        Ok(if s.len() <= MAX_JSON_STRING { Json::Str(s.to_string()) } else { Json::Other })
+        // Configuration keeps its templates whole: what they name is looked
+        // for in all of them.
+        let kept = s.len() <= MAX_JSON_STRING || (!self.allowed_only && values::template(s));
+        Ok(if kept { Json::Str(s.to_string()) } else { Json::Other })
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Json, A::Error> {
         let mut out = Vec::new();
@@ -778,7 +930,7 @@ impl Json {
             Json::Null => return None,
             Json::Bool(b) => Value::Bool(*b),
             Json::Int(n) => Value::Int(*n),
-            Json::Str(s) if templates && (s.contains("${") || s.contains("%{")) => Value::Expression,
+            Json::Str(s) if templates && values::template(s) => Value::Expression,
             Json::Str(s) => name_value(s),
             Json::List(l) => names_value(l.iter().map(|j| if let Json::Str(s) = j { Some(s.as_str()) } else { None })),
             Json::Map(_) | Json::Other => Value::Dropped,
@@ -788,39 +940,38 @@ impl Json {
 
 /// The value of a field, as [`attribute`] finds it in HCL. In state an unset
 /// attribute is written as `null` or `""`.
-fn json_attribute(attrs: &[(String, Json)], name: &str, templates: bool) -> Option<Value> {
+/// `possible` is as there; state has no expressions and gives `None`.
+fn json_attribute<'a>(attrs: &'a [(String, Json)], name: &str, possible: Option<&dyn Fn(&'a Json) -> Vec<Value>>) -> Option<Value> {
+    let templates = possible.is_some();
     let unset = |v: &&Json| !templates && matches!(v, Json::Str(s) if s.is_empty());
     let values = attrs.iter().filter(|(k, _)| k == name).map(|(_, v)| v).filter(|v| !unset(v));
-    one(values.filter_map(|v| v.value(templates)))
+    one(values.filter_map(|v| Some(or_possible(v.value(templates)?, || possible.map_or(Vec::new(), |p| p(v))))))
 }
 
 /// The blocks at `path` in `attrs`, as [`nested`] finds them in HCL.
-fn json_nested<'a>(attrs: &'a [(String, Json)], path: &str) -> Vec<(&'a Vec<(String, Json)>, bool)> {
+fn json_nested<'a>(attrs: &'a [(String, Json)], path: &'static str) -> Vec<Nested<&'a [(String, Json)], Scope<'a>>> {
     fn named<'a, 'n>(attrs: &'a [(String, Json)], name: &'n str) -> impl Iterator<Item = &'a Vec<(String, Json)>> + use<'a, 'n> {
         attrs.iter().filter(move |(k, _)| k == name).flat_map(|(_, v)| v.objects())
     }
-    let mut at: Vec<(&'a [(String, Json)], bool)> = vec![(attrs, false)];
-    let mut found = Vec::new();
+    let mut at: Vec<Nested<&'a [(String, Json)], Scope<'a>>> = vec![((attrs, None), false)];
     for name in path.split('.') {
-        found = at
+        at = at
             .into_iter()
-            .flat_map(|(attrs, conditional)| {
-                let made = named(attrs, "dynamic").flat_map(|d| named(d, name)).flat_map(|b| named(b, "content")).map(|b| (b, true));
-                named(attrs, name).map(|b| (b, conditional)).chain(made).collect::<Vec<_>>()
+            .flat_map(|((attrs, scope), conditional)| {
+                let made = named(attrs, "dynamic").flat_map(|d| named(d, name)).flat_map(|b| {
+                    let scope = json_for_each(name, b);
+                    named(b, "content").map(move |b| ((b.as_slice(), scope), true))
+                });
+                named(attrs, name).map(|b| ((b.as_slice(), scope), conditional)).chain(made).collect::<Vec<_>>()
             })
             .collect();
-        at = found.iter().map(|(b, c)| (b.as_slice(), *c)).collect();
     }
-    found
+    at
 }
 
-/// [`argument_sets_spec`] in JSON, whose strings are templates.
-fn json_sets_spec(name: &str, v: &Json) -> bool {
-    match v {
-        Json::List(l) => module_spec(name, None) || l.iter().any(|v| json_sets_spec("", v)),
-        Json::Map(m) => module_spec(name, None) || m.iter().any(|(k, v)| json_sets_spec(k, v)),
-        _ => module_spec(name, v.value(true).as_ref()),
-    }
+/// [`for_each`] in JSON.
+fn json_for_each<'a>(name: &'a str, attrs: &'a [(String, Json)]) -> Option<Scope<'a>> {
+    attrs.iter().find(|(k, _)| k == "for_each").map(|(_, v)| (name, Node::Json(v)))
 }
 
 /// A file in Terraform's JSON syntax, or the line and column of the error.
@@ -834,31 +985,35 @@ fn declared_in_json(text: &str, read: Read) -> Result<Source, (usize, usize)> {
     }
     let modules = top.objects().into_iter().flatten().filter(|(k, _)| k == "module").flat_map(|(_, v)| v.objects());
     let calls = modules.flatten().flat_map(|(_, call)| call.objects());
-    let module_specs = calls.filter(|call| call.iter().any(|(k, v)| json_sets_spec(k, v))).count();
-    let mut out = Vec::new();
+    let names = Names::of_json(&top);
+    let module_specs = calls.filter(|call| call.iter().any(|(k, v)| names.sets_spec(k, Node::Json(v)))).count();
+    let mut out = Source { declared: Vec::new(), module_specs, undecided: 0 };
     let blocks = top.objects().into_iter().flatten().filter(|(k, _)| declares(k)).flat_map(|(_, v)| v.objects());
     for (rtype, named) in blocks.flatten() {
         let Some((rtype, allowed)) = allowed_attrs(rtype).filter(|(t, _)| *t != GOOGLE_VERSION) else { continue };
         for (name, body) in named.objects().into_iter().flatten() {
             for body in body.objects() {
-                let address = address(rtype, name);
-                let found =
-                    variants(allowed, |a| json_attribute(body, a, true), |p| json_nested(body, p), |b, a| json_attribute(b, a, true));
-                out.extend(found.into_iter().map(|(attrs, doubt)| Declared {
-                    rtype,
-                    address: address.clone(),
-                    line: None,
-                    attrs,
-                    source: read,
-                    doubt,
-                }));
-                if out.len() > MAX_RESOURCES {
-                    return Ok(Source { declared: out, module_specs });
+                let each = json_for_each("each", body);
+                let value = |attrs, attr: &str, made: Option<Scope<'_>>| {
+                    let possible = |v| {
+                        let scopes: Vec<Scope> = each.into_iter().chain(made).collect();
+                        names.possible(rtype, attr, Node::Json(v), &scopes)
+                    };
+                    json_attribute(attrs, attr, Some(&possible))
+                };
+                let found = variants(
+                    allowed,
+                    |a| value(body.as_slice(), a, None),
+                    |p| json_nested(body, p),
+                    |(b, made): &(&[(String, Json)], Option<Scope>), a| value(b, a, *made),
+                );
+                if !out.add(rtype, &address(rtype, name), None, read, found) {
+                    return Ok(out);
                 }
             }
         }
     }
-    Ok(Source { declared: out, module_specs })
+    Ok(out)
 }
 
 /// Terraform state (format version 4): only the resource list is read.
@@ -872,6 +1027,9 @@ struct State {
 
 #[derive(Debug, Deserialize)]
 struct StateResource {
+    /// `module.a.module.b`, for a resource of a module.
+    #[serde(default)]
+    module: Text,
     #[serde(default)]
     mode: Text,
     #[serde(rename = "type", default)]
@@ -890,6 +1048,21 @@ struct StateInstance {
     /// Terraform 0.12: `version_template.0.algorithm`, all as strings.
     #[serde(default)]
     attributes_flat: Flat,
+    /// The addresses of the resources it was made from, which say what key a
+    /// version is of. They are compared and reach no finding.
+    #[serde(default)]
+    dependencies: Texts,
+}
+
+/// The strings of a JSON list; anything else reads as an empty one.
+#[derive(Debug, Default)]
+struct Texts(Vec<String>);
+
+impl<'de> Deserialize<'de> for Texts {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let Json::List(l) = (Seed { allowed_only: true }).deserialize(d)? else { return Ok(Texts::default()) };
+        Ok(Texts(l.into_iter().filter_map(|j| if let Json::Str(s) = j { Some(s) } else { None }).collect()))
+    }
 }
 
 /// A JSON string; anything else reads as an empty one.
@@ -953,10 +1126,10 @@ const MAX_FLAT: usize = 64;
 
 impl StateInstance {
     fn variants(&self, allowed: &'static [&'static str]) -> Vec<Variant> {
-        let own = |a: &str| one(self.attributes.0.objects().into_iter().filter_map(|m| json_attribute(m, a, false)));
-        let blocks = |p: &str| self.attributes.0.objects().into_iter().flat_map(|m| json_nested(m, p)).collect();
-        let mut found = variants(allowed, own, blocks, |b, a| json_attribute(b, a, false));
-        for (attrs, _) in &mut found {
+        let own = |a: &str| one(self.attributes.0.objects().into_iter().filter_map(|m| json_attribute(m, a, None)));
+        let blocks = |p: &'static str| self.attributes.0.objects().into_iter().flat_map(|m| json_nested(m, p)).collect();
+        let mut found = variants(allowed, own, blocks, |(b, _): &(&[(String, Json)], Option<Scope>), a| json_attribute(b, a, None));
+        for Variant { attrs, .. } in &mut found {
             for attr in allowed {
                 if !attrs.iter().any(|(k, _)| k == attr) {
                     attrs.extend(self.flat(attr).map(|v| (*attr, conform(attr, v))));
@@ -1003,6 +1176,10 @@ pub(crate) fn scan_state(rel_path: &str, text: &str, session: &mut Session) -> O
     };
     let mut findings = Vec::new();
     let mut unread = false;
+    // The keys that a version in this state was made from, and those with a
+    // post-quantum template.
+    let mut with_version: HashSet<&str> = HashSet::new();
+    let mut templates: Vec<String> = Vec::new();
     'resources: for r in resources {
         // A data source shows the spec of a key that is made elsewhere and
         // used here.
@@ -1014,17 +1191,37 @@ pub(crate) fn scan_state(rel_path: &str, text: &str, session: &mut Session) -> O
         let Some((rtype, allowed)) = allowed_attrs(&r.rtype.0) else { continue };
         let base = address(rtype, &r.name.0);
         let many = r.instances.len() > 1;
+        if rtype == GOOGLE_VERSION {
+            with_version.extend(r.instances.iter().flat_map(|i| &i.dependencies.0).map(String::as_str));
+        }
         for (i, inst) in r.instances.iter().enumerate() {
             let address = if many { format!("{base}[{i}]") } else { base.clone() };
-            for (attrs, doubt) in inst.variants(allowed) {
+            for Variant { attrs, doubts, possible } in inst.variants(allowed) {
                 if findings.len() >= MAX_RESOURCES {
                     session.warn(rel_path, format_args!("more than {MAX_RESOURCES} key resources; the rest are not reported"));
                     unread = true;
                     break 'resources;
                 }
-                findings.push(finding(rel_path, &Declared { rtype, address: address.clone(), line: None, attrs, source, doubt }));
+                let key = Declared { rtype, address: address.clone(), line: None, attrs, source, doubts, possible };
+                let f = finding(rel_path, &key);
+                if rtype == GOOGLE_KEY && f.algorithm.as_ref().is_some_and(|a| super::post_quantum(a.family)) {
+                    let module = Some(r.module.0.as_str()).filter(|m| !m.is_empty()).map(|m| format!("{m}.")).unwrap_or_default();
+                    templates.push(format!("{module}{rtype}.{}", r.name.0));
+                }
+                findings.push(f);
             }
         }
+    }
+    let unknown = templates.iter().filter(|t| !with_version.contains(t.as_str())).count();
+    if unknown > 0 {
+        unread = true;
+        session.warn(
+            rel_path,
+            format_args!(
+                "the version template of {unknown} Google key(s) is post-quantum, which says nothing about the versions that exist, \
+                 and the state shows none of them; gcloud kms keys versions list --format=json shows them"
+            ),
+        );
     }
     Outcome { scanned: Some(Scanned { kind: STATE_KIND, findings }), unread }
 }
@@ -1051,7 +1248,14 @@ fn finding(rel_path: &str, d: &Declared) -> Finding {
         Read::Data => evidence.push_str(" (data source in state)"),
         Read::Config | Read::Override => {}
     }
-    let rendered: Vec<String> = d.attrs.iter().map(|(k, v)| format!("{k} = {}", v.render())).collect();
+    let rendered: Vec<String> = d
+        .attrs
+        .iter()
+        .map(|(k, v)| match d.possible.contains(k) {
+            true => format!("{k} = (expression, possibly {})", v.render()),
+            false => format!("{k} = {}", v.render()),
+        })
+        .collect();
     if !rendered.is_empty() {
         evidence.push_str(": ");
         evidence.push_str(&rendered.join(", "));
@@ -1172,7 +1376,7 @@ fn classify(d: &Declared) -> Classified {
             notes.extend(spec.as_deref().and_then(|s| kms_names::note(KmsProvider::Aws, s)).map(str::to_string));
             (alg, usage, spec)
         }
-        "google_kms_crypto_key" => {
+        GOOGLE_KEY => {
             let usage = usage_or_default(d, "purpose", KmsProvider::Gcp, default("ENCRYPT_DECRYPT"));
             // Only a symmetric key (purpose ENCRYPT_DECRYPT, the default) has
             // a default algorithm.
@@ -1204,7 +1408,11 @@ fn classify(d: &Declared) -> Classified {
             let spec = spec_or_default(d, &["key_type"], None, &mut notes);
             let size = d.get("key_size").and_then(Value::int).and_then(|n| u32::try_from(n).ok());
             let curve = d.get("curve").and_then(Value::name);
-            let alg = spec.as_deref().and_then(|kty| kms_names::azure_key(kty, size, curve)).map(|a| kms_names::for_usage(a, usage));
+            let alg = spec.as_deref().and_then(|kty| match kms_names::azure_key(kty, size, curve) {
+                None => super::family_alone(kms_names::azure_key(kty, None, None), "key_size or curve", &mut defaulted, &mut notes),
+                known => known,
+            });
+            let alg = alg.map(|a| kms_names::for_usage(a, usage));
             if let (Some(kty), Some(_)) = (&spec, &alg) {
                 let missing = if kty.to_ascii_uppercase().starts_with("EC") {
                     curve.is_none().then_some("curve")
@@ -1251,15 +1459,21 @@ fn classify(d: &Declared) -> Classified {
                     }
                     None => None,
                 };
-                kms_names::tls_private_key(a, bits, curve)
+                match kms_names::tls_private_key(a, bits, curve) {
+                    None => super::family_alone(
+                        kms_names::tls_private_key(a, None, None),
+                        "rsa_bits or ecdsa_curve",
+                        &mut defaulted,
+                        &mut notes,
+                    ),
+                    known => known,
+                }
             });
             (alg, Usage::Authentication, spec)
         }
     };
-    if let Some(doubt) = d.doubt {
-        defaulted = true;
-        notes.push(doubt.to_string());
-    }
+    defaulted |= !d.doubts.is_empty();
+    notes.extend(d.doubts.iter().map(|doubt| doubt.to_string()));
     let confidence = match (&algorithm, defaulted) {
         (Some(_), false) => Confidence::High,
         (Some(_), true) => Confidence::Medium,
@@ -1423,7 +1637,8 @@ data "aws_kms_key" "d" {
 }
 "#;
         let (f, w) = tf(text);
-        assert!(w.is_empty(), "{w:?}");
+        // The spec that is a variable counts as not analysed (V7-3).
+        assert!(w.len() == 1 && w[0].contains("the key spec of 1 resource(s) is set by an expression"), "{w:?}");
         assert_eq!(f.len(), 3, "{f:?}");
         let all = format!("{f:?}");
         assert!(!all.contains("AEGISQ"), "{all}");
@@ -1865,19 +2080,369 @@ resource "aws_kms_key" "n" {
         assert_eq!(algorithms(&f), ["-"]);
     }
 
+    /// V7-1: the attributes of a resource were read again for each of its
+    /// blocks. Blocks alone did not show it, and 40 seconds were allowed.
     #[test]
     fn many_blocks_and_modules_are_read_in_linear_time() {
-        let started = std::time::Instant::now();
-        let blocks = "  dynamic \"version_template\" {\n    content {\n      algorithm = \"A\"\n    }\n  }\n".repeat(20_000);
-        let (f, _) = tf(&format!("resource \"google_kms_crypto_key\" \"k\" {{\n{blocks}}}\n"));
-        assert_eq!(f.len(), 1);
-        let (_, w) = tf(&"module \"m\" {\n  a = [{ b = 1 }, 2, \"RSA\"]\n}\n".repeat(40_000));
-        assert!(w.is_empty(), "{w:?}");
-        let resources = "{\"mode\": \"data\"},".repeat(100_000);
-        let state = format!("{{\"version\": 4, \"serial\": 1, \"lineage\": 1, \"resources\": [{resources}{{}}]}}");
-        assert!(named("s.json", &state).2);
-        named("a.hcl", &"key_spec ".repeat(220_000));
-        named("a.hcl", &format!("key_spec{}", " ".repeat(2_000_000)));
-        assert!(started.elapsed() < std::time::Duration::from_secs(40), "{:?}", started.elapsed());
+        use crate::growth::assert_linear;
+        let lines = |n: usize, one: &dyn Fn(usize) -> String| (0..n).map(one).collect::<String>();
+        let read = |name: &'static str| {
+            move |text: &String| {
+                let mut s = session();
+                s.include_tfstate = true;
+                let o = super::super::scan(name, name.rsplit_once('.').map(|(_, e)| e), name, text, &mut s);
+                assert!(o.scanned.is_some() || o.unread, "{name}: {:?}", s.warnings);
+            }
+        };
+        let key = |name: &str, body: String| format!("resource \"google_kms_crypto_key\" \"{name}\" {{\n{body}}}\n");
+        assert_linear(
+            "attributes and blocks",
+            3_000,
+            |n| key("k", lines(n, &|i| format!("a{i} = {i}\nversion_template {{\n  algorithm = \"A\"\n}}\n"))),
+            read("a.tf"),
+        );
+        assert_linear(
+            "attributes, dynamic blocks and conditions",
+            2_000,
+            |n| {
+                let block =
+                    "dynamic \"version_template\" {\n  for_each = var.x\n  content {\n    algorithm = version_template.value\n  }\n}\n";
+                key("k", lines(n, &|i| format!("purpose{i} = \"MAC\"\n{block}")))
+            },
+            read("b.tf"),
+        );
+        let json = |n: usize| {
+            let own = r#""purpose": "MAC", "a": 1,"#.repeat(n);
+            let blocks = r#"{"algorithm": "A"},"#.repeat(n);
+            format!(r#"{{"google_kms_crypto_key": {{"k": {{{own}"version_template": [{blocks}{{}}]}}}}}}"#)
+        };
+        assert_linear("JSON", 6_000, |n| format!("{{\"resource\": {}}}", json(n)), read("c.tf.json"));
+        let state = |n: usize| {
+            let own = r#""purpose": "MAC","#.repeat(n);
+            let blocks = r#"{"algorithm": "A"},"#.repeat(n);
+            format!(
+                r#"{{"version": 4, "serial": 1, "lineage": 1, "resources": [{{"mode": "managed", "type": "google_kms_crypto_key",
+                    "instances": [{{"attributes": {{{own}"version_template": [{blocks}{{}}]}}}}]}}]}}"#
+            )
+        };
+        assert_linear("state", 6_000, state, read("d"));
+        // Keys that all use one large local, and locals that name each other.
+        assert_linear(
+            "names",
+            1_000,
+            |n| {
+                let specs = lines(n, &|i| format!("s{i} = \"RSA_2048\"\n"));
+                let keys = lines(n, &|i| {
+                    format!("resource \"aws_kms_key\" \"k{i}\" {{\n  key_spec = local.specs[var.x]\n}}\nmodule \"m{i}\" {{\n  keys = local.none\n}}\n")
+                });
+                format!("locals {{\n  none = {{ a = 1 }}\n  specs = {{\n{specs}}}\n}}\n{keys}")
+            },
+            read("e.tf"),
+        );
+        let doubling = lines(200, &|i| format!("  l{i} = [local.l{}, local.l{}]\n", i + 1, i + 1));
+        let use_it = "module \"m\" {\n  keys = local.l0\n}\nresource \"aws_kms_key\" \"k\" {\n  key_spec = local.l0\n}\n";
+        let circle = "locals {\n  a = local.b\n  b = local.a\n}\nmodule \"m\" {\n  keys = local.a\n}\n";
+        for text in [format!("locals {{\n{doubling}}}\n{use_it}"), circle.to_string()] {
+            let (_, w, unread) = named("main.tf", &text);
+            assert!(unread && w[0].contains("module call"), "{w:?}");
+        }
+        assert_linear("modules", 5_000, |n| "module \"m\" {\n  a = [{ b = 1 }, 2, \"RSA\"]\n}\n".repeat(n), read("f.tf"));
+        assert_linear(
+            "state resources",
+            25_000,
+            |n| format!("{{\"version\": 4, \"serial\": 1, \"lineage\": 1, \"resources\": [{}{{}}]}}", "{\"mode\": \"data\"},".repeat(n)),
+            read("s.json"),
+        );
+        assert_linear("words", 50_000, |n| format!("{}key_spec{}=", "key_spec ".repeat(n), " ".repeat(8 * n)), read("a.hcl"));
+        assert_linear(
+            "words of a JSON template",
+            20_000,
+            |n| {
+                format!(
+                    "{{\"module\": {{\"m\": {{\"a\": \"${{{}local.x}}\", \"key_spec\": 1}}}}}}",
+                    "b c == \\\"d\\\"   local.b ".repeat(n)
+                )
+            },
+            read("g.tf.json"),
+        );
+    }
+
+    /// V7-2: forms of a module call that set a key spec and were not counted.
+    #[test]
+    fn a_key_spec_in_any_expression_of_a_module_call_is_counted() {
+        let locals = r#"
+locals {
+  keys   = { a = { key_spec = "RSA_2048" } }
+  spec   = "RSA_2048"
+  nested = { kms = { keys = [{ key_type = "RSA" }] }, net = { size = 1 } }
+  text   = "{\"key_spec\": \"RSA_2048\"}"
+  again  = local.keys
+  words  = ["a", "b"]
+}
+variable "keys" {
+  default = { a = { key_spec = "RSA_2048" } }
+}
+variable "plain" {}
+"#;
+        let call = |argument: &str| named("main.tf", &format!("{locals}module \"m\" {{\n  source = \"x/y\"\n  {argument}\n}}\n"));
+        for argument in [
+            r#"keys = { for n in var.names : n => { key_spec = "RSA_2048", key_usage = "SIGN_VERIFY" } }"#,
+            r#"keys = [for n in var.names : { key_type = "RSA", key_size = 2048 }]"#,
+            r#"keys = [for k in [{ key_spec = "RSA_2048" }] : k]"#,
+            r#"keys = [for k in local.keys : k if k.on]"#,
+            r#"keys = [{ key_spec = "RSA_2048" }][0]"#,
+            r#"keys = { a = { key_spec = "RSA_2048" } }.a"#,
+            r#"keys = { a = { key_spec = "RSA_2048" } }["a"]"#,
+            r#"keys = [{ key_spec = "RSA_2048" }][*]"#,
+            r#"keys = jsondecode("{\"a\": {\"key_spec\": \"RSA_2048\"}}")"#,
+            r#"keys = jsondecode("{\"a\": {\"key_type\": \"RSA\"}}")"#,
+            r#"keys = yamldecode("key_spec: RSA_2048")"#,
+            r#"keys = yamldecode(file("keys.yml"))"#,
+            r#"keys = jsondecode(local.text)"#,
+            r#"keys = jsondecode(jsonencode(local.keys))"#,
+            r#"keys = try(var.x, jsondecode("[\"RSA_2048\"]"))"#,
+            "keys = local.keys",
+            "keys = local.again",
+            "keys = local.keys.a",
+            "keys = local.nested.kms",
+            "keys = local.nested",
+            "keys = local.other_file",
+            "keys = [local.other_file]",
+            "keys = merge(local.other_file, {})",
+            "keys = var.x ? local.other_file : {}",
+            "keys = var.keys",
+            "spec = local.spec",
+            r#"spec = "${local.spec}""#,
+            r#"spec = "RSA_${var.bits}""#,
+            r#"spec = "RSA_SIGN_PSS_${var.bits}_SHA256""#,
+            r#"spec = "%{if var.pq}ML_DSA_65%{else}RSA_2048%{endif}""#,
+            r#"spec = var.pq ? "ML_DSA_65" : "RSA_2048""#,
+            r#"spec = var.x != "" && var.y ? "RSA_2048" : "x""#,
+            r#"keys = (var.x || [{ key_spec = "RSA_2048" }][0])"#,
+            "for_each = local.keys",
+        ] {
+            let (f, w, unread) = call(argument);
+            assert!(f.is_empty() && unread && w.len() == 1 && w[0].contains("1 module call(s)"), "{argument}: {w:?}");
+        }
+        for argument in [
+            "name = local.other_file",
+            "tags = local.other_file",
+            "tags = merge(local.other_file, { a = 1 })",
+            "vpc_id = local.net.id",
+            r#"bucket = "${local.other_file}-logs""#,
+            r#"title = format("%s-x", local.other_file)"#,
+            "size = length(local.other_file)",
+            "words = local.words",
+            "net = local.nested.net",
+            "keys = var.plain",
+            "keys = [for n in var.names : { on = n }]",
+            r#"rsa = var.spec == "RSA_2048""#,
+            r#"cfg = jsondecode("{\"a\": 1}")"#,
+            r#"description = "${local.spec} key""#,
+            r#"greeting = "hello ${var.x}""#,
+        ] {
+            let (_, w, unread) = call(argument);
+            assert!(w.is_empty() && !unread, "{argument}: {w:?}");
+        }
+        // The same in JSON, whose strings hold the expressions.
+        let json = |argument: &str| {
+            named(
+                "main.tf.json",
+                &format!(
+                    r#"{{"locals": {{"keys": {{"a": {{"key_spec": "RSA_2048"}}}}, "again": "${{local.keys}}", "words": ["a"]}},
+                        "variable": {{"keys": {{"default": [{{"key_spec": "RSA_2048"}}]}}}}, "module": {{"m": {{"source": "x/y", {argument}}}}}}}"#
+                ),
+            )
+        };
+        for argument in [
+            r#""keys": "${local.keys}""#,
+            r#""keys": "${local.again}""#,
+            r#""keys": ["${local.other_file}"]"#,
+            r#""keys": "${var.keys}""#,
+            r#""keys": "${{ for n in var.names : n => { key_spec = \"RSA_2048\" } }}""#,
+            r#""keys": "${[for n in var.names : { key_type = var.t }]}""#,
+            r#""keys": "${jsondecode(file(\"k.json\"))}""#,
+            r#""spec": "${var.pq ? \"ML_DSA_65\" : \"RSA_2048\"}""#,
+            r#""spec": "RSA_${var.bits}""#,
+        ] {
+            let (_, w, unread) = json(argument);
+            assert!(unread && w.len() == 1 && w[0].contains("1 module call(s)"), "{argument}: {w:?}");
+        }
+        for argument in [
+            r#""name": "${local.other_file}""#,
+            r#""bucket": "${local.other_file}-logs""#,
+            r#""words": "${local.words}""#,
+            r#""rsa": "${var.spec == \"RSA_2048\"}""#,
+            r#""keys": "${var.plain}""#,
+        ] {
+            let (_, w, unread) = json(argument);
+            assert!(w.is_empty() && !unread, "{argument}: {w:?}");
+        }
+    }
+
+    /// V7-3: a key whose spec is an expression left the scan complete.
+    #[test]
+    fn a_spec_that_is_an_expression_counts_and_shows_what_it_can_be() {
+        let head = r#"
+locals {
+  specs = { prod = "RSA_2048", dev = "ML_DSA_65" }
+  keys  = { a = { spec = "RSA_3072", note = "ECC_NIST_P384" }, b = { spec = "ML_DSA_44" } }
+  one   = "ECC_NIST_P521"
+}
+variable "s" { default = "ECC_NIST_P256" }
+variable "n" { default = null }
+variable "secret" { default = "hunter2-hunter2" }
+"#;
+        for (body, wants) in [
+            (r#"key_spec = var.pq ? "ML_DSA_65" : "RSA_2048""#, &["ML-DSA-65", "RSA-2048"] as &[&str]),
+            (r#"key_spec = (var.pq ? "ML_DSA_65" : (var.x ? "RSA_2048" : "RSA_4096"))"#, &["ML-DSA-65", "RSA-2048", "RSA-4096"]),
+            ("key_spec = var.s", &["ECDSA-P256"]),
+            ("customer_master_key_spec = var.s", &["ECDSA-P256"]),
+            (r#"key_spec = "${var.s}""#, &["ECDSA-P256"]),
+            ("key_spec = local.one", &["ECDSA-P521"]),
+            ("key_spec = local.specs.prod", &["RSA-2048"]),
+            (r#"key_spec = local.specs["dev"]"#, &["ML-DSA-65"]),
+            ("key_spec = local.specs[var.env]", &["RSA-2048", "ML-DSA-65"]),
+            (r#"key_spec = lookup(local.specs, var.env, "RSA_4096")"#, &["RSA-2048", "ML-DSA-65", "RSA-4096"]),
+            ("for_each = local.keys\n  key_spec = each.value.spec", &["RSA-3072", "ML-DSA-44"]),
+            ("for_each = toset([\"RSA_2048\", \"SM2\"])\n  key_spec = each.key", &["RSA-2048", "-"]),
+            ("for_each = { RSA_2048 = 1 }\n  key_spec = each.key", &["RSA-2048"]),
+            (r#"key_spec = "%{if var.pq}ML_DSA_65%{else}RSA_2048%{endif}""#, &["ML-DSA-65", "RSA-2048"]),
+            (r#"key_spec = [for s in ["RSA_2048"] : s][0]"#, &["RSA-2048"]),
+            (r#"key_spec = var.x == "RSA_2048" ? "RSA_4096" : var.y"#, &["RSA-4096"]),
+            // Nothing in the file says what it can be.
+            ("key_spec = var.n", &["-"]),
+            ("key_spec = var.secret", &["-"]),
+            ("key_spec = var.other_file", &["-"]),
+            ("key_spec = data.aws_kms_key.x.key_spec", &["-"]),
+        ] {
+            let (f, w, unread) =
+                named("main.tf", &format!("{head}resource \"aws_kms_key\" \"c\" {{\n  {body}\n  key_usage = \"SIGN_VERIFY\"\n}}\n"));
+            assert_eq!(algorithms(&f), wants, "{body}: {f:?}");
+            assert!(unread && w.len() == 1 && w[0].contains("the key spec of 1 resource(s) is set by an expression"), "{body}: {w:?}");
+            for f in &f {
+                assert_ne!(f.confidence, Confidence::High, "{f:?}");
+                assert!(f.notes.iter().any(|n| n.contains("set by an expression")), "{f:?}");
+                assert!(f.evidence.contains("(expression"), "{f:?}");
+                assert!(!format!("{f:?} {w:?}").contains("hunter2"), "{f:?}");
+            }
+        }
+        let (f, _, _) = named("main.tf", &format!("{head}resource \"aws_kms_key\" \"c\" {{\n  key_spec = var.s\n}}\n"));
+        assert_eq!(f[0].evidence, r#"aws_kms_key.c: key_spec = (expression, possibly "ECC_NIST_P256")"#);
+    }
+
+    #[test]
+    fn expressions_of_the_other_resources_are_resolved_too() {
+        let undecided = |rtype: &str, body: &str| {
+            let (f, _, unread) =
+                named("main.tf", &format!("locals {{\n  kinds = [\"RSA\", \"EC\"]\n}}\nresource \"{rtype}\" \"c\" {{\n  {body}\n}}\n"));
+            (algorithms(&f).into_iter().map(str::to_string).collect::<Vec<_>>(), unread)
+        };
+        let azure = "azurerm_key_vault_key";
+        let google = "google_kms_crypto_key";
+        for (rtype, body, wants) in [
+            (azure, r#"key_type = "RSA"
+  key_size = var.big ? 4096 : 2048"#, &["RSA-4096", "RSA-2048"] as &[&str]),
+            (azure, r#"key_type = var.x ? "RSA" : "EC"
+  key_size = var.big ? 4096 : 2048
+  curve = "P-256""#, &["RSA-4096", "RSA-2048", "ECDSA-P256"]),
+            (azure, "key_type = \"RSA\"\n  key_size = var.n", &["RSA"]),
+            (azure, "key_type = local.kinds[count.index]\n  key_size = 2048\n  curve = \"P-384\"", &["RSA-2048", "ECDSA-P384"]),
+            (google, "purpose = \"ASYMMETRIC_SIGN\"\n  version_template {\n    algorithm = var.x ? \"EC_SIGN_P256_SHA256\" : \"PQ_SIGN_ML_DSA_65\"\n  }", &["ECDSA-P256", "ML-DSA-65"]),
+            (google, "dynamic \"version_template\" {\n    for_each = [\"RSA_SIGN_PSS_2048_SHA256\"]\n    content {\n      algorithm = version_template.value\n    }\n  }", &["RSA-2048"]),
+            // Whether the default holds depends on the purpose.
+            (google, "purpose = var.p", &["-"]),
+            ("tls_private_key", "algorithm = \"RSA\"\n  rsa_bits = var.x ? 1024 : 4096", &["RSA-1024", "RSA-4096"]),
+            ("tls_private_key", "algorithm = upper(\"rsa\")", &["RSA-2048"]),
+        ] {
+            assert_eq!(undecided(rtype, body), (wants.iter().map(|s| s.to_string()).collect(), true), "{body}");
+        }
+        // What the key is does not depend on these.
+        for (rtype, body, wants) in [
+            (azure, "key_type = \"RSA\"\n  key_size = 2048\n  curve = var.c\n  key_opts = var.o", "RSA-2048"),
+            (azure, "key_type = \"EC\"\n  curve = \"P-256\"\n  key_size = var.n ? 2048 : 4096", "ECDSA-P256"),
+            ("aws_kms_key", "key_spec = \"RSA_2048\"\n  key_usage = var.u\n  enable_key_rotation = var.r", "RSA-2048"),
+            (google, "rotation_period = var.p", "AES-256-GCM"),
+            ("tls_private_key", "algorithm = \"ED25519\"\n  rsa_bits = var.b", "Ed25519"),
+        ] {
+            assert_eq!(undecided(rtype, body), (vec![wants.to_string()], false), "{body}");
+        }
+        // JSON.
+        let json = r#"{"variable": {"s": {"default": "RSA_2048"}}, "locals": {"k": {"a": {"spec": "RSA_4096"}}},
+            "resource": {"aws_kms_key": {
+              "a": {"key_spec": "${var.s}"},
+              "b": {"key_spec": "${var.pq == \"RSA_3072\" ? \"ML_DSA_65\" : \"ECC_NIST_P256\"}"},
+              "c": {"for_each": "${local.k}", "key_spec": "${each.value.spec}"},
+              "d": {"key_spec": "${var.other}"}},
+             "azurerm_key_vault_key": {"e": {"key_type": "RSA", "key_size": "${var.x > 1 ? 4096 : 2048}"}}}}"#;
+        let (f, w, unread) = named("main.tf.json", json);
+        assert!(unread && w.len() == 1 && w[0].contains("of 5 resource(s)"), "{w:?}");
+        assert_eq!(algorithms(&f), ["RSA-2048", "ML-DSA-65", "ECDSA-P256", "RSA-4096", "-", "RSA-4096", "RSA-2048"], "{f:?}");
+        // More combinations than are told apart: the family stays.
+        let sizes: String = (16..100).map(|i| format!("{}, ", i * 8)).collect();
+        let many = format!("key_type = var.x ? \"RSA\" : \"EC\"\n  key_size = [{sizes}][var.i]");
+        let (names, unread) = undecided(azure, &many);
+        assert!(unread && names.len() <= MAX_POSSIBLE_VARIANTS && names.contains(&"RSA".to_string()), "{names:?}");
+    }
+
+    /// V7-8: `key_size = 8192` made an RSA key one of no known algorithm.
+    #[test]
+    fn an_unknown_size_leaves_the_family() {
+        for (rtype, body, wants) in [
+            ("azurerm_key_vault_key", "key_type = \"RSA\"\n  key_size = 8192", "RSA"),
+            ("azurerm_key_vault_key", "key_type = \"EC-HSM\"\n  curve = \"P-999\"", "ECDSA"),
+            ("tls_private_key", "algorithm = \"RSA\"\n  rsa_bits = 32768", "RSA"),
+            ("tls_private_key", "algorithm = \"ECDSA\"\n  ecdsa_curve = \"P999\"", "ECDSA"),
+        ] {
+            let (f, w) = tf(&format!("resource \"{rtype}\" \"k\" {{\n  {body}\n}}\n"));
+            assert!(w.is_empty() && algorithms(&f) == [wants], "{body}: {f:?}");
+            assert_eq!(f[0].confidence, Confidence::Medium);
+            assert!(f[0].notes.iter().any(|n| n.contains("size is taken as unknown")), "{f:?}");
+            assert!(!f[0].notes.iter().any(|n| n.contains("name table")), "{f:?}");
+        }
+    }
+
+    /// V7-9: a post-quantum template in state says nothing about the versions
+    /// that exist.
+    #[test]
+    fn a_post_quantum_template_in_state_makes_the_scan_incomplete() {
+        let key = |algorithm: &str, module: &str| {
+            format!(
+                r#"{{{module}"mode": "managed", "type": "google_kms_crypto_key", "name": "k", "instances": [{{"attributes": {{
+                    "purpose": "ASYMMETRIC_SIGN", "version_template": [{{"algorithm": "{algorithm}"}}]}}}}]}}"#
+            )
+        };
+        let version = |of: &str| {
+            format!(
+                r#"{{"mode": "managed", "type": "google_kms_crypto_key_version", "name": "v", "instances": [{{"attributes": {{
+                    "algorithm": "PQ_SIGN_ML_DSA_65"}}, "dependencies": ["google_kms_key_ring.r", "{of}"]}}]}}"#
+            )
+        };
+        let state = |resources: &[String]| {
+            let mut s = session();
+            let text = format!(r#"{{"version": 4, "resources": [{}]}}"#, resources.join(","));
+            let o = scan_state("terraform.tfstate", &text, &mut s);
+            assert!(!o.scanned.unwrap().findings.is_empty());
+            (o.unread, s.warnings)
+        };
+        let pq = "PQ_SIGN_ML_DSA_65";
+        let module = r#""module": "module.a","#;
+        for resources in [
+            vec![key(pq, "")],
+            vec![key(pq, ""), version("google_kms_crypto_key.other")],
+            vec![key(pq, module), version("google_kms_crypto_key.k")],
+            vec![key("ML_KEM_768", "")],
+        ] {
+            let (unread, w) = state(&resources);
+            assert!(unread && w.len() == 1 && w[0].contains("version template of 1 Google key(s) is post-quantum"), "{w:?}");
+        }
+        for resources in [
+            vec![key(pq, ""), version("google_kms_crypto_key.k")],
+            vec![version("module.a.google_kms_crypto_key.k"), key(pq, module)],
+            vec![key("RSA_SIGN_PSS_2048_SHA256", "")],
+        ] {
+            let (unread, w) = state(&resources);
+            assert!(!unread && w.is_empty(), "{w:?}");
+        }
     }
 }
