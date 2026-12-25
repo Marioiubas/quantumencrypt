@@ -1998,7 +1998,8 @@ fn callee(callee: &str, before: &str, base: &str) -> Callee {
     // `.setPassword("...")`, `password.equals("...")`, but not `getSecret("name")`.
     let of_secret = match last.as_str() {
         "equals" | "equalsignorecase" | "contentequals" | "compareto" | "eq" => {
-            let receiver = callee[..callee.len() - name.len()].trim_end_matches(['.', ':', '?', '-', '>']);
+            // Other characters can stand after the name.
+            let receiver = callee.rsplit_once(name).map_or("", |(before, _)| before);
             named_secret(last_name(receiver)) == Named::Secret
         }
         _ => {

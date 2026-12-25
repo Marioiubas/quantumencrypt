@@ -371,7 +371,7 @@ fn in_macro(cx: &Ctx<'_>, tokens: Node<'_>, b: &mut Bindings) {
         let (from, to) = (n.start_byte() - tokens.start_byte(), n.end_byte() - tokens.start_byte());
         let before = whole.get(..from).unwrap_or("").trim_end();
         let after = whole.get(to..).unwrap_or("").trim_start();
-        let word = before.rfind(|c: char| !c.is_alphanumeric() && c != '_').map_or(before, |i| &before[i + 1..]);
+        let word = before.rsplit(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or(before);
         let keyword = matches!(word, "const" | "static" | "let" | "mut" | "ref" | "fn" | "for" | "type" | "struct" | "enum" | "mod" | "as");
         let bound = after.starts_with('=') && !after.starts_with("==")
             || after.starts_with(':') && !after.starts_with("::")
