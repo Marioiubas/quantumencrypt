@@ -424,8 +424,11 @@ fn findings_are_capped_per_archive_and_overlapping_members_are_refused() {
     opts.limits.max_ratio = 100_000;
     let r = run_with("a.jar", &zip(&members), &opts);
     assert_eq!(r.findings.len(), 30_000);
-    assert!(r.stats.artefact_parts_not_analysed >= 700_000, "{}", r.stats.artefact_parts_not_analysed);
+    // The rest of the second member is counted finding by finding; the others
+    // are not read, and counted as members.
+    assert_eq!(r.stats.artefact_parts_not_analysed, 10_000 + 38, "{:?}", r.warnings);
     assert!(r.warnings.iter().any(|w| w.contains("more than 30000 findings")), "{:?}", r.warnings);
+    assert!(r.warnings.iter().any(|w| w.contains("38 more members were not analysed")), "{:?}", r.warnings);
     // The cap on the whole scan.
     opts.limits.max_findings = 1_000;
     let r = run_with("a.jar", &zip(&members), &opts);

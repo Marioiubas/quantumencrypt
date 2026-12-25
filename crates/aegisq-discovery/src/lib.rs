@@ -665,6 +665,26 @@ fn source_language(path: &str, bytes: &[u8]) -> Option<source::Lang> {
     }
 }
 
+/// Where the data behind a script starts, if there is any: at a line that
+/// starts as an archive does, or else at the first NUL byte. Of a program that
+/// only names a language by its extension, not in its `#!` line, too.
+fn data_behind_script(path: &str, bytes: &[u8]) -> Option<usize> {
+    if !bytes.starts_with(b"#!") && (source_language(path, bytes).is_none() || is_transport_stream(bytes)) || utf16_text(bytes).is_some() {
+        return None;
+    }
+    // `unread_archive_format` knows text headers too, which a script may quote.
+    let binary = |rest: &[u8]| {
+        unread_archive_format(rest).is_some_and(|f| match f {
+            "bzip2" => rest[4..].starts_with(b"1AY&SY"),
+            _ => !rest[..2].iter().all(u8::is_ascii_graphic),
+        })
+    };
+    let nul = bytes.iter().position(|&b| b == 0);
+    let text = &bytes[..nul.map_or(bytes.len(), |at| (at + 8).min(bytes.len()))];
+    let line = text.iter().enumerate().filter(|(_, b)| **b == b'\n').map(|(i, _)| i + 1).find(|&at| binary(&bytes[at..]));
+    line.or(nul)
+}
+
 /// Whether `bytes`, of a file named `*.ts`, are an MPEG transport stream
 /// (188-byte packets that start with a sync byte), not TypeScript.
 fn is_transport_stream(bytes: &[u8]) -> bool {
@@ -911,10 +931,11 @@ fn scan_bytes_xref(
         return out;
     }
     // A file or member read past the text cap because it looked like an
-    // artefact, and is not one: its first bytes are no reason to give the
-    // text rules more than they take from any other file.
+    // artefact, by its first bytes or its last, and is not one, or what is in
+    // front of one: no reason to give the text rules more than they take from
+    // any other file.
     let max_text = if session.depth == 0 { session.max_text_bytes } else { session.budget.limits().max_text_member_bytes };
-    if bytes.len() as u64 > max_text && binary::sniff(bytes).is_some() {
+    if bytes.len() as u64 > max_text {
         if session.not_analysed == counted {
             let e = binary::LimitExceeded::Size { limit: max_text, size: bytes.len() as u64 };
             session.not_analysed(rel_path, 1, e);
@@ -933,6 +954,10 @@ fn scan_bytes_xref(
     // Nor a JSON file. It is read without them, as UTF-16 that starts with
     // something else than an object is ASCII then, and counted as well.
     let nul_in_json = nul && matches!(ext.as_deref(), Some("json" | "jsonc" | "jsonl" | "ndjson"));
+    // An archive behind a script that unpacks it (makeself, a PHP archive).
+    if let Some(at) = data_behind_script(rel_path, bytes).filter(|_| !nul_in_source) {
+        session.not_analysed(rel_path, 1, format_args!("{} bytes of data behind the script were not analysed", bytes.len() - at));
+    }
     if nul && !nul_in_source && !nul_in_json {
         // Nor does it hide a PEM block: OpenSSL reads a private key with a
         // NUL byte after it. Without the NUL bytes, UTF-16 text that has no
@@ -962,6 +987,12 @@ fn scan_bytes_xref(
         // Nothing else is read from it, but an artefact that its reader
         // could not read must not hide a key that OpenSSL still finds.
         return binary::elf_pe::pem_in_binary(rel_path, bytes, session);
+    }
+    if session.depth > 0 || session.prefixes > 0 {
+        if let Err(e) = session.budget.charge_text(bytes.len() as u64) {
+            session.not_analysed(rel_path, 1, e);
+            return out;
+        }
     }
     let text = if nul_in_json { json_text(bytes).0 } else { file_text(rel_path, bytes) };
 
@@ -1483,17 +1514,29 @@ fn read_kms_export(
 
 /// Whether a file over the text size cap is still read: an artefact whose
 /// module reads large files ([`binary::ArtefactKind::reads_large_files`]),
-/// within [`binary::Limits::max_artefact_bytes`]. Only its first bytes are
-/// read to tell, into `head`, where the rest of the read continues.
+/// within [`binary::Limits::max_artefact_bytes`]. Its first bytes are read to
+/// tell, into `head`, where the rest of the read continues; and its last ones,
+/// where the readers of a zip archive look for it whatever comes first.
 fn reads_large_artefact(file: &std::fs::File, len: u64, budget: &binary::Budget, head: &mut Vec<u8>) -> bool {
-    use std::io::Read;
+    use std::io::{Read, Seek, SeekFrom};
     if !binary::ArtefactKind::any_reads_large_files() || budget.check_artefact(len).is_err() {
         return false;
     }
-    match file.take(binary::SNIFF_BYTES as u64).read_to_end(head) {
-        Ok(_) => binary::sniff(head).is_some_and(binary::ArtefactKind::reads_large_files),
-        Err(_) => false,
+    if file.take(binary::SNIFF_BYTES as u64).read_to_end(head).is_err() {
+        return false;
     }
+    if let Some(kind) = binary::sniff(head) {
+        return kind.reads_large_files();
+    }
+    let ends_as_zip = || -> std::io::Result<bool> {
+        let mut file = file;
+        let mut tail = Vec::new();
+        file.seek(SeekFrom::Start(len.saturating_sub(binary::archive::TAIL as u64)))?;
+        file.take(binary::archive::TAIL as u64).read_to_end(&mut tail)?;
+        file.seek(SeekFrom::Start(head.len() as u64))?;
+        Ok(binary::archive::may_end_as_zip(&tail))
+    };
+    binary::ArtefactKind::Zip.reads_large_files() && ends_as_zip().unwrap_or(false)
 }
 
 /// The syntax analysis of `code`, in the parser process of the scan if it has

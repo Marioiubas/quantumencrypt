@@ -85,7 +85,8 @@ const MAX_PREFIXES: u32 = 4;
 /// rules for a file of its own: a start script, the stub of a self-extracting
 /// archive, another archive. What no rule reads is counted.
 fn scan_prefix(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mut Session, out: &mut Vec<Finding>) {
-    if bytes.iter().all(|&b| b == 0) {
+    // `JM`, version 1.0: all that a JMOD file of the JDK has before the zip.
+    if bytes.iter().all(|&b| b == 0) || bytes == b"JM\x01\0" {
         return;
     }
     let len = bytes.len();
@@ -424,7 +425,7 @@ pub(crate) fn class_file(label: &str, bytes: &[u8], session: &mut Session) -> Op
 /// A class file: `CAFEBABE` and a major version from Java 1.0 (45) on. A
 /// Mach-O universal binary shares the magic but has a small architecture
 /// count where the version would be.
-fn is_class_file(b: &[u8]) -> bool {
+pub(crate) fn is_class_file(b: &[u8]) -> bool {
     b.len() >= 10 && b.starts_with(&[0xca, 0xfe, 0xba, 0xbe]) && (45..=255).contains(&u16::from_be_bytes([b[6], b[7]]))
 }
 

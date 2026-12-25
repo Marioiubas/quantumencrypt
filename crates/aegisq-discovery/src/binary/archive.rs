@@ -132,7 +132,7 @@ pub(crate) fn unprintable(c: char) -> bool {
 }
 
 /// `archive!name`, with [`unprintable`] characters in the name replaced by
-/// `?`. A name longer than [`MAX_NAME_BYTES`], or than leaves the label within
+/// `?` and `/` for a backslash. A name longer than [`MAX_NAME_BYTES`], or than leaves the label within
 /// [`MAX_LABEL_BYTES`], loses its middle: the file name and its extension say
 /// which rules read the member. Of a name that holds a PEM header (a crafted
 /// archive can give a file's content as a long name), only what comes before
@@ -140,6 +140,9 @@ pub(crate) fn unprintable(c: char) -> bool {
 pub(crate) fn member_label(archive: &str, raw_name: &[u8]) -> String {
     let name = String::from_utf8_lossy(raw_name);
     let name = name.split_once("-----BEGIN ").map_or(name.clone(), |(before, _)| format!("{before}(PEM text)").into());
+    // Some Windows tools write `app\\package.json`. The rules that go by a
+    // file name see the same name as in a scan of the directory.
+    let name = name.replace('\\', "/");
     let max = MAX_LABEL_BYTES.saturating_sub(archive.len()).clamp(MIN_NAME_BYTES, MAX_NAME_BYTES);
     let mut out = String::with_capacity(archive.len() + 4 + name.len().min(max));
     out.push_str(archive);
@@ -169,6 +172,20 @@ pub(crate) fn keeps_file_name(raw_name: &[u8]) -> bool {
     let file = name.rsplit(['/', '\\']).next().unwrap_or_default();
     file.len() <= MAX_FILE_NAME_BYTES && !name.contains("-----BEGIN ")
 }
+
+/// `raw_name` up to its first NUL byte, and whether there was one.
+pub(crate) fn before_nul(raw_name: &[u8]) -> (&[u8], bool) {
+    let end = raw_name.iter().position(|&b| b == 0);
+    (&raw_name[..end.unwrap_or(raw_name.len())], end.is_some())
+}
+
+/// The warning for a member whose name holds a NUL byte: `unzip`, Python and
+/// GNU tar end the name there, and with it goes what they take for the
+/// extension; Go and Java do not.
+pub(crate) const NUL_IN_NAME: &str = "a name with a NUL byte, read as what comes before it: some readers see another name";
+
+/// The warning for the members that are left when [`Session::full`] is set.
+pub(crate) const NOT_NEEDED: &str = "more members were not analysed: the artefact is at its cap on findings";
 
 /// The warning for a member whose file name is not kept.
 pub(crate) const NAME_NOT_KEPT: &str = "a name that is not kept in full: rules that go by file names may not have applied";
@@ -460,6 +477,15 @@ pub(crate) fn holds_zip(bytes: &[u8]) -> bool {
     !directories(bytes).is_empty()
 }
 
+/// How much of the end of a file [`may_end_as_zip`] is to see.
+pub(crate) const TAIL: usize = END_WINDOW;
+
+/// Whether the end of a file, its last [`TAIL`] bytes, has the signature of an
+/// end record, so that it is worth reading the file to see if it holds a zip.
+pub(crate) fn may_end_as_zip(tail: &[u8]) -> bool {
+    tail.windows(4).any(|w| w == END)
+}
+
 /// As [`holds_zip`], for a tar whose members at `members` (in order) are read
 /// for themselves: a zip that lies inside one of them does not count.
 pub(crate) fn holds_zip_outside(bytes: &[u8], members: &[Range<usize>]) -> bool {
@@ -689,7 +715,7 @@ pub(crate) struct Walked {
 }
 
 /// Walk the zip archive in `bytes`, labelled `archive`, and hand each member
-/// read in full to `visit`. Reaching a cap, a corrupt member or an encrypted
+/// read in full to `visit`, until the artefact is at its cap on findings. Reaching a cap, a corrupt member or an encrypted
 /// one is a warning. `Err` means the bytes are not a readable zip archive
 /// (nothing was visited).
 pub(crate) fn walk_zip(
@@ -713,7 +739,7 @@ pub(crate) fn walk_zip(
             taken.structure(d.end - 20..d.end);
         }
     }
-    let mut all = true;
+    let (mut all, mut left) = (true, 0);
     'directories: for (i, directory) in directories.iter().enumerate() {
         let mut at = directory.headers.start;
         while let Some(central) = Header::central(&bytes[..directory.headers.end], at) {
@@ -727,8 +753,12 @@ pub(crate) fn walk_zip(
             // directory's entry may hold an empty deflate stream, two bytes.)
             let name = central.name;
             let is_dir = name.last().is_some_and(|b| b"/\\".contains(b));
+            let (name, nul) = before_nul(name);
             let name = &name[..name.iter().rposition(|b| !b"/\\".contains(b)).map_or(0, |i| i + 1)];
             let label = member_label(archive, name);
+            if nul {
+                warnings.skip(session, &label, 1, NUL_IN_NAME);
+            }
             if !keeps_file_name(name) {
                 warnings.skip(session, &label, 1, NAME_NOT_KEPT);
             }
@@ -758,6 +788,10 @@ pub(crate) fn walk_zip(
                 continue;
             }
             taken.0.insert(start, Part { end, entry: Some(entry) });
+            if session.full {
+                left += usize::from(!(is_dir && central.size == 0));
+                continue;
+            }
             if let Some(why) = disagreement(&central, &local) {
                 warnings.skip(session, &label, 1, format!("read as the directory says, but {why}: other readers see another member"));
             }
@@ -810,6 +844,9 @@ pub(crate) fn walk_zip(
                 }
             }
         }
+    }
+    if left > 0 {
+        warnings.skip(session, archive, left, format!("{left} {NOT_NEEDED}"));
     }
     let prefix = if all { count_the_rest(archive, bytes, claimed, &taken, &mut warnings, session) } else { 0..claimed.end };
     // The caller reads the prefix.
@@ -1079,7 +1116,8 @@ pub(crate) mod tests {
 
     #[test]
     fn warnings_per_archive_are_capped() {
-        let zeros = vec![0u8; 64 * 1024];
+        // Past the floor under which no ratio counts.
+        let zeros = vec![0u8; 80 * 1024];
         let names: Vec<String> = (0..40).map(|i| format!("bomb{i}.bin")).collect();
         let members: Vec<(&str, &[u8], bool)> = names.iter().map(|n| (n.as_str(), zeros.as_slice(), true)).collect();
         let mut s = session(Limits::default());

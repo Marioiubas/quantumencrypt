@@ -18,7 +18,12 @@
 //!   ratios of nested archives would multiply: 100:1 three times is 1,000,000:1;
 //! - the ratio is per member, decompressed bytes against the compressed size
 //!   its archive declares, and is checked while inflating, so a member is
-//!   abandoned as soon as it passes the ratio rather than after.
+//!   abandoned as soon as it passes the ratio rather than after. A member of
+//!   up to [`RATIO_FLOOR`] bytes is read whatever its ratio;
+//! - text costs the rules far more time than its bytes cost the inflater, so
+//!   the text of one top-level artefact has a budget of its own, in proportion
+//!   to the artefact's size ([`Budget::charge_text`]). It is in bytes, never in
+//!   time: a report must not depend on how fast the machine is.
 
 use std::fmt;
 
@@ -80,6 +85,16 @@ const ARTEFACT_FLOOR: u64 = MIB;
 /// size, and this many bytes for each of its own.
 const FINDING_FLOOR: u64 = 4 * MIB;
 const FINDING_RATIO: u64 = 1000;
+/// A gzip stream or a member of a zip may inflate to this much whatever its
+/// ratio: the zero blocks that pad a small tar to 10 KiB alone pass 100:1, and
+/// so do a few KiB of zeros or blank lines in a JAR.
+pub(crate) const RATIO_FLOOR: u64 = 64 * 1024;
+/// The text rules read this much of an artefact whatever its size, and this
+/// many bytes for each of its own. Of 1,529 archives (JARs, crates, wheels, Go
+/// modules, source releases) the one with the most text for its size held 21
+/// bytes for each of its 463 KB, 10 MB in all; none came near the two together.
+const TEXT_FLOOR: u64 = 16 * MIB;
+const TEXT_RATIO: u64 = 16;
 
 /// Which cap an artefact reached. Its `Display` text is the warning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +112,8 @@ pub enum LimitExceeded {
     Depth { limit: u32 },
     /// A member or file above its size cap.
     Size { limit: u64, size: u64 },
+    /// More text than the rules read of an artefact of this size.
+    Text { limit: u64, size: u64 },
 }
 
 impl fmt::Display for LimitExceeded {
@@ -114,6 +131,9 @@ impl fmt::Display for LimitExceeded {
             }
             LimitExceeded::Depth { limit } => write!(f, "skipped a member: archives nested more than {limit} deep"),
             LimitExceeded::Size { limit, size } => write!(f, "skipped: {size} bytes is over the {limit}-byte cap"),
+            LimitExceeded::Text { limit, size } => {
+                write!(f, "not analysed: more than {limit} bytes of text, over all levels, in an artefact of {size}")
+            }
         }
     }
 }
@@ -128,11 +148,13 @@ pub struct Budget {
     /// decompressed when it was started.
     size: Option<u64>,
     started_at: u64,
+    /// The text of its members that went to the rules.
+    text: u64,
 }
 
 impl Budget {
     pub fn new(limits: Limits) -> Self {
-        Budget { limits, decompressed: 0, entries: 0, size: None, started_at: 0 }
+        Budget { limits, decompressed: 0, entries: 0, size: None, started_at: 0, text: 0 }
     }
 
     pub fn limits(&self) -> &Limits {
@@ -149,6 +171,7 @@ impl Budget {
     pub fn start_artefact(&mut self) {
         self.entries = 0;
         self.size = None;
+        self.text = 0;
     }
 
     /// [`Self::start_artefact`] for one of `size` bytes, which bounds what may
@@ -157,6 +180,7 @@ impl Budget {
         self.entries = 0;
         self.size = Some(size);
         self.started_at = self.decompressed;
+        self.text = 0;
     }
 
     /// The artefact is this much larger: one more file of an image layout.
@@ -204,11 +228,24 @@ impl Budget {
         Ok(())
     }
 
+    /// Charge `n` bytes of a member's text that the rules are to read. When the
+    /// budget would be passed nothing is charged, so that a smaller member may
+    /// still be read.
+    pub fn charge_text(&mut self, n: u64) -> Result<(), LimitExceeded> {
+        let Some(size) = self.size else { return Ok(()) };
+        let limit = size.saturating_mul(TEXT_RATIO).saturating_add(TEXT_FLOOR);
+        if n > limit.saturating_sub(self.text) {
+            return Err(LimitExceeded::Text { limit, size });
+        }
+        self.text += n;
+        Ok(())
+    }
+
     /// Check a member's ratio after `decompressed` of its bytes have been
-    /// inflated from a member whose archive declares `compressed` bytes. A
-    /// member that declares 0 compressed bytes may inflate to nothing.
+    /// inflated from a member whose archive declares `compressed` bytes. The
+    /// first [`RATIO_FLOOR`] bytes pass whatever it declares.
     pub fn check_ratio(&self, compressed: u64, decompressed: u64) -> Result<(), LimitExceeded> {
-        if decompressed > compressed.saturating_mul(self.limits.max_ratio) {
+        if decompressed > compressed.saturating_mul(self.limits.max_ratio).max(RATIO_FLOOR) {
             return Err(LimitExceeded::Ratio { limit: self.limits.max_ratio, compressed });
         }
         Ok(())
@@ -303,11 +340,30 @@ mod tests {
     #[test]
     fn ratio_is_checked_against_the_declared_compressed_size() {
         let b = Budget::new(Limits::default());
-        assert!(b.check_ratio(10, 1000).is_ok());
-        assert_eq!(b.check_ratio(10, 1001), Err(LimitExceeded::Ratio { limit: 100, compressed: 10 }));
+        assert!(b.check_ratio(1000, 100_000).is_ok());
+        assert_eq!(b.check_ratio(1000, 100_001), Err(LimitExceeded::Ratio { limit: 100, compressed: 1000 }));
+        // A few KiB of zeros are no bomb, whatever they were compressed to.
+        assert!(b.check_ratio(10, RATIO_FLOOR).is_ok());
+        assert_eq!(b.check_ratio(10, RATIO_FLOOR + 1), Err(LimitExceeded::Ratio { limit: 100, compressed: 10 }));
         assert!(b.check_ratio(0, 0).is_ok());
-        assert!(b.check_ratio(0, 1).is_err(), "a member that declares no compressed bytes may not inflate");
+        assert!(b.check_ratio(0, RATIO_FLOOR + 1).is_err(), "a member that declares no compressed bytes");
         assert!(b.check_ratio(u64::MAX, u64::MAX).is_ok(), "no overflow");
+    }
+
+    #[test]
+    fn the_text_of_an_artefact_is_read_in_proportion_to_its_size() {
+        let mut b = Budget::new(Limits::default());
+        b.charge_text(u64::MAX).unwrap();
+        b.start_artefact_of(MIB);
+        b.charge_text(31 * MIB).unwrap();
+        assert_eq!(b.charge_text(2 * MIB), Err(LimitExceeded::Text { limit: 32 * MIB, size: MIB }));
+        b.charge_text(MIB).unwrap();
+        assert!(b.charge_text(1).is_err());
+        b.grow_artefact(MIB);
+        b.charge_text(16 * MIB).unwrap();
+        b.start_artefact_of(10);
+        b.charge_text(16 * MIB).unwrap();
+        assert!(b.charge_text(u64::MAX).is_err(), "no overflow");
     }
 
     #[test]

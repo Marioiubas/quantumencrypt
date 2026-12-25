@@ -443,7 +443,7 @@ struct Comments {
 
 impl Comments {
     fn of_config(rel_path: &str) -> Comments {
-        let name = rel_path.rsplit('/').next().unwrap_or(rel_path);
+        let name = rel_path.rsplit(['/', '!']).next().unwrap_or(rel_path);
         let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
         let (line, block, markup): (&'static [&'static str], bool, bool) = match ext.as_str() {
             "json" | "jsonc" => (&["//"], true, false),

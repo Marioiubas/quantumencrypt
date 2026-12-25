@@ -26,6 +26,7 @@ pub(crate) mod digest;
 pub mod elf_pe;
 pub mod jar;
 pub mod limits;
+mod names;
 pub mod oci;
 
 pub use limits::{Budget, LimitExceeded, Limits};
@@ -152,6 +153,9 @@ pub struct Session {
     pub weighed: usize,
     /// As `weighed`, for those that [`Self::report`] kept in the scan.
     pub reported: usize,
+    /// The artefact being scanned is at its cap on findings: more of it would
+    /// be scanned for nothing, and its walkers only count what is left.
+    pub full: bool,
     /// How many zip archives the bytes being scanned stand in front of.
     pub prefixes: u32,
     /// A file on disk larger than this is not read as text (an artefact is
@@ -185,6 +189,7 @@ impl Session {
             unreported: 0,
             weighed: 0,
             reported: 0,
+            full: false,
             prefixes: 0,
             max_text_bytes: limits.max_text_member_bytes,
             ai: false,
@@ -234,6 +239,7 @@ impl Session {
     /// the others, up to [`Limits::max_findings_per_artefact`].
     pub(crate) fn keep<T>(&mut self, out: &mut Vec<T>, mut found: Vec<T>) {
         let max = self.budget.limits().max_findings_per_artefact;
+        self.full |= found.len() > max.saturating_sub(out.len());
         self.cap(&mut found, max.saturating_sub(out.len()));
         out.append(&mut found);
     }
@@ -244,6 +250,7 @@ impl Session {
     /// nested archive's findings, weighed on their own, do not count twice.
     pub(crate) fn weigh<T: serde::Serialize>(&mut self, list: &mut Vec<T>, mark: usize) {
         let (kept, used) = fitting(list, self.budget.max_finding_bytes().saturating_sub(mark));
+        self.full |= kept < list.len();
         self.cap(list, kept);
         self.weighed = mark + used;
     }
@@ -381,6 +388,7 @@ fn start_artefact(bytes: &[u8], session: &mut Session) {
     if session.depth == 0 && session.prefixes == 0 {
         session.budget.start_artefact_of(bytes.len() as u64);
         session.weighed = 0;
+        session.full = false;
     }
 }
 

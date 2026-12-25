@@ -217,6 +217,19 @@ fn server_keys(text: &str) -> (bool, bool) {
     (certain, plain)
 }
 
+/// Whether the file is a `settings.json` in one of [`SETTINGS_DIRS`]. `!` is
+/// between an archive and the path in it.
+fn is_settings(file_name: &str, rel_path: &str) -> bool {
+    let parent = rel_path.rsplit(['/', '!']).nth(1).unwrap_or_default().to_ascii_lowercase();
+    file_name.eq_ignore_ascii_case("settings.json") && SETTINGS_DIRS.contains(&parent.as_str())
+}
+
+/// Whether the name of a file, not what it holds, makes it a client's own.
+pub(crate) fn goes_by_name(file_name: &str, rel_path: &str) -> bool {
+    let n = file_name.to_ascii_lowercase();
+    KNOWN_FILES.contains(&n.as_str()) || n == CLAUDE_CODE_FILE || is_settings(file_name, rel_path)
+}
+
 fn kind_of(file_name: &str, rel_path: &str, text: &str) -> Option<Kind> {
     let n = file_name.to_ascii_lowercase();
     if KNOWN_FILES.contains(&n.as_str()) {
@@ -225,8 +238,7 @@ fn kind_of(file_name: &str, rel_path: &str, text: &str) -> Option<Kind> {
     if ![".json", ".jsonc", ".code-workspace"].iter().any(|e| n.ends_with(e)) {
         return None;
     }
-    let parent = rel_path.rsplit('/').nth(1).unwrap_or_default().to_ascii_lowercase();
-    let settings = n == "settings.json" && SETTINGS_DIRS.contains(&parent.as_str());
+    let settings = is_settings(file_name, rel_path);
     match server_keys(text) {
         (true, _) if settings || n == CLAUDE_CODE_FILE => Some(Kind::Known),
         (true, _) => Some(Kind::Named),
@@ -1748,7 +1760,7 @@ fn scan_as(rel_path: &str, text: &str, kind: Kind, user: bool, claude_code: bool
         warnings.push(m);
         return nothing(false);
     }
-    let name = rel_path.rsplit('/').next().unwrap_or(rel_path).to_ascii_lowercase();
+    let name = rel_path.rsplit(['/', '!']).next().unwrap_or(rel_path).to_ascii_lowercase();
     if let Err(e) = serde_json::from_str::<IgnoredAny>(&clean) {
         // A broken file that names no `mcpServers` is not taken for an
         // MCP configuration; the caller says what it leaves out.
