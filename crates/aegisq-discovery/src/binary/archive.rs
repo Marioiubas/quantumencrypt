@@ -17,6 +17,8 @@
 //! Nothing is extracted. An entry's name is only ever a label in findings and
 //! warnings (`app.jar!BOOT-INF/lib/x.jar!a/B.class`), with control characters
 //! replaced and its length capped; it is never joined to a file-system path.
+//! A `\` in it separates like a `/`, as the tools of Windows write and read it,
+//! and it ends at a NUL byte, which is counted since not every reader does so.
 //! Encrypted members are skipped: nothing is decrypted or tried with a
 //! password.
 //!

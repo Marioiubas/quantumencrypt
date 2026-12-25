@@ -33,7 +33,8 @@
 //! A zip archive at the end of the file (a JAR behind a launcher, a
 //! self-extracting archive) is walked as a JAR. Other data after the last
 //! part the headers name, a compressed section, and a dynamic table or dynamic
-//! symbols that only the program headers lead to are counted as not analysed.
+//! symbols that only the program headers lead to, or that the section headers
+//! cut or give other names, are counted as not analysed.
 //!
 //! Bounds (THREAT_MODEL T31): a file is read up to
 //! [`super::Limits::max_artefact_bytes`] (64 MiB; the 2 MiB text cap does not
@@ -869,9 +870,10 @@ fn dynamic_tags(int: &dyn Fn(u64, usize) -> Option<u64>, word: usize, dynamic: R
     tags
 }
 
-/// Where the symbols of the dynamic table with these `tags` are and where their names, and
-/// how many there are at least. Nothing gives the number: the hash tables of
-/// the exported symbols and the relocations refer to them by index.
+/// Where the symbols of the dynamic table with these `tags` are and where
+/// their names, and how many there are at least. Nothing gives the number: the
+/// hash tables of the exported symbols and the relocations refer to them by
+/// index.
 fn loaded_symbols(
     int: &dyn Fn(u64, usize) -> Option<u64>,
     word: usize,

@@ -16,7 +16,8 @@
 //! [`elf_pe`] reads executables, and [`oci`] walks tar streams and container
 //! images (also from `aegisq scan --image`). Invariants every module keeps
 //! (THREAT_MODEL T31, T32): nothing is extracted to disk and entry paths are
-//! never used as file-system paths; links are recorded, never followed;
+//! never used as file-system paths; symbolic links are recorded, never
+//! followed, and a hard link only ever names a member of the same archive;
 //! private keys and key stores are reported by header, magic or OID prefix
 //! only, never decoded, decrypted or tried with passwords; evidence is a
 //! member path and offset, never member bytes.

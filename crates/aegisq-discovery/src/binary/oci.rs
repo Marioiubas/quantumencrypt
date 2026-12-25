@@ -40,15 +40,21 @@
 //! manifest names are scanned too. Every header's checksum is verified, GNU
 //! long names are read up to 4 KiB and PAX headers, global ones too, up to
 //! 64 KiB. GNU tar, Python and Go do not give a member the same name for every
-//! mix of these headers: where they differ, that is counted (`Names::resolve`).
-//! a PAX `size` record or an old GNU sparse member stops the walk with a warning
+//! mix of these headers: where they differ, that is counted (`Names::resolve`),
+//! as is a NUL byte in a PAX name, where some of them end the name and others
+//! do not. A long name of GNU tar ends there for all. A PAX `size` record or an old GNU sparse member stops the walk with a warning
 //! (AegisQ would otherwise read the member's data at a different offset than
 //! other tar readers). Member names are labels only
 //! (`image.tar!sha256:<layer>!etc/ssh/ssh_host_ed25519_key`), with control
 //! characters replaced and their length capped; they are never joined to a
 //! file-system path. Symbolic and hard links are recorded in the layer model
-//! (a link replaces what was at its path) but never followed. A layer that is
-//! a JSON document, such as an attestation, is scanned as a file.
+//! (a link replaces what was at its path). A symbolic link is never followed.
+//! A hard link is a second name of a file in the archive: where that name
+//! leads to other rules than the file's own (`names.rs`), the file is read
+//! under it too, in a second pass over the stream and within the same budgets.
+//! A hard link to a file that is nowhere in the archive, or in no layer, is
+//! counted: extracting it would name a file that was there before. A layer
+//! that is a JSON document, such as an attestation, is scanned as a file.
 //!
 //! Each regular member is read up to the text-member cap (2 MiB), or the
 //! artefact cap (64 MiB) when its first bytes are an artefact's (a nested
@@ -63,9 +69,9 @@
 //! later layer deletes (`.wh.<name>`, or `.wh..wh..opq` for a directory) or
 //! replaces is kept, with a note that the file is not in the final file
 //! system but still ships in its layer. There is no such note when a hard link
-//! keeps the file under another name, or when a layer was not read whole. AI assets ([`scan_image_with_ai`],
-//! `aegisq scan --ai --image`) come from the same members through the same
-//! path, but get no such note yet.
+//! keeps the file under another name, or when a layer was not read whole. AI
+//! assets ([`scan_image_with_ai`], `aegisq scan --ai --image`) come from the
+//! same members through the same path, but get no such note yet.
 
 use super::archive::{self, clean, read_error, Claimed, Member, Warnings};
 use super::limits::RATIO_FLOOR;
@@ -1152,18 +1158,15 @@ fn walk_tar(
     Ok(TarWalk { whole, links, absent })
 }
 
+/// What is done with a member under another name: the name, that of the member,
+/// and its bytes.
+type Visit<'a> = dyn FnMut(&OtherName, &str, Vec<u8>, &mut Session) + 'a;
+
 /// Read the members `again` of the tar `stream` once more, and hand each to
 /// `visit` for every other name that hard links give it: with that name, the
 /// member's own path and its bytes. The stream was charged when it was walked;
 /// what is scanned a second time is charged a second time.
-fn read_again(
-    archive: &str,
-    stream: Stream<'_>,
-    layer: bool,
-    again: &Again,
-    session: &mut Session,
-    visit: &mut dyn FnMut(&OtherName, &str, Vec<u8>, &mut Session),
-) {
+fn read_again(archive: &str, stream: Stream<'_>, layer: bool, again: &Again, session: &mut Session, visit: &mut Visit<'_>) {
     let limits = *session.budget.limits();
     let mut left: usize = again.values().map(BTreeMap::len).sum();
     let mut own = Budget::new(limits);
@@ -2328,7 +2331,10 @@ pub(crate) mod tests {
             out.resize(out.len().next_multiple_of(512), 0);
             out
         };
-        let pax = |kind: u8, record: &str| block("pax", kind, format!("{} {record}\n", record.len() + 3).as_bytes());
+        let pax = |kind: u8, record: &str| {
+            let len = if record.len() < 7 { record.len() + 3 } else { record.len() + 4 };
+            block("pax", kind, format!("{len} {record}\n").as_bytes())
+        };
         type Headers<'a> = &'a [(u8, &'a str)];
         let cases: [(Headers, &str, &str, &str); 18] = [
             (&[(b'g', "path=G")], "G", "G", "a"),

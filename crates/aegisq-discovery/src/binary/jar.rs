@@ -21,7 +21,8 @@
 //!
 //! A class file on disk, outside an archive, is read the same way. What follows
 //! the end of a class file or key store is read if it is a zip archive, and
-//! counted if not; what stands in front of a zip archive is scanned as a file.
+//! counted if not; what stands in front of a zip archive is scanned as a file,
+//! but for the four bytes that mark a JMOD file of the JDK.
 //!
 //! Nothing is decoded beyond the constant pool: no bytecode, no key store
 //! contents, and nothing is decrypted or tried with a password.
