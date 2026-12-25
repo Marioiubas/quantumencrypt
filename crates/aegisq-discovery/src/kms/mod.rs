@@ -94,6 +94,9 @@ pub fn scan(file_name: &str, ext: Option<&str>, rel_path: &str, text: &str, sess
 }
 
 #[cfg(test)]
+mod expression_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::binary::Limits;

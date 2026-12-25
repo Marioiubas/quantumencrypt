@@ -186,13 +186,18 @@ fn warnings(r: &Value) -> Vec<String> {
     r["warnings"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).collect()
 }
 
-const NAMES_ONLY: [&str; 3] = [
+const NOT_ANALYSED: [&str; 5] = [
+    "aws-keys.json: the key spec of 1 key is missing, unclear or not one that AegisQ knows, so it is not classified",
     "aws-list-keys.json: aws kms list-keys output names 2 keys but not their key specs; \
      run aws kms describe-key for each key to read them",
     "azure-key-list.json: az keyvault key list output names 2 keys but not their types; \
      run az keyvault key show for each key to read them",
     PQ_TEMPLATE,
+    OTHER_SPEC,
 ];
+/// `hybrid-kem` (and an SM2 key of AWS) has a spec that the name table does
+/// not have: it is reported without an algorithm, so it is not analysed.
+const OTHER_SPEC: &str = "gcp-keys.json: the key spec of 1 key is missing, unclear or not one that AegisQ knows, so it is not classified";
 /// `pq-pilot` has a post-quantum version template, which only new versions
 /// get: its versions may be of a classical algorithm (U4b-4).
 const PQ_TEMPLATE: &str = "gcp-keys.json: the version template of 1 key is post-quantum, which says nothing about the \
@@ -205,7 +210,7 @@ fn fixture_exports_yield_key_spec_and_usage_findings_for_each_cloud() {
     want.extend(private_rows());
     want.sort();
     assert_eq!(rows(&r), want);
-    assert_eq!(warnings(&r), NAMES_ONLY);
+    assert_eq!(warnings(&r), NOT_ANALYSED);
     // Six exports are recognised by shape; the .txt export and the runbook
     // that only mentions exports are not.
     assert_eq!(r["stats"]["by_kind"]["kms-cli"], 6, "{}", r["stats"]);
@@ -215,8 +220,8 @@ fn fixture_exports_yield_key_spec_and_usage_findings_for_each_cloud() {
     let template = f.iter().find(from("kms-cli.gcp")).unwrap();
     assert_eq!(template["confidence"], "medium");
     assert!(template["notes"].to_string().contains("only new versions get"), "{template}");
-    // The two lists of names and the post-quantum template.
-    assert_eq!(r["stats"]["skipped_unreadable"], 3, "{}", r["stats"]);
+    // The two lists of names, the post-quantum template and the SM2 key.
+    assert_eq!(r["stats"]["skipped_unreadable"], 4, "{}", r["stats"]);
     let pq = f.iter().find(from("kms-cli.aws")).unwrap();
     assert_eq!(pq["algorithm"]["status"], "quantum-resistant");
     assert_eq!(pq["confidence"], "high");
@@ -240,7 +245,7 @@ fn kms_export_reads_a_file_that_is_not_auto_detected() {
     want.sort();
     assert_eq!(rows(&r), want);
     assert_eq!(r["stats"]["by_kind"]["kms-cli"], 7);
-    assert_eq!(warnings(&r), NAMES_ONLY);
+    assert_eq!(warnings(&r), NOT_ANALYSED);
 
     // Alone, without a path: the export is the subject.
     let r = scan_json(&["--kms-export", txt.to_str().unwrap()]);
@@ -364,7 +369,7 @@ fn exports_are_recognised_by_shape() {
     let kms: Vec<Row> = rows(&r).into_iter().filter(|r| r.1.starts_with("kms-cli.")).collect();
     assert_eq!(kms.len(), 5, "{kms:?}");
     assert!(kms.iter().all(|r| r.0 == "inventory-2026.json"), "{kms:?}");
-    assert_eq!(warnings(&r), [PQ_TEMPLATE.replace("gcp-keys", "inventory-2026")]);
+    assert_eq!(warnings(&r), [PQ_TEMPLATE, OTHER_SPEC].map(|w| w.replace("gcp-keys", "inventory-2026")));
     assert_eq!(r["stats"]["by_kind"]["kms-cli"], 1);
 }
 

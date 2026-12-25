@@ -8,8 +8,15 @@
 //! | `az keyvault key show` (alone or as a list) | `{"key": {"kty": ...}}`, or the JWK itself with a Key Vault `kid` | `kty`, `crv`, `key_size`, `key_ops` (`keyOps`), and `enabled` of the `attributes` beside it |
 //!
 //! `--query` and `--format` can leave out what tells the shapes apart. Without
-//! the key's identifier an object counts when it has a key spec that the
-//! provider has beside a usage, purpose or state that it has.
+//! the key's identifier an object of AWS or Google counts when it has a key
+//! spec that the provider has beside a usage, purpose or state that it has, and
+//! one of Google also when its `versionTemplate` or `primary` has such a spec.
+//! One of Azure counts when an operation that Azure has stands beside a type
+//! that only Azure has (`RSA-HSM`) or a `key_size`, which a JSON Web Key does
+//! not have. An EC key without its `kid` looks like any JSON Web Key, and is
+//! read as an Azure key only in a file named with `--kms-export`, in the member
+//! `key`. A list of bare values or a field under another name is not
+//! recognised, nor are the YAML and table outputs of these programs.
 //!
 //! Besides those fields, the key's identifier is read to tell keys apart:
 //! the AWS `KeyId`, the Google key ring and key name from `name`, and the
@@ -224,6 +231,16 @@ struct Jwk {
     key_ops: Option<Ops>,
     /// Of the `attributes` beside the key.
     enabled: Scalar,
+}
+
+impl Jwk {
+    /// Whether this is an Azure key by its values alone.
+    fn of_vault(&self) -> bool {
+        let kty = self.kty.name().filter(|k| kms_names::identify(KmsProvider::Azure, k).is_some()).map(str::to_ascii_uppercase);
+        let own = kty.is_some_and(|k| k.ends_with("-HSM") || self.key_size.int().is_some());
+        let known = |o: &Scalar| o.str().is_some_and(|o| super::terraform::AZURE_OPS.iter().any(|k| k.eq_ignore_ascii_case(o)));
+        own && self.key_ops.as_ref().is_some_and(|o| o.items.iter().any(known))
+    }
 }
 
 /// A list: its first [`MAX_LIST`] scalars, and how many items it has.
@@ -463,8 +480,8 @@ impl<'de> Visitor<'de> for Into<'_> {
     fn visit_i64<E: de::Error>(self, n: i64) -> Result<Node, E> {
         Ok(Node::Scalar(u64::try_from(n).map(Scalar::Int).unwrap_or(Scalar::Dropped)))
     }
-    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Node, E> {
-        Ok(Node::Scalar(Scalar::Dropped))
+    fn visit_f64<E: de::Error>(self, n: f64) -> Result<Node, E> {
+        Ok(Node::Scalar(super::terraform::whole(n).map_or(Scalar::Dropped, Scalar::Int)))
     }
     fn visit_bool<E: de::Error>(self, b: bool) -> Result<Node, E> {
         Ok(Node::Scalar(Scalar::Bool(b)))
@@ -635,10 +652,11 @@ impl Read {
 
         let (version, key) = google_name(&e.name);
         // A projection without the full name: a purpose that Google has
-        // beside an algorithm that it has (V7-5).
+        // beside an algorithm that it has (V7-5), or such an algorithm in one
+        // of Google's own members.
         let has = |v: &Option<Box<Entry>>| v.as_ref().is_some_and(|v| v.version.known());
         let purpose = e.purpose.name().is_some_and(|p| kms_names::usage(KmsProvider::Gcp, p).is_some());
-        let projected = !key && purpose && (e.version.known() || has(&e.primary) || has(&e.version_template));
+        let projected = !key && ((purpose && e.version.known()) || has(&e.primary) || has(&e.version_template));
         let key = key || projected;
         let version_of = |child: Option<Box<Entry>>, read: &mut Read| {
             let mut child = child?;
@@ -700,7 +718,7 @@ impl Read {
                 self.settle(Node::Map(key), false);
             }
         }
-        if is_vault_key(&e.jwk.kid) {
+        if is_vault_key(&e.jwk.kid) || e.jwk.of_vault() {
             if e.jwk.kty.present() {
                 self.push(Key::Azure(e.jwk));
             } else if !nested {
@@ -820,9 +838,9 @@ fn read(text: &str) -> Read {
 /// other JSON files are not parsed, unless escapes could spell one of them.
 const MARKERS: [&str; 7] =
     ["\"KeyMetadata\"", "\"KeyId\"", "/cryptoKeys", "\"kid\"", "\"KeySpec\"", "\"CustomerMasterKeySpec\"", "\"TargetKeyId\""];
-/// A word that a projection of a Google key must contain. Many other files
-/// do, so one that does not parse is no failure.
-const HINT: &str = "\"algorithm\"";
+/// Words of which a projection of a Google or an Azure key must contain one.
+/// Many other files do, so one that does not parse is no failure.
+const HINTS: [&str; 2] = ["\"algorithm\"", "\"kty\""];
 
 // ---------------------------------------------------------------------------
 // Entry points
@@ -832,10 +850,21 @@ const HINT: &str = "\"algorithm\"";
 /// export, which is no failure: most JSON files are not exports.
 pub(crate) fn scan(_file_name: &str, rel_path: &str, text: &str, session: &mut Session) -> Outcome {
     let named = MARKERS.iter().any(|m| text.contains(m));
-    if !named && !text.contains(HINT) && !text.contains("\\u") {
+    if !named && !HINTS.iter().any(|h| text.contains(h)) && !text.contains("\\u") {
         return Outcome::default();
     }
-    let read = read(text);
+    let mut read = read(text);
+    if !named {
+        // `{"key": {"kty": ...}}` is also how others write a JSON Web Key,
+        // which has rules of its own. Beside a key that is clearly one of a
+        // provider it counts too: the file is an export then.
+        if read.keys.iter().all(|k| matches!(k, Key::Azure(j) if !j.of_vault() && !is_vault_key(&j.kid))) {
+            read.keys.clear();
+        }
+        if read.total() == 0 && !text.contains(HINTS[0]) && !text.contains("\\u") {
+            read.odd = 0;
+        }
+    }
     match read.error {
         _ if read.recognised() => report(rel_path, read, session),
         Some(at) if named => unreadable(rel_path, at, session),
@@ -965,7 +994,16 @@ fn report(rel_path: &str, read: Read, session: &mut Session) -> Outcome {
     if read.more > 0 {
         session.warn(rel_path, format_args!("more than {MAX_KEYS} keys; the rest are not reported"));
     }
-    let findings = read.keys.iter().enumerate().map(|(i, k)| finding(rel_path, i + 1, k)).collect();
+    let findings: Vec<Finding> = read.keys.iter().enumerate().map(|(i, k)| finding(rel_path, i + 1, k)).collect();
+    // One that is reported without an algorithm is not analysed either.
+    let unknown = findings.iter().filter(|f| f.algorithm.is_none()).count();
+    if unknown > 0 {
+        session.warn(
+            rel_path,
+            format_args!("the key spec of {} is missing, unclear or not one that AegisQ knows, so it is not classified", keys(unknown)),
+        );
+    }
+    let unread = unread || unknown > 0;
     Outcome { scanned: Some(Scanned { kind: KIND, findings }), unread }
 }
 
@@ -1387,7 +1425,8 @@ mod tests {
             {"KeyMetadata": {"KeyId": "pending", "KeySpec": "RSA_4096", "KeyUsage": "ENCRYPT_DECRYPT", "KeyState": "PendingDeletion"}}
         ]"#;
         let (f, w) = auto(text);
-        assert!(w.is_empty(), "{w:?}");
+        // U45X-4: a key without an algorithm is not analysed.
+        assert!(w.len() == 1 && w[0].contains("the key spec of 3 keys is missing, unclear or not one"), "{w:?}");
         let f = f.unwrap();
         assert!(f[0].algorithm.is_none() && f[0].confidence == Confidence::Low);
         assert!(f[0].notes.iter().any(|n| n.contains("SM2 is not in AegisQ's KMS name table")), "{:?}", f[0].notes);
@@ -1769,7 +1808,8 @@ mod tests {
         ] {
             let (f, w) = auto(text);
             assert_eq!(names(&f.unwrap_or_else(|| panic!("{text}"))), [algorithm], "{text}");
-            assert!(w.is_empty(), "{text}: {w:?}");
+            // A spec that is not in the table counts as not analysed.
+            assert_eq!(w.is_empty(), algorithm != "-", "{text}: {w:?}");
         }
         for text in [
             r#"{"KeySpec": "RSA_2048"}"#,
@@ -1833,7 +1873,9 @@ mod tests {
             }
             for text in [listed.clone(), format!("{listed}\n{other}")] {
                 let (missing, w) = unread(&text);
-                assert!(missing && w.len() == 1 && w[0].contains("names 1 key"), "{text}: {w:?}");
+                // The key that is described without its spec counts too.
+                let undescribed = text.contains(r#"{"KeyMetadata": {"KeyId": "a-1"}}"#);
+                assert!(missing && w.len() == 1 + usize::from(undescribed) && w[0].contains("names 1 key"), "{text}: {w:?}");
             }
         }
         // Of two keys one is described.
