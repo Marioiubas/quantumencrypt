@@ -111,12 +111,22 @@ pub const GATED: &[Gated] = &[
     Gated {
         gate: "G-SEC",
         path: "crates/aegisq-discovery/src/binary/oci.rs",
-        why: "tar/gzip walker and image manifests: limits, links never followed",
+        why: "tar/gzip walker and image manifests: limits, symbolic links never followed",
+    },
+    Gated {
+        gate: "G-SEC",
+        path: "crates/aegisq-discovery/src/binary/names.rs",
+        why: "names of archive members, and hard links by their own name",
     },
     Gated {
         gate: "G-SEC",
         path: "crates/aegisq-discovery/src/kms/terraform.rs",
         why: "Terraform .tf and state: attribute allow-list, tfstate opt-in",
+    },
+    Gated {
+        gate: "G-SEC",
+        path: "crates/aegisq-discovery/src/kms/terraform/values.rs",
+        why: "key specs in Terraform expressions, and what counts as not analysed",
     },
     Gated {
         gate: "G-SEC",

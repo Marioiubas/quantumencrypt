@@ -24,7 +24,7 @@ defaults and possible values, of:
 Builds without the default features (`ast`, `probe`, `bench`) lack the
 `probe` and `bench` subcommands; `--no-syntax` stays accepted. `attest`,
 `verify` and `diff --require-signed` with its other flags (`--allowed-signers`,
-`--signer`, `--before-signer`, `--after-signer`, `--after-sha256`,
+`--signer`, `--before-signer`, `--after-signer`, `--before-sha256`, `--after-sha256`,
 `--after-not-before`, `--subject`, `--allow-unordered`,
 `--allow-subject-change`) exist only with the non-default
 `experimental-signing` feature and are outside the contract until a human
@@ -42,7 +42,7 @@ feature sets is pinned in `help/<command>@<features>.txt` where it differs.
 |---|---|
 | 0 | Success: nothing tripped a gate. |
 | 1 | A gate tripped: `--fail-on` (a finding at or above it, or an incomplete scan or probe unless `--allow-incomplete`), `--fail-on-incomplete` (`scan`, `probe`), `diff --fail-on-new` or a `policy check` violation (for both, also an input from an incomplete scan, and for `diff` a later scan that covered less than the earlier one, unless `--allow-incomplete`), a failed known-answer test (`bench kat`), a provider output length that differs from the published size (`bench sizes`), or a `verify` failure. |
-| 2 | A usage, configuration or allow-list error, including a probe target that is not on the allow-list, a malformed `SOURCE_DATE_EPOCH`, an input from a future major version, a result or message that cannot be written, an input under `--require-signed` that is unsigned, signed by another signer than the one named, or out of order, and a rule file pinned with `--policy-sha256` whose rules select by scopes from the scanned tree. |
+| 2 | A usage, configuration or allow-list error, including a probe target that is not on the allow-list, a malformed `SOURCE_DATE_EPOCH`, an input from a future major version, a result or message that cannot be written, an input under `--require-signed` that is unsigned, signed by another signer than the one named, or out of order, a report that `policy check --max-age` or `--subject` refuses, and a rule file pinned with `--policy-sha256` whose rules select by scopes from the scanned tree. |
 
 `aegisq --help` prints this table. Enforced by `cli_contract.rs` (one case
 per gate and error class) and by the pinned top-level help.
@@ -126,6 +126,28 @@ in a status outside the table. From 1.1 on:
 `crates/aegisq-report/tests/diff_identity.rs` and `cbom_in.rs` pin them, and
 [MIGRATING.md](MIGRATING.md#110-diff---fail-on-new-also-fails-when-the-later-scan-covered-less)
 says what to do. The owner approved these exceptions on 2026-12-25.
+
+**Proposed exception, not approved yet: stricter gates after the third AI
+review (1.1).** The review of 2026-12-25 found gates that passed wrongly. The
+owner approved fixing them the same day, but has not decided on these changes
+to what an existing command answers. From 1.1 on:
+
+- `aegisq diff --fail-on-new` also counts as a smaller scope: a scan of a part
+  of the repository that the earlier scan covered whole, of another place in
+  it, or with fewer `--kms-export` files (V8-1). `--allow-incomplete` turns it
+  off, as for the other smaller scopes.
+- A waive rule with `family` or `algorithm` exempts a certificate only when it
+  names the algorithm of the key and that of the signature (V11-1).
+- A deny rule that names an algorithm in another spelling than AegisQ's
+  matches it (V11-3), and `policy check` finds more in CBOMs of other tools:
+  assets without a location, and small keys (V8-2, V8-3, V11-2).
+
+More findings and more incomplete scans, which this contract does not count as
+a change of an exit code, can fail a gate as well.
+`crates/aegisq-cli/tests/diff_scope.rs`, `crates/aegisq-policy/tests/rules.rs`
+and `crates/aegisq-report/tests/cbom_in.rs` pin them, and
+[MIGRATING.md](MIGRATING.md#110-diff---fail-on-new-also-fails-when-the-later-scan-covered-less)
+says what to do.
 
 ### Report formats
 

@@ -52,6 +52,13 @@ files after that. Nobody has reviewed them, and this revision is not approved.
 `docs/design/aibom.md` and the owner's review input are still byte for byte the
 same; the low points about `aibom.md` are therefore not answered in it.
 
+**Revision of 2026-12-25.** The third AI review ([ai/2026-12-25/U10-data-policy.md](ai/2026-12-25/U10-data-policy.md))
+was about the code of the candidate, not about this packet. Its finding V9-5 was that
+two documents say something else than the code: when a destination's declaration counts
+(from `declared_on` to `review_by`, jurisdictions included). `docs/design/data-policy.md`
+and row P52 of `docs/design/privacy-threat-model.md` say so now. Nobody has reviewed the
+two files as they are, and this revision is not approved.
+
 PLAN_2.0.md is context, not a reviewed design: it changes with every
 workstream and is not hashed here. This handoff cannot list its own hash; the
 owner pins it by the commit id.
@@ -59,11 +66,11 @@ owner pins it by the commit id.
 | Document | SHA-256 | Role in the review |
 |---|---|---|
 | `docs/design/privacy-architecture.md` | `fc1dff20e76bf56c3e6e001d41f69b9a8c0e2a28cdc48569faa149ba839cb760` | Design: component map, request lifecycle (4.1 intent before egress), rehydration summary (4.3), hybrid TLS (section 11) |
-| `docs/design/data-policy.md` | `2858a471e85b05f284d51ee1fe0629a9ef334ac32a13b5e23f6216e2e1c14ea4` | Design: classes, flows, modes, waivers, per-part coverage, declassification invariant (4.3, 5.3) |
+| `docs/design/data-policy.md` | `5a3724ff7034c0112dcd9634fd469e8bd88fead47fe1607d774fd2770650b09f` | Design: classes, flows, modes, waivers, per-part coverage, declassification invariant (4.3, 5.3) |
 | `docs/design/pseudonymization-dlp.md` | `4ac91e4bfb18fde417f48f39ef5a11a8f88165fb6a696d1266105836842a4cc5` | Design: surrogates, binding set, restoration pipeline, streaming limits, acceptance tests (section 14) |
 | `docs/design/vault-and-ledger.md` | `1e56011ee55ac3c555245d967601d0d25164c88eaaece4e2bea86d27695c17df` | Design: vault (part 1) and audit ledger (part 2), G-CRYPTO items C1 to C14, acceptance tests (1.13, 2.11) |
 | `docs/design/aibom.md` | `2254c42f9bd5e7b9901b28c94f74447c0ad9afee769aaf6178035336e2614949` | Design: AI discovery in `aegisq scan --ai` (no P0a finding; reviewed for completeness of P0a scope) |
-| `docs/design/privacy-threat-model.md` | `7566790ad4b828881a76017b4be28c7ad21f92c2bae7ece43bb529b5473f6074` | Threat model: rows P1 to P139, gaps G1 to G94, owner role and phase |
+| `docs/design/privacy-threat-model.md` | `af7b273fb13a5cd6e12752c778d61cdf24e329c41ad01776dfe20a38c80eb9b3` | Threat model: rows P1 to P139, gaps G1 to G94, owner role and phase |
 | `docs/review/p0a-owner-design-review-2026-12-13.md` | `8e6c1a66e5a5270e4795c3cd8493e5a4989481753cad4dba128b4a3699c54e30` | Review input (changes requested), the 23 findings |
 | `docs/review/P0A_REMEDIATION_MATRIX.md` | `2f1dcfb17b5d6131d2e832e07f65730d10f0f0274cd1bc34f8d3efe4a8607f5c` | Per-finding evidence, correction, acceptance test, assumptions, status; standards tables |
 | `docs/review/P0A_CRYPTO_SECURITY_REVIEW.md` | `9e9b37ba4219c53d3e2df5fb06faf5ca7f2392a86b6f059c6e57b75918dd5037` | Consolidated status of the 23 findings; opinions of the AI review on C1 to C14; what the second AI review asked for |
@@ -106,6 +113,16 @@ The commit in the last column is the one that wrote that version of the file.
 | `docs/review/P0A_ADVERSARIAL_TEST_PLAN.md` | `8ec8d5dd9e04dcbe87b9b530b97849eafd85187a2d34cee49b78c75cdefd8e1d` | `e648d2e` |
 | `docs/review/P0A_TEST_VECTORS.md` | `05dde161f20cb93f45e145d8b1aa8839d866ba49e81b9f692eef6ff872984de5` | `e648d2e` |
 | `docs/review/P0A_HANDOFF.md` (this file) | `c562830abe245853a5f3423363d252759fc68a36aa90a48e7037d406357c4ea6` | `cb63a1e` |
+
+### Earlier hashes, before the revision of 2026-12-25
+
+The two files as they were in the fifth and sixth candidates
+(`git show 98982a7:<path>`).
+
+| Earlier document | Earlier SHA-256 | Written by commit |
+|---|---|---|
+| `docs/design/data-policy.md` | `2858a471e85b05f284d51ee1fe0629a9ef334ac32a13b5e23f6216e2e1c14ea4` | `b334ee1` |
+| `docs/design/privacy-threat-model.md` | `7566790ad4b828881a76017b4be28c7ad21f92c2bae7ece43bb529b5473f6074` | `b334ee1` |
 
 ## Questions for both reviewers
 

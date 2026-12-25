@@ -55,7 +55,7 @@ Other stricter readings of the same release:
 
 **Behaviour change**, approved by the owner on 2026-12-25 ([STABILITY.md](STABILITY.md#exit-codes)). A finding in a directory that only the later scan excludes was *resolved* or not shown, and the gate passed. From 1.1, `aegisq diff --fail-on-new X` exits 1 when the later input declares a smaller scope than the earlier one, and the diff names what is missing (in JSON under `scope_reduced`). An equal or larger scope changes nothing.
 
-What to do: scan both sides with the same flags. When a new `--exclude` is meant, make a new baseline with it, after a look at what it leaves out. For an advisory run, add `--allow-incomplete`. Patterns are compared as text, so a pattern that you only write in another way counts as a new one. Inputs that do not say what their scope was (reports and CBOMs from before 1.1, or from other tools) give a warning, not a failure.
+What to do: scan both sides with the same flags, from the same directory of the repository and with as many `--kms-export` files: since the review of 2026-12-25 the scope includes them. When a new `--exclude` is meant, make a new baseline with it, after a look at what it leaves out. For an advisory run, add `--allow-incomplete`. Patterns are compared as text, so a pattern that you only write in another way counts as a new one. Inputs that do not say what their scope was (reports and CBOMs from before 1.1, or from other tools) give a warning, not a failure.
 
 Also changed by the review of 2026-12-24:
 
@@ -63,6 +63,13 @@ Also changed by the review of 2026-12-24:
 - **CBOMs** written by 1.1 carry two more values, a digest of each finding's evidence line (in `aegisq:occurrenceIdentity`) and one of the policy assumptions, so that a diff of CBOMs notices what a diff of JSON reports notices. Findings without a recognised algorithm, which earlier CBOMs left out, are in them as the component `unknown`, so against an older CBOM they can appear as *new*.
 - **Exit status 101 is gone.** A command whose output cannot be written, for example `aegisq scan . | head -1`, exits 2 with a message.
 - **`scan --subject NAME`** sets the name of what was scanned; without it, the report has the name of the directory, as before.
+
+Also changed by the review of 2026-12-25; the owner has not decided yet whether the first three are accepted as exceptions to the stability contract:
+
+- **Waivers have to name every algorithm of a finding.** For a certificate that is its key and its signature: `family = ["ecdsa", "rsa"]`. A waiver by `paths` alone is as before.
+- **Deny rules match other spellings of a name**, so a rule on `SHA1` that never matched can fail now.
+- **More makes a scan incomplete, and more is found**: Terraform keys whose spec is an expression, `ipsec.conf` proposals, archives with odd names, links to nothing or data behind a script; digests and key sizes in `openssl.cnf`, OpenVPN files, more calls in source code. A gate can fail on what was missed before.
+- **DSA has its size in its name** (`DSA-1024`) where a key or certificate gives it, so such findings have a new fingerprint: renew the suppressions and baselines tied to them. A deny rule on `DSA` still matches every size; a waiver has to name the size, or be `DSA-*`.
 
 ## In short
 

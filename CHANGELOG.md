@@ -16,6 +16,28 @@ Decided by the owner on 2026-12-23 (docs/REVIEW_GATES.md). The reviewer must be 
 
 `aegisq scan` starts itself once more, as the hidden command `parser-process`, to run the C parsers for source code. When they crash, use too much memory (over 1 GiB of address space; Linux only) or do not answer within 5 seconds, that one file is scanned with line rules only and the scan is incomplete. Before, such a file could end the whole scan, or use all memory of the machine. The findings are the same. A scan of many source files takes longer: 2.8 s instead of 2.0 s for AegisQ's own code. The process is not a sandbox. Library users choose with the new `ScanOptions::parser`; the default parses in the caller's process as before (docs/THREAT_MODEL.md, T5b).
 
+### Fixes after the AI review of 2026-12-25
+
+The reports are in docs/review/ai/2026-12-25/, with the author's answers in RESPONSE.md there. The fixes make a new candidate, which needs a new review. **A gate can fail on what was missed before.**
+
+- **Source code**: an import in a comment or a string no longer replaces the real one, and a name imported twice keeps both readings (`except ImportError: from md5 import new`). A bracket in a string or deeply nested arguments no longer hide a call such as `AES.new(..., AES.MODE_ECB)`; a call whose arguments cannot be read is reported with what is known. New rules for Go's `crypto` package, Commons Codec and Guava.
+- **Calls that choose their algorithm at run time** are listed one by one, also when another call on the line was resolved. Minified code can list many more of them.
+- **Server configuration**: `default_md`, `default_bits` and digests in `openssl.cnf` and OpenVPN ciphers are read; proposals in `ipsec.conf` make a scan incomplete. Suites that a cipher list removes (`!RC4`) are no longer reported.
+- **Algorithm names** with a part that is not understood are unknown, and so is a prehash digest that is too short for its parameter set.
+- **DSA has its size in its name** (`DSA-1024`) where a key or certificate gives it, with a new fingerprint. A deny rule on `DSA` still matches every size; a waiver has to name the size.
+- **Secrets in evidence (security)**: defaults of secret settings (`process.env.DB_PASSWORD || "…"`, `os.getenv("AUTH_TOKEN", "…")`, `add_argument("--password", default="…")`, `+=`) and credentials in the query of an address are masked. The algorithm stays readable when the result has a secret name.
+- **Private keys**: WireGuard keys with a comment after them, and JSON Web Keys in C# verbatim strings and Python `dict(…)`, are found.
+- **Archives and images**: names with `\`, NUL bytes and hard links are read by the right rules; small compressible members, JMOD files, old tars and large executable JARs are read; data behind a script and links to nothing are counted.
+- **Terraform**: a key whose spec is an expression makes the scan incomplete, and the specs the file names for it are reported as possible ones. More module calls count as not analysed. A post-quantum version template in state without a version makes the scan incomplete.
+- **Cloud key exports**: the state of Google and Azure keys is noted; projections without the key's identifier are read; a key that is listed and described in one file is not counted as missing. An RSA or EC key of a size or curve AegisQ does not know keeps its family.
+- **Probe**: every different certificate chain is reported, at most 32 certificates; a refusal is an answer only after a CertificateRequest. The advice names the groups that are not tested.
+- **`policy check`**: a waiver has to name every algorithm of a finding; a deny rule matches other spellings (`SHA1`, `TripleDES`); assets without a location, small keys and OIDs in CBOMs of other tools are findings; the NIST pack fails on DH-1024, ECDH-P192 and DSA-1024 of unknown use. New warnings for `--exclude`, `--no-syntax` and a summary that counts fewer findings. New: `--max-age DAYS` and `--subject NAME`.
+- **`diff --fail-on-new`** fails when the later scan is of a part of the repository, of another place in it, or has fewer `--kms-export` files. The diff says how many unchanged findings have another line. New report fields: `coverage.scope.target`, `target_path` (relative to the repository) and `kms_exports`.
+- **Signed reports (experimental)**: `diff --before-sha256 HEX` names the baseline. `verify` and `diff --require-signed` refuse a report that repeats a key, also in another case.
+- **Data policy (experimental)**: a destination's declaration counts from `declared_on` to `review_by`, jurisdictions included, so requests can be denied that were allowed. A flow is no longer called overridden by an equal one.
+- **AI discovery (experimental)**: servers with any name, more launchers, more client forms. A server whose package is run by another interpreter, container engine or command is no longer pinned, so `policy check` can fail for servers that were approved.
+- **Time (security)**: seven kinds of file whose time grew with the square of their size are read in linear time, and so are manifests with many dependencies. The text that is read of an archive is bounded by the archive's size.
+
 ### Decisions of the owner on 2026-12-25
 
 - The changed exit codes that [docs/STABILITY.md](docs/STABILITY.md) lists as exceptions are approved.
