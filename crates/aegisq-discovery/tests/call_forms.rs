@@ -232,6 +232,9 @@ fn an_import_under_another_name_is_followed() {
     both("a.py", "from hashlib import md5; md5(x)\n", &["1 MD5"]);
     both("a.py", "try: from hashlib import md5\nexcept ImportError: pass\nmd5(x)\n", &["3 MD5"]);
     both("a.py", "from hashlib import (md5,  # was sha1)\n    sha1)\nsha1(x)\n", &["3 SHA-1"]);
+    both("a.py", "from hashlib import (\n    md5,\n    sha1\n)\nsha1(x)\n", &["5 SHA-1"]);
+    both("a.py", "from hashlib import (new,\n    sha1); new(\n 'md5')\n", &["2 MD5"]);
+    both("a.js", "const { createHash } = require(\n  'crypto');\ncreateHash('md5');\n", &["3 MD5"]);
     both("a.js", "const c = 1, n = require('crypto');\nn.createHash('md5');\n", &["2 MD5"]);
     // In a call that spans lines too.
     analysed("a.js", "import { createHash as h } from 'crypto';\nh(\n  'md5');\n", &["2 MD5"]);

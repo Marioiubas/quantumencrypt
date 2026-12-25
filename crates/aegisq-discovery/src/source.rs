@@ -184,6 +184,9 @@ fn ecdh_unknown() -> Algorithm {
 fn ecdsa_k1() -> Algorithm {
     alg::ecdsa(Some("secp256k1"))
 }
+fn dsa_unknown() -> Algorithm {
+    alg::dsa(None)
+}
 fn dh_unknown() -> Algorithm {
     alg::dh(None)
 }
@@ -205,7 +208,13 @@ static RULES: &[Rule] = &[
     rule!(
         "py.crypto.rsa.keygen.bits",
         PY,
-        concat!(r"rsa\.generate_private_key\(", args!(), r"\bkey_size\s*=\s*(?P<bits>\d{3,5})"),
+        concat!(
+            r"rsa\.generate_private_key\((?:",
+            args!(),
+            r"\bkey_size\s*=\s*(?P<bits>\d{3,5})|",
+            arg!(),
+            r"\s*(?P<bits2>\d{3,5})\s*[,)])"
+        ),
         Algo::RsaBits,
         UNK,
         H
@@ -225,6 +234,10 @@ static RULES: &[Rule] = &[
     rule!("py.crypto.x448", PY, r"X448PrivateKey|X448PublicKey", Algo::Fixed(alg::x448), KEX, H),
     rule!("py.crypto.x25519", PY, r"X25519PrivateKey|X25519PublicKey", Algo::Fixed(alg::x25519), KEX, H),
     rule!("py.crypto.dh", PY, r"dh\.generate_parameters\(", Algo::Fixed(dh_unknown), KEX, H),
+    rule!("py.crypto.dsa", PY, r"\bdsa\.(?:generate_private_key|generate_parameters)\(", Algo::Fixed(dsa_unknown), AUTH, H),
+    // The package `rsa`.
+    rule!("py.rsa.newkeys", PY, r"\brsa\.newkeys\(\s*(?:nbits\s*=\s*)?(?P<bits>\d{3,5})", Algo::RsaBits, UNK, H),
+    rule!("py.rsa.newkeys.unsized", PY, r"\brsa\.newkeys\(", Algo::Fixed(rsa_unknown), UNK, H),
     rule!("py.crypto.cipher.ecb", PY, r"modes\.ECB\(", Algo::Fixed(aes_ecb), ENC, M),
     rule!(
         "py.crypto.cipher",
@@ -246,12 +259,34 @@ static RULES: &[Rule] = &[
     rule!(
         "py.hashlib.pbkdf2",
         PY,
-        r#"\bhashlib\.pbkdf2_hmac\(\s*(?:hash_name\s*=\s*)?['"](?P<alg>[\w-]+)['"]"#,
+        concat!(r#"\bhashlib\.pbkdf2_hmac\((?:\s*['"](?P<alg>[\w-]+)['"]|"#, args!(), r#"\bhash_name\s*=\s*['"](?P<alg2>[\w-]+)['"])"#),
         Algo::Template("pbkdf2-hmac-{alg}"),
         UNK,
         H
     ),
-    rule!("py.hashlib.new", PY, r#"hashlib\.new\(\s*['"](?P<alg>[\w-]+)['"]"#, Algo::Capture, INT, H),
+    // The name can be given as `name=`, in any place.
+    rule!(
+        "py.hashlib.new",
+        PY,
+        concat!(r#"hashlib\.new\((?:\s*['"](?P<alg>[^'"]+)['"]|"#, args!(), r#"\bname\s*=\s*['"](?P<alg2>[^'"]+)['"])"#),
+        Algo::Capture,
+        INT,
+        H
+    ),
+    rule!(
+        "py.hashlib.file_digest",
+        PY,
+        concat!(
+            r#"\bhashlib\.file_digest\((?:"#,
+            arg!(),
+            r#"\s*['"](?P<alg>[^'"]+)['"]|"#,
+            args!(),
+            r#"\bdigest\s*=\s*['"](?P<alg2>[^'"]+)['"])"#
+        ),
+        Algo::Capture,
+        INT,
+        H
+    ),
     rule!(
         "py.hmac.hash",
         PY,
@@ -362,6 +397,32 @@ static RULES: &[Rule] = &[
     rule!("jvm.kem", JVM, r#"KEM\.getInstance\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, KEX, H),
     rule!("jvm.keypairgen", JVM, r#"KeyPairGenerator\.getInstance\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, UNK, H),
     rule!("jvm.keygen", JVM, r#"KeyGenerator\.getInstance\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, ENC, M),
+    rule!(
+        "jvm.keyfactory",
+        JVM,
+        r#"\b(?:KeyFactory|AlgorithmParameterGenerator)\.getInstance\(\s*"(?P<alg>[^"]+)""#,
+        Algo::Capture,
+        UNK,
+        M
+    ),
+    // A key for a weak cipher or MAC: what uses it can be elsewhere.
+    rule!(
+        "jvm.keyspec",
+        JVM,
+        concat!(
+            r"\bnew\s+SecretKeySpec\(",
+            args!(),
+            r#""(?P<alg>(?i:DES|DESede|TripleDES|RC2|RC4|ARCFOUR|Blowfish|HmacMD5|HmacSHA1))"\s*\)"#
+        ),
+        Algo::Capture,
+        UNK,
+        M
+    ),
+    rule!("jvm.keyspec.des", JVM, r"\bDESKeySpec\(", Algo::Fixed(alg::des), ENC, H),
+    rule!("jvm.keyspec.3des", JVM, r"\bDESedeKeySpec\(", Algo::Fixed(alg::triple_des), ENC, H),
+    // Bouncy Castle's own classes.
+    rule!("jvm.bc.digest", JVM, r"\bnew\s+(?P<alg>MD2|MD4|MD5|SHA1|RIPEMD160)Digest\(", Algo::Capture, INT, H),
+    rule!("jvm.bc.engine", JVM, r"\bnew\s+(?P<alg>DES|DESede|RC2|RC4|Blowfish)Engine\(", Algo::Capture, ENC, H),
     rule!("jvm.digest", JVM, r#"MessageDigest\.getInstance\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, INT, H),
     // Password-based encryption names its digest and cipher.
     rule!("jvm.secretkeyfactory", JVM, r#"SecretKeyFactory\.getInstance\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, UNK, H),
@@ -421,6 +482,7 @@ static RULES: &[Rule] = &[
     rule!("go.rsa.sign", GO, r"rsa\.(?:SignPKCS1v15|SignPSS)\(", Algo::Fixed(rsa_unknown), AUTH, H),
     rule!("go.rsa.verify", GO, r"rsa\.(?:VerifyPKCS1v15|VerifyPSS)\(", Algo::Fixed(rsa_unknown), AUTH, H),
     rule!("go.rsa.encrypt", GO, r"rsa\.(?:EncryptOAEP|EncryptPKCS1v15|DecryptOAEP|DecryptPKCS1v15)\(", Algo::Fixed(rsa_unknown), KEX, H),
+    rule!("go.dsa", GO, r"\bdsa\.(?:GenerateParameters|GenerateKey|Sign)\(", Algo::Fixed(dsa_unknown), AUTH, H),
     rule!("go.ecdsa.keygen", GO, r"ecdsa\.GenerateKey\(\s*elliptic\.(?P<alg>P\d+)\(", Algo::Template("ecdsa-{alg}"), AUTH, H),
     rule!("go.ecdsa.keygen.unsized", GO, r"\becdsa\.GenerateKey\(", Algo::Fixed(ecdsa_unknown), AUTH, H),
     rule!("go.ecdsa.sign", GO, r"ecdsa\.(?:Sign|SignASN1)\(", Algo::Fixed(ecdsa_unknown), AUTH, H),
@@ -523,6 +585,9 @@ static RULES: &[Rule] = &[
     ),
     rule!("js.keypair.ec", JS, r#"generateKeyPair(?:Sync)?\(\s*['"]ec['"]"#, Algo::Fixed(ecdsa_unknown), UNK, H),
     rule!("js.rsa.modulus", JS, r"modulusLength\s*:\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, M),
+    // The key in quotes: the match starts in a string.
+    Rule { literal: true, ..rule!("js.rsa.modulus.quoted", JS, r#"['"]modulusLength['"]\s*:\s*(?P<bits>\d{3,5})"#, Algo::RsaBits, UNK, M) },
+    rule!("js.nodersa", JS, r#"\bnew\s+NodeRSA\(\s*\{\s*['"]?b['"]?\s*:\s*(?P<bits>\d{3,5})"#, Algo::RsaBits, UNK, H),
     // The first two alternatives capture nothing, so a WebCrypto ECDH curve
     // is not also reported as an ECDSA key (js.webcrypto.ecdh.curve reports it).
     rule!(
@@ -545,6 +610,9 @@ static RULES: &[Rule] = &[
     rule!("js.hash.oneshot", JS, r#"\bcrypto\.hash\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Capture, INT, H),
     rule!("js.tls.ciphers", JS, r#"\bciphers['"]?\s*[:=]\s*['"](?P<list>[^'"]+)['"]"#, Algo::CipherList, UNK, M),
     rule!("js.hmac", JS, r#"createHmac\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Template("hmac-{alg}"), INT, H),
+    rule!("js.hkdf", JS, r#"\bhkdf(?:Sync)?\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Template("hkdf-{alg}"), UNK, H),
+    // What module `imports` calls the packages `md5`, `sha1` and the like.
+    rule!("js.npm.digest", JS, r"\bnpm_digest\.(?P<alg>md5|sha1)\(", Algo::Capture, INT, H),
     rule!("js.pbkdf2", JS, r"\bpbkdf2(?:Sync)?\(", Algo::Template("pbkdf2"), UNK, M),
     rule!("js.forge.hmac", JS, r"\bhmac\.create\(\)", Algo::Template("hmac"), INT, M),
     rule!("js.cipher", JS, r#"create(?:Cipheriv|Decipheriv|Cipher)\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Capture, ENC, H),
@@ -562,7 +630,7 @@ static RULES: &[Rule] = &[
     rule!(
         "js.cryptojs",
         JS,
-        r"CryptoJS\.(?P<alg>MD5|SHA1|SHA256|SHA512|AES|TripleDES|DES|RC4|HmacSHA1|HmacSHA256)\b",
+        r"CryptoJS\.(?P<alg>MD5|SHA1|SHA256|SHA512|AES|TripleDES|DES|RC4|HmacMD5|HmacSHA1|HmacSHA256)\b",
         Algo::Capture,
         UNK,
         H
@@ -604,6 +672,16 @@ static RULES: &[Rule] = &[
         INT,
         H
     ),
+    rule!(
+        "rs.hash.trait",
+        RS,
+        r"<\s*(?:\w+::)*(?P<alg>Md2|Md4|Md5|Ripemd160|Sha1|Sha256|Sha512)\s+as\s+(?:\w+::)*Digest\s*>::(?:new|new_with_prefix|digest)\(",
+        Algo::Capture,
+        INT,
+        H
+    ),
+    rule!("rs.openssl.md.name", RS, r#"\bMessageDigest::from_name\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, INT, H),
+    rule!("rs.rc4", RS, r"\bRc4(?:::<[\w:]+>)?::(?:new|new_from_slice)\(", Algo::Fixed(alg::rc4), ENC, H),
     rule!("rs.des", RS, r"des::(?:TdesEde3|Des)\b", Algo::Fixed(alg::triple_des), ENC, H),
     // ---------------- C / C++ (OpenSSL) ---------------------------------------
     rule!(
@@ -633,10 +711,28 @@ static RULES: &[Rule] = &[
     rule!(
         "c.openssl.md",
         C,
-        r"\bEVP_(?P<alg>md2|md4|md5|md5_sha1|mdc2|ripemd160|sha1|sha224|sha256|sha384|sha512|sha3_224|sha3_256|sha3_384|sha3_512)\(\)",
+        r"\bEVP_(?P<alg>md2|md4|md5|md5_sha1|mdc2|ripemd160|sha1|sha224|sha256|sha384|sha512|sha3_224|sha3_256|sha3_384|sha3_512)\(\s*\)",
         Algo::Capture,
         INT,
         H
+    ),
+    rule!("c.mbedtls.digest", C, r"\bmbedtls_(?P<alg>md2|md4|md5|sha1|ripemd160)(?:_starts)?(?:_ret)?\(", Algo::Capture, INT, H),
+    rule!("c.mbedtls.des", C, r"\bmbedtls_des_(?:setkey_(?:enc|dec)|crypt_(?:ecb|cbc))\(", Algo::Fixed(alg::des), ENC, H),
+    rule!("c.mbedtls.3des", C, r"\bmbedtls_des3_(?:set[23]key_(?:enc|dec)|crypt_(?:ecb|cbc))\(", Algo::Fixed(alg::triple_des), ENC, H),
+    rule!("c.mbedtls.rc4", C, r"\bmbedtls_arc4_(?:setup|crypt)\(", Algo::Fixed(alg::rc4), ENC, H),
+    // The names that libgcrypt, CNG and CryptoAPI give weak algorithms. What a
+    // value is compared with is not used, and a header defines them all.
+    rule!(
+        "c.constant",
+        C,
+        concat!(
+            r"(?:\bcase\s+|[!=]=\s*|#\s*define\s+)(?:GCRY|BCRYPT|CALG)_\w+|",
+            r"\bGCRY_(?:MD|CIPHER)_(?P<alg>MD2|MD4|MD5|SHA1|RMD160|3DES|DES|ARCFOUR)\b|",
+            r"\b(?:BCRYPT_(?P<alg2>MD2|MD4|MD5|SHA1|3DES|DES|RC2|RC4)_ALGORITHM|CALG_(?P<alg3>MD2|MD4|MD5|SHA1|3DES|DES|RC2|RC4))\b"
+        ),
+        Algo::Capture,
+        UNK,
+        M
     ),
     // OpenSSL's one-shot and streaming digests, and CommonCrypto's.
     rule!("c.digest", C, r"\b(?:CC_)?(?P<alg>MD2|MD4|MD5|RIPEMD160|SHA1|SHA224|SHA256|SHA384|SHA512)(?:_Init)?\(", Algo::Capture, INT, M),
@@ -661,7 +757,7 @@ static RULES: &[Rule] = &[
     rule!(
         "c.openssl.cipher",
         C,
-        r"\bEVP_(?P<alg>aes_(?:128|192|256)_(?:gcm|cbc|ecb|ctr|ccm|cfb\d*|ofb)|(?:des_ede3|des_ede|des|desx|rc2|rc2_40|rc2_64|bf|cast5|idea|seed)_(?:cbc|ecb|cfb\d*|ofb)|des_ede3?|rc4|rc4_40|rc4_hmac_md5|chacha20_poly1305)\(\)",
+        r"\bEVP_(?P<alg>aes_(?:128|192|256)_(?:gcm|cbc|ecb|ctr|ccm|cfb\d*|ofb)|(?:des_ede3|des_ede|des|desx|rc2|rc2_40|rc2_64|bf|cast5|idea|seed)_(?:cbc|ecb|cfb\d*|ofb)|des_ede3?|rc4|rc4_40|rc4_hmac_md5|chacha20_poly1305)\(\s*\)",
         Algo::Capture,
         ENC,
         H
@@ -707,6 +803,23 @@ static RULES: &[Rule] = &[
         H
     ),
     rule!(
+        "cs.pbkdf2.hash",
+        CS,
+        concat!(r"\bnew\s+Rfc2898DeriveBytes\(", args!(), r"\bHashAlgorithmName\.(?P<alg>MD5|SHA1|SHA256|SHA384|SHA512)\b"),
+        Algo::Template("pbkdf2-hmac-{alg}"),
+        UNK,
+        H
+    ),
+    rule!(
+        "cs.pbkdf2",
+        CS,
+        r"\bnew\s+Rfc2898DeriveBytes\(",
+        Algo::Template("pbkdf2"),
+        UNK,
+        M,
+        "the constructors without a hash algorithm use HMAC-SHA-1"
+    ),
+    rule!(
         "cs.create.name",
         CS,
         r#"\b(?:(?:HashAlgorithm|KeyedHashAlgorithm|HMAC|SymmetricAlgorithm|AsymmetricAlgorithm)\.Create|CryptoConfig\.CreateFromName)\(\s*"(?:System\.Security\.Cryptography\.)?(?P<alg>[^"]+)""#,
@@ -729,13 +842,28 @@ static RULES: &[Rule] = &[
         "on-chain authorisation relies on secp256k1 ECDSA signatures"
     ),
     // ---------------- Ruby / PHP -----------------------------------------------
-    rule!("rb.rsa", RB, r"OpenSSL::PKey::RSA\.(?:new|generate)\(\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, H),
-    rule!("rb.rsa.unsized", RB, r"\bOpenSSL::PKey::RSA\.(?:new|generate)\(", Algo::Fixed(rsa_unknown), UNK, H),
+    // Ruby needs no brackets around the arguments of a call.
+    rule!("rb.rsa", RB, r"OpenSSL::PKey::RSA\.(?:new|generate)(?:\(\s*|\s+)(?P<bits>\d{3,5})", Algo::RsaBits, UNK, H),
+    rule!(
+        "rb.pkey.rsa",
+        RB,
+        concat!(
+            r#"\bOpenSSL::PKey\.generate_key(?:\(|\s+)\s*['"]RSA(?:-PSS)?['"]"#,
+            args!(),
+            r#"\brsa_keygen_bits['"]?\s*(?::|=>)\s*(?P<bits>\d{3,5})"#
+        ),
+        Algo::RsaBits,
+        UNK,
+        H
+    ),
+    rule!("rb.pkey", RB, r#"\bOpenSSL::PKey\.generate_(?:key|parameters)(?:\(|\s+)\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Capture, UNK, H),
+    rule!("rb.rsa.unsized", RB, r"\bOpenSSL::PKey::RSA\.(?:new\(|generate(?:\(|\s))", Algo::Fixed(rsa_unknown), UNK, H),
+    rule!("rb.dsa", RB, r"\bOpenSSL::PKey::DSA\.(?:new|generate)(?:\(|\s+)\s*\d", Algo::Fixed(dsa_unknown), AUTH, H),
     rule!("rb.digest", RB, r"(?:OpenSSL::)?Digest::(?P<alg>MD4|MD5|RMD160|SHA1|SHA256|SHA384|SHA512)\b", Algo::Capture, INT, H),
     rule!(
         "rb.digest.name",
         RB,
-        r#"OpenSSL::Digest(?:::Digest)?\.(?:new|digest|hexdigest)\(\s*['"](?P<alg>[^'"]+)['"]"#,
+        r#"OpenSSL::Digest(?:(?:::Digest)?\.(?:new|digest|hexdigest|base64digest)(?:\(|\s)|\()\s*['"](?P<alg>[^'"]+)['"]"#,
         Algo::Capture,
         INT,
         H
@@ -743,21 +871,26 @@ static RULES: &[Rule] = &[
     rule!(
         "rb.hmac.name",
         RB,
-        r#"OpenSSL::HMAC\.(?:digest|hexdigest|base64digest)\(\s*['"](?P<alg>[^'"]+)['"]"#,
+        concat!(
+            r#"OpenSSL::HMAC\.(?:(?:digest|hexdigest|base64digest)(?:\(|\s)\s*['"](?P<alg>[^'"]+)['"]|new(?:\(|\s)"#,
+            arg!(),
+            r#"\s*['"](?P<alg2>[^'"]+)['"])"#
+        ),
         Algo::Template("hmac-{alg}"),
         INT,
         H
     ),
-    rule!("rb.cipher", RB, r#"OpenSSL::Cipher\.new\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Capture, ENC, H),
+    rule!("rb.cipher", RB, r#"OpenSSL::Cipher(?:::Cipher)?\.new(?:\(|\s)\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Capture, ENC, H),
+    rule!("rb.cipher.class", RB, r"\bOpenSSL::Cipher::(?P<alg>DES|RC2|RC4|BF)\.new\b", Algo::Capture, ENC, H),
     rule!("php.rsa", PHP, r#"['"]private_key_bits['"]\s*=>\s*(?P<bits>\d{3,5})"#, Algo::RsaBits, UNK, H),
     rule!("php.rsa.unsized", PHP, r#"['"]private_key_bits['"]\s*=>"#, Algo::Fixed(rsa_unknown), UNK, H),
     // Any argument but none; the function's own definition is left out below.
-    rule!("php.hash", PHP, r"\b(?P<alg>md5|sha1)(?:_file)?\(\s*[^\s)]", Algo::Capture, INT, M),
+    rule!("php.hash", PHP, r"\b(?P<alg>(?i:md5|sha1))(?i:_file)?\(\s*[^\s)]", Algo::Capture, INT, M),
     rule!(
         "php.hash.name",
         PHP,
         concat!(
-            r"\b(?:hash|hash_init|hash_file)\(\s*['\x22](?P<alg>[^'\x22]+)['\x22]|\bopenssl_digest\(",
+            r"\b(?i:hash|hash_init|hash_file)\(\s*['\x22](?P<alg>[^'\x22]+)['\x22]|\b(?i:openssl_digest)\(",
             arg!(),
             r"\s*['\x22](?P<alg2>[^'\x22]+)['\x22]"
         ),
@@ -765,8 +898,24 @@ static RULES: &[Rule] = &[
         INT,
         H
     ),
-    rule!("php.hmac.name", PHP, r#"\bhash_hmac(?:_file)?\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Template("hmac-{alg}"), INT, H),
-    rule!("php.cipher", PHP, concat!(r"openssl_(?:en|de)crypt\(", arg!(), r#"\s*['"](?P<alg>[^'"]+)['"]"#), Algo::Capture, ENC, H),
+    rule!("php.hmac.name", PHP, r#"\b(?i:hash_hmac(?:_file)?)\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Template("hmac-{alg}"), INT, H),
+    rule!("php.pbkdf2", PHP, r#"\b(?i:hash_pbkdf2)\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Template("pbkdf2-hmac-{alg}"), UNK, H),
+    rule!("php.hkdf", PHP, r#"\b(?i:hash_hkdf)\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Template("hkdf-{alg}"), UNK, H),
+    rule!(
+        "php.sign",
+        PHP,
+        concat!(
+            r"\b(?i:openssl_(?:sign|verify))\(",
+            arg!(),
+            arg!(),
+            arg!(),
+            r"\s*(?:['\x22](?P<alg>[^'\x22]+)['\x22]|OPENSSL_ALGO_(?P<alg2>MD2|MD4|MD5|SHA1|SHA224|SHA256|SHA384|SHA512)\b)"
+        ),
+        Algo::KeyDependentSignature,
+        AUTH,
+        M
+    ),
+    rule!("php.cipher", PHP, concat!(r"(?i:openssl_(?:en|de)crypt)\(", arg!(), r#"\s*['"](?P<alg>[^'"]+)['"]"#), Algo::Capture, ENC, H),
 ];
 
 struct Compiled {
@@ -942,6 +1091,10 @@ const NAME_RULES: &[(&str, bool)] = &[
     ("js.hash", true),
     ("js.hash.oneshot", true),
     ("js.cipher", true),
+    ("jvm.keyfactory", true),
+    ("py.hashlib.file_digest", true),
+    ("rs.openssl.md.name", false),
+    ("rb.pkey", true),
     ("c.openssl.pkey.name", false),
     ("c.openssl.name", true),
     ("c.openssl.md", false),
@@ -975,7 +1128,7 @@ fn is_crypto_api(rule: &str, before: &str) -> bool {
 
 /// The rules for functions that have a short name and no module: a project can
 /// have its own, and C code declares them.
-const BARE_RULES: &[&str] = &["c.digest", "php.hash", "php.hash.name", "php.hmac.name"];
+const BARE_RULES: &[&str] = &["c.digest", "php.hash", "php.hash.name", "php.hmac.name", "php.pbkdf2", "php.hkdf"];
 
 /// Whether what `before` ends with is no name that a `::` after it could belong
 /// to.
@@ -1003,7 +1156,8 @@ fn calls_bare_function(lang: Lang, text: &str, at: Range<usize>) -> bool {
         None => before,
     };
     if lang != Lang::C {
-        return !before.ends_with('$');
+        // `new Md5($x)` makes an object of a class of the project.
+        return !before.ends_with('$') && !before.rsplit(|c: char| !(c.is_alphanumeric() || c == '_')).next().is_some_and(|w| w == "new");
     }
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let last = before.rsplit(|c: char| !word(c)).next().unwrap_or("");
@@ -1040,7 +1194,7 @@ fn algorithms_for(c: &Compiled, lang: Lang, text: &str, caps: &regex::Captures) 
     let rest = text[all.end()..].trim_start();
     let part = rest.starts_with('+') || (lang == Lang::Php && rest.starts_with('.'));
     // `"SHA" + bits` is not Java's `SHA`, which is SHA-1.
-    let prefix = part && caps.name("alg").is_some_and(|m| text[m.range()].eq_ignore_ascii_case("sha"));
+    let prefix = part && caps.name("alg").or_else(|| caps.name("alg2")).is_some_and(|m| text[m.range()].eq_ignore_ascii_case("sha"));
     if !found.is_empty() && !prefix {
         return found;
     }
@@ -1065,7 +1219,7 @@ fn key_size(lang: Lang, text: &str, caps: &regex::Captures) -> Option<u32> {
 fn named_algorithms(c: &Compiled, lang: Lang, text: &str, caps: &regex::Captures) -> Vec<(Algorithm, bool)> {
     // `caps` can be of the masked text.
     let get = |n: &str| caps.name(n).map(|m| &text[m.range()]);
-    let cap = get("alg").or_else(|| get("alg2"));
+    let cap = get("alg").or_else(|| get("alg2")).or_else(|| get("alg3"));
     match c.rule.algo {
         Algo::Fixed(f) => vec![(f(), false)],
         Algo::Capture => cap.map(alg::identify_all).unwrap_or_default().into_iter().map(|a| (a, false)).collect(),
@@ -1166,21 +1320,85 @@ fn constant_name(r: &crate::ast::Resolved) -> &str {
     r.name.rsplit('(').next().unwrap_or_default().trim_end_matches(')')
 }
 
+/// Longer evidence and notes are cut: a report shows less of them, and the
+/// name of a constant can be much longer than the value it stands for.
+const MAX_SHOWN: usize = 4 * crate::ast::MAX_CALL_TEXT;
+
+/// The start of a name, as evidence and notes show it.
+fn head(name: &str) -> &str {
+    name.char_indices().nth(aegisq_core::untrusted::MAX_NAME).map_or(name, |(end, _)| &name[..end])
+}
+
 /// The rendered call as evidence, with the name of each constant whose
-/// value is not shown in place of the value.
-fn call_evidence(call: &crate::ast::CallText) -> std::borrow::Cow<'_, str> {
-    let mut text = std::borrow::Cow::Borrowed(call.text.as_str());
-    for r in call.resolved.iter().filter(|r| !r.value.is_empty() && !shown_value(r)) {
-        text = text.replace(r.value.as_str(), constant_name(r)).into();
+/// value is not shown in place of the value. What a name is put in for is
+/// looked for in the call's own text only: a name can hold the value of
+/// another constant, or its own, and would be replaced again and again.
+fn call_evidence(call: &crate::ast::CallText) -> Cow<'_, str> {
+    let hidden = distinct(call).filter(|r| !r.value.is_empty() && !shown_value(r));
+    let mut hidden: Vec<(&str, &str)> = hidden.map(|r| (r.value.as_str(), constant_name(r))).collect();
+    if hidden.is_empty() {
+        return Cow::Borrowed(&call.text);
     }
-    text
+    hidden.sort_by_key(|(value, _)| *value);
+    hidden.dedup_by_key(|(value, _)| *value);
+    // The longest of the values that each one starts with. A text starts with
+    // the last value that is not after it in order, with one of these, or
+    // with none.
+    let mut shorter: Vec<Option<usize>> = Vec::with_capacity(hidden.len());
+    for i in 0..hidden.len() {
+        let mut j = i.checked_sub(1);
+        while let Some(k) = j.filter(|k| !hidden[i].0.starts_with(hidden[*k].0)) {
+            j = shorter[k];
+        }
+        shorter.push(j);
+    }
+    let mut out = String::with_capacity(call.text.len());
+    let mut rest = call.text.as_str();
+    while let Some(c) = rest.chars().next().filter(|_| out.len() < MAX_SHOWN) {
+        let mut found = hidden.partition_point(|(value, _)| *value <= rest).checked_sub(1);
+        while let Some(k) = found.filter(|k| !rest.starts_with(hidden[*k].0)) {
+            found = shorter[k];
+        }
+        match found {
+            Some(k) => {
+                out.push_str(head(hidden[k].1));
+                rest = &rest[hidden[k].0.len()..];
+            }
+            None => {
+                out.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+    }
+    out.into()
+}
+
+/// The constants of a call, each once: it is listed for each of its uses.
+fn distinct(call: &crate::ast::CallText) -> impl Iterator<Item = &crate::ast::Resolved> {
+    let mut seen = HashSet::new();
+    call.resolved.iter().filter(move |r| seen.insert((r.name.as_str(), r.value.as_str(), r.line)))
+}
+
+/// What a finding of the call says about the constants in it.
+fn resolved_notes(call: &crate::ast::CallText) -> Option<String> {
+    let mut parts = distinct(call).map(resolved_note);
+    let mut note = format!("syntax analysis resolved {}", parts.next()?);
+    while let Some(part) = parts.next() {
+        if note.len() + part.len() > MAX_SHOWN {
+            note.push_str(&format!(", and {} more", 1 + parts.count()));
+            break;
+        }
+        note.push_str(", ");
+        note.push_str(&part);
+    }
+    Some(note)
 }
 
 fn resolved_note(r: &crate::ast::Resolved) -> String {
     if shown_value(r) {
-        format!("{} = {} (line {})", r.name, r.value, r.line)
+        format!("{} = {} (line {})", head(&r.name), r.value, r.line)
     } else {
-        format!("{} (line {}; its value is not shown)", r.name, r.line)
+        format!("{} (line {}; its value is not shown)", head(&r.name), r.line)
     }
 }
 
@@ -1406,10 +1624,7 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
             let mut calls: Vec<&crate::ast::CallText> = calls.iter().collect();
             calls.sort_by_key(|c| (c.pieces.first().map_or(usize::MAX, |p| p.1), !c.doubt, c.text.len()));
             for call in calls {
-                let note = (!call.resolved.is_empty()).then(|| {
-                    let parts: Vec<String> = call.resolved.iter().map(resolved_note).collect();
-                    format!("syntax analysis resolved {}", parts.join(", "))
-                });
+                let note = resolved_notes(call);
                 let origin = |s: usize| call.origin(s);
                 // A match at a property key belongs to the line of the call.
                 let at = |s: usize| {
@@ -1523,7 +1738,7 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
         scan_segment(lang, rel_path, &seg, &|r, literal| live(r.start, literal), &mut states, &context, &mut out);
         // Names wrapped at the dot: the lines are read as one, once, and
         // what lies on more than one of them counts.
-        if let Some(j) = (idx >= chain_end).then(|| lexical::joined(lang, &code, raw.len(), &text[offset..])).flatten() {
+        if let Some(j) = (idx >= chain_end).then(|| lexical::joined(lang, &code, raw.len(), &text[offset..], syntax.is_none())).flatten() {
             chain_end = idx + j.last();
             let matched = lexical::normalise(lang, &j.text);
             let at = |s: usize| idx + j.origin(s).1;
@@ -1535,7 +1750,11 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
                 let at = |s: usize| q.place(s).map_or(idx, at);
                 let note = Some(q.note.clone());
                 let seg = Segment { text: &matched, line: &at, origin: None, note, evidence: &j.text, excerpt: None, from, doubt: false };
-                let accept = |r: Range<usize>, literal: bool| q.place(r.start).is_some_and(|o| live(j.origin(o).0, literal));
+                let accept = |r: Range<usize>, literal: bool| {
+                    q.place(r.start)
+                        .map(|o| j.origin(o))
+                        .is_some_and(|(o, row)| live(o, literal) && !imports.covers(text, line_start + o, idx + row))
+                };
                 scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
             }
         }
@@ -1658,6 +1877,292 @@ mod tests {
         let a = crate::ast::analyze(crate::ast::Grammar::for_extension("py").unwrap(), text).unwrap();
         let f = scan_source_full(Lang::Python, "a", text, Some(&a)).findings;
         assert!(f[0].evidence.contains("key_size=1024") && f[0].notes[0].contains("BITS = 1024 (line 1)"), "{f:?}");
+    }
+
+    #[cfg(feature = "ast")]
+    fn with_syntax(ext: &str, lang: Lang, text: &str) -> Vec<Finding> {
+        let a = crate::ast::analyze(crate::ast::Grammar::for_extension(ext).unwrap(), text).unwrap();
+        scan_source_full(lang, "a", text, Some(&a)).findings
+    }
+
+    /// What a file named `x.{ext}` reports, with and without syntax: the names
+    /// of the algorithms, and `?api` for a selection that is not decided.
+    fn reported(ext: &str, src: &str) -> Vec<Vec<String>> {
+        [false, true]
+            .into_iter()
+            .map(|syntax| {
+                let mut stats = crate::ScanStats::default();
+                let found =
+                    crate::scan_bytes_with(&format!("x.{ext}"), src.as_bytes(), time::OffsetDateTime::UNIX_EPOCH, syntax, &mut stats);
+                let mut names: Vec<String> = found.iter().filter_map(|f| f.algorithm.as_ref().map(|a| a.name.clone())).collect();
+                names.extend(stats.runtime_selections.iter().map(|r| format!("?{}", r.api)));
+                names.sort();
+                names.dedup();
+                names
+            })
+            .collect()
+    }
+
+    /// U2A-1, U2A-2, U2A-5, U2X-3, U2X-5, U2X-6: other ways to write a call
+    /// that was found in one way only.
+    #[test]
+    fn a_weak_algorithm_is_found_in_every_form_of_the_call() {
+        let mut wrong = Vec::new();
+        for (ext, src, want) in [
+            ("py", "hashlib.new(name=\"md5\")", "MD5"),
+            ("py", "hashlib.new(name = 'sha1', data=b'')", "SHA-1"),
+            ("py", "hashlib.new(data=b'x', name=\"md5\")", "MD5"),
+            ("py", "hashlib.new(usedforsecurity=False, name='md5')", "MD5"),
+            ("py", "import hashlib\nhashlib.new(\n    name=\"md5\",\n    usedforsecurity=False,\n)", "MD5"),
+            ("py", "from hashlib import new\nnew(name='md5')", "MD5"),
+            ("py", "from hashlib import *\nmd5(x)", "MD5"),
+            ("py", "from hashlib import *\nnew('md5')", "MD5"),
+            ("py", "hashlib.file_digest(f, \"md5\")", "MD5"),
+            ("py", "hashlib.file_digest(f, digest='md5')", "MD5"),
+            ("py", "hashlib.pbkdf2_hmac(password=p, salt=s, iterations=1, hash_name=\"md5\")", "PBKDF2-HMAC-MD5"),
+            ("py", "hashlib.pbkdf2_hmac('sha1', p, s, 1)", "PBKDF2-HMAC-SHA-1"),
+            ("py", "dsa.generate_private_key(1024)", "DSA"),
+            ("py", "rsa.newkeys(1024)", "RSA-1024"),
+            ("js", "crypto.createHash(/* don't */ \"md5\")", "MD5"),
+            ("js", "crypto.createHash( /* a */ /* b' */ 'md5')", "MD5"),
+            ("js", "crypto.subtle.digest({name:\"SHA-1\"}, d)", "SHA-1"),
+            ("js", "crypto.subtle.digest({ name: 'SHA-1' }, d)", "SHA-1"),
+            ("js", "crypto.subtle.digest('sha-1', d)", "SHA-1"),
+            ("js", "import MD5 from 'crypto-js/md5';\nMD5(x);", "MD5"),
+            ("js", "const md5 = require('md5');\nmd5(x);", "MD5"),
+            ("js", "import sha1 from 'sha1';\nsha1(x);", "SHA-1"),
+            ("js", "crypto.hkdfSync(\"sha1\", k, s, i, 32)", "HKDF-SHA-1"),
+            ("js", "crypto.hkdf('sha1', k, s, i, 32, cb)", "HKDF-SHA-1"),
+            ("js", "new NodeRSA({b:512})", "RSA-512"),
+            ("js", "x = {modulusLength:4096,\"modulusLength\":1024}", "RSA-1024"),
+            ("java", "class A { void f() { Cipher.getInstance(/* don't */ \"DES\"); } }", "DES"),
+            ("java", "class A { void f() { new SecretKeySpec(k, \"DES\"); } }", "DES"),
+            ("java", "class A { void f() { new DESKeySpec(k); } }", "DES"),
+            ("java", "class A { void f() { new MD5Digest(); } }", "MD5"),
+            ("java", "class A { void f() { KeyFactory.getInstance(\"DSA\"); } }", "DSA"),
+            ("java", "class A { void f() { AlgorithmParameterGenerator.getInstance(\"DSA\"); } }", "DSA"),
+            ("kt", "Cipher.getInstance(/* don't */ \"DES\")", "DES"),
+            ("kt", "MessageDigest.getInstance(\n    \"MD5\"\n)", "MD5"),
+            ("cs", "class A { void F() { HashAlgorithm.Create(/* it's */ \"MD5\"); } }", "MD5"),
+            ("cs", "class A { object x = new System.Security.Cryptography.MD5CryptoServiceProvider(); }", "MD5"),
+            ("cs", "class A { object x = new global::System.Security.Cryptography.DESCryptoServiceProvider(); }", "DES"),
+            ("cs", "class A { object x = new Rfc2898DeriveBytes(p, s, 1000); }", "PBKDF2"),
+            ("cs", "class A { object x = new Rfc2898DeriveBytes(p, s, 1000, HashAlgorithmName.MD5); }", "PBKDF2-HMAC-MD5"),
+            ("go", "package a\nfunc f() { dsa.GenerateParameters(p, r, dsa.L1024N160) }", "DSA"),
+            ("rs", "fn f() { <Md5 as Digest>::digest(x); }", "MD5"),
+            ("rs", "fn f() { <md5::Md5 as Digest>::new(); }", "MD5"),
+            ("rs", "fn f() { MessageDigest::from_name(\"md5\"); }", "MD5"),
+            ("rs", "fn f() { Rc4::new(k); }", "RC4"),
+            ("rb", "OpenSSL::Digest.new \"MD5\"", "MD5"),
+            ("rb", "OpenSSL::Digest(\"MD5\")", "MD5"),
+            ("rb", "OpenSSL::Cipher.new \"des-ecb\"", "DES"),
+            ("rb", "OpenSSL::Cipher.new(\n  'des-ecb'\n)", "DES"),
+            ("rb", "OpenSSL::Cipher::DES.new(:ECB)", "DES"),
+            ("rb", "OpenSSL::PKey::RSA.generate 1024", "RSA-1024"),
+            ("rb", "OpenSSL::PKey.generate_key(\"RSA\", rsa_keygen_bits: 1024)", "RSA-1024"),
+            ("rb", "OpenSSL::HMAC.new(k, 'SHA1')", "HMAC-SHA-1"),
+            ("rb", "OpenSSL::HMAC.hexdigest 'MD5', k, d", "HMAC-MD5"),
+            ("php", "<?php\nMD5($x);", "MD5"),
+            ("php", "<?php\nhash_pbkdf2('sha1', $p, $s, 1);", "PBKDF2-HMAC-SHA-1"),
+            ("php", "<?php\nhash_hkdf('sha1', $k);", "HKDF-SHA-1"),
+            ("php", "<?php\nHash('md5', $k);", "MD5"),
+            ("php", "<?php\nhash(\n    'md5',\n    $x\n);", "MD5"),
+            ("php", "<?php\nmd5(\n    $x\n);", "MD5"),
+            ("php", "<?php\nopenssl_encrypt(\n    $x,\n    'des-ecb',\n    $k\n);", "DES"),
+            ("c", "x = EVP_md5( );", "MD5"),
+            ("c", "x = EVP_md5(\n);", "MD5"),
+            ("c", "x = EVP_get_digestbyname(\n    \"MD5\");", "MD5"),
+            ("c", "x = EVP_MD_fetch(NULL,\n    \"MD5\", NULL);", "MD5"),
+            ("c", "mbedtls_md5(p, n, o);", "MD5"),
+            ("c", "mbedtls_des_setkey_enc(&c, k);", "DES"),
+            ("c", "gcry_md_open(&h, GCRY_MD_MD5, 0);", "MD5"),
+            ("c", "BCryptOpenAlgorithmProvider(&h, BCRYPT_MD5_ALGORITHM, NULL, 0);", "MD5"),
+            ("c", "CryptCreateHash(p, CALG_MD5, 0, 0, &h);", "MD5"),
+        ] {
+            for (i, got) in reported(ext, src).into_iter().enumerate() {
+                let family = |n: &String| n == want || want == "DES" && n.starts_with("DES");
+                if !got.iter().any(family) {
+                    wrong.push(format!("{ext} syntax={}: {src}: {got:?}, not {want}", i == 1));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The new rules leave alone what only looks like such a call.
+    #[test]
+    fn what_only_looks_like_the_call_is_not_reported() {
+        let mut wrong = Vec::new();
+        for (ext, src) in [
+            ("py", "hashlib.new(filename=\"md5\")"),
+            ("py", "from hashlib import *\nmy.md5(x)"),
+            ("js", "import MD5 from './md5';\nMD5(x);"),
+            ("js", "digest({name:\"SHA-1\"}, d)"),
+            ("php", "<?php\nnew Md5($x);"),
+            ("php", "<?php\n$this->md5($x);"),
+            ("php", "<?php\nclass A { function md5($x) {} }"),
+            ("c", "switch (a) { case CALG_MD5: break; }"),
+            ("c", "#define CALG_MD5 (ALG_CLASS_HASH | 3)"),
+            ("c", "if (a == GCRY_MD_MD5) return 1;"),
+            ("rb", "OpenSSL::PKey::RSA.new key"),
+            ("java", "class A { void f() { new SecretKeySpec(k, \"AES\"); } }"),
+        ] {
+            for got in reported(ext, src) {
+                if got.iter().any(|n| !n.starts_with('?')) {
+                    wrong.push(format!("{ext}: {src}: {got:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// A literal in every selection API, in every place that Python lets it
+    /// stand, is a finding or a record.
+    #[test]
+    fn no_literal_of_a_selection_api_is_silent() {
+        let mut silent = Vec::new();
+        for (api, own) in [("hashlib.new", "name"), ("hashlib.pbkdf2_hmac", "hash_name"), ("jwt.encode", "algorithm")] {
+            for literal in ["'md5'", "\"md5\"", "b'md5'", "r'md5'", "'''md5'''", "'my-hash'", "'m' 'd5'", "( 'md5' )", "'HS1'"] {
+                for call in [
+                    format!("{api}({own}={literal})"),
+                    format!("{api}(z=1, {own} = {literal}, y=2)"),
+                    format!("{api}(z=f(1, 2), {own}={literal})"),
+                ] {
+                    if reported("py", &call).iter().any(Vec::is_empty) {
+                        silent.push(call);
+                    }
+                }
+            }
+        }
+        assert!(silent.is_empty(), "{}", silent.join("\n"));
+    }
+
+    /// Lines that are read with those after them, and calls that are read up
+    /// to their arguments, in files of many short pieces.
+    #[test]
+    fn calls_on_many_lines_are_read_in_linear_time() {
+        for (ext, lang, pieces) in [
+            ("kt", Lang::Jvm, &["f(\n", "Cipher.getInstance(\n", "\"DES\",", ")", "/* ' */\n", "\n", "// a\n"][..]),
+            ("rb", Lang::Ruby, &["OpenSSL::Digest.new ", "f(\n", "'md5', ", "x ", "; ", "\n", "# '\n", "OpenSSL::HMAC.new(k,\n"][..]),
+            ("php", Lang::Php, &["hash(\n", "f(", "'md5',", ")\n", "/*", "*/", "\n", "openssl_sign($a,\n"][..]),
+            ("c", Lang::C, &["EVP_get_digestbyname(\n", "#if a\n", "\"MD5\"", ")\n", "f(", "/* \" */", "\\\n"][..]),
+            ("cs", Lang::CSharp, &["System.Security.Cryptography.", "global::", "new ", "MD5.Create(", "/* ' */", "\n", " "][..]),
+            ("py", Lang::Python, &["hashlib.new(\n", "name=", "'md5'", ", ", ")\n", "x=(", "\\\n"][..]),
+        ] {
+            crate::growth::assert_linear(
+                ext,
+                20_000,
+                |size| {
+                    let (mut out, mut seed) = (String::new(), 0x9e37_79b9_7f4a_7c15u64);
+                    while out.len() < size {
+                        seed ^= seed << 13;
+                        seed ^= seed >> 7;
+                        seed ^= seed << 17;
+                        out.push_str(pieces[(seed % pieces.len() as u64) as usize]);
+                    }
+                    out
+                },
+                |text| {
+                    scan_source(lang, "x", text);
+                    super::dynamic::scan(lang, "x", text, None);
+                },
+            );
+        }
+    }
+
+    /// U2X-4: arguments that a line rule cannot see leave a record.
+    #[test]
+    fn a_call_whose_arguments_are_far_away_is_not_silent() {
+        let mut wrong = Vec::new();
+        for (ext, call) in [
+            ("kt", "MessageDigest.getInstance("),
+            ("kt", "Cipher.getInstance("),
+            ("php", "openssl_encrypt($x,"),
+            ("php", "hash("),
+            ("rb", "OpenSSL::Cipher.new("),
+            ("rb", "OpenSSL::Digest.new("),
+            ("c", "EVP_get_digestbyname("),
+        ] {
+            for gap in [
+                "\n".to_string(),
+                "\n\n\n".into(),
+                format!("\n{}", "// a comment\n".repeat(40)),
+                format!("\n{}", "    x(1),\n".repeat(2000)),
+            ] {
+                let php = if ext == "php" { "<?php\n" } else { "" };
+                let src = format!("{php}{call}{gap}   \"MD5\")\n");
+                if reported(ext, &src).iter().any(Vec::is_empty) {
+                    wrong.push(format!("{ext} {call} {}", gap.len()));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// PB-1: a name that holds its own value twice doubled the evidence at each
+    /// use, until the memory ran out.
+    #[cfg(feature = "ast")]
+    #[test]
+    fn a_name_that_holds_its_value_is_put_in_once() {
+        let uses = |name: &str, n: usize| vec![name; n].join(", ");
+        let py = |n| format!("import hashlib\nx123457x123457 = 123457\nhashlib.md5({})\n", uses("x123457x123457", n));
+        let f = with_syntax("py", Lang::Python, &py(26));
+        assert_eq!(f.len(), 1);
+        assert!(f[0].evidence.starts_with("hashlib.md5(x123457x123457, x123457x123457, "), "{}", f[0].evidence);
+        assert_eq!(f[0].notes, ["syntax analysis resolved x123457x123457 (line 2; its value is not shown)"]);
+        // Values that hold each other's names.
+        let src = "import hashlib\na123457b765432 = 765432\nc765432d123457 = 123457\nhashlib.md5(a123457b765432, c765432d123457)\n";
+        let f = with_syntax("py", Lang::Python, src);
+        assert_eq!(f[0].evidence, "hashlib.md5(a123457b765432, c765432d123457)");
+        // A value that another one starts with.
+        let src = "import hashlib\nshort = 1234567\nlonger = 12345678\nhashlib.md5(longer, short, 1234567, 12345678, 123456)\n";
+        assert_eq!(with_syntax("py", Lang::Python, src)[0].evidence, "hashlib.md5(longer, short, short, longer, 123456)");
+        for (ext, lang, src) in [
+            ("js", Lang::Js, format!("const x123457x123457 = 123457;\ncrypto.createHash('md5', {});\n", uses("x123457x123457", 26))),
+            (
+                "java",
+                Lang::Jvm,
+                format!(
+                    "class A {{ static final int x123457x123457 = 123457; void f() {{ MessageDigest.getInstance(\"MD5\", {}); }} }}\n",
+                    uses("x123457x123457", 26)
+                ),
+            ),
+        ] {
+            assert_eq!(with_syntax(ext, lang, &src).len(), 1, "{src}");
+        }
+    }
+
+    /// PB-1: what a call shows of its constants is bounded, and made in linear
+    /// time.
+    #[cfg(feature = "ast")]
+    #[test]
+    fn the_evidence_of_a_call_is_bounded_and_takes_linear_time() {
+        let resolved = |name: String, value: String| crate::ast::Resolved { name, value, line: 1 };
+        // Names much longer than their values, and values that start with others.
+        let long = "n".repeat(50_000);
+        let calls = |n: usize| -> crate::ast::CallText {
+            let values: Vec<String> = (0..n).map(|i| format!("{:06}", 900_000 + i % 90_000).repeat(1 + i % 3)).collect();
+            crate::ast::CallText {
+                text: values.join(","),
+                callee_end: 0,
+                keys: vec![],
+                strings: vec![],
+                resolved: values.iter().enumerate().map(|(i, v)| resolved(format!("{}{i}", &long[..1 + i % 50]), v.clone())).collect(),
+                pieces: vec![],
+                cut: false,
+                doubt: false,
+            }
+        };
+        let mut c = calls(300);
+        c.resolved.push(resolved(long.clone(), "9".into()));
+        let (evidence, note) = (call_evidence(&c), resolved_notes(&c).unwrap());
+        assert!(evidence.len() < 2 * MAX_SHOWN && note.len() < 2 * MAX_SHOWN, "{} {}", evidence.len(), note.len());
+        assert!(!evidence.contains("900000"));
+        crate::growth::assert_linear("evidence of a call", 20_000, calls, |c| {
+            for _ in 0..20 {
+                std::hint::black_box((call_evidence(c), resolved_notes(c)));
+            }
+        });
     }
 
     /// Nor does the line of a runtime selection carry a secret, or a long

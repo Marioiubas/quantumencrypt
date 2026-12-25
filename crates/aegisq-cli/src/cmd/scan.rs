@@ -9,7 +9,7 @@ use aegisq_policy::assess_all;
 use aegisq_policy::evidence::TargetKind;
 use aegisq_report::{Coverage, CoverageItem, Report, RuntimeSelection, Scope};
 use anyhow::{bail, Context, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
@@ -253,13 +253,18 @@ pub(super) fn scan_clock(reproducible: bool) -> Result<(OffsetDateTime, bool)> {
     }
 }
 
-/// How `scan` starts the process that parses source: this program itself.
-fn parser(a: &ScanArgs) -> anyhow::Result<Option<(PathBuf, Vec<String>)>> {
+/// How `scan` starts the process that parses source: this program itself. If
+/// it cannot be found (no `/proc`), nothing can be started, and every file
+/// that needs the process counts as one that fell back to line rules.
+fn parser(a: &ScanArgs) -> Option<(PathBuf, Vec<String>)> {
     if a.no_syntax || !cfg!(feature = "ast") {
-        return Ok(None);
+        return None;
     }
-    let program = std::env::current_exe().context("cannot find the program that parses source code (--no-syntax does without)")?;
-    Ok(Some((program, vec!["parser-process".into()])))
+    // On Linux this is the running program also when an update replaces the
+    // file during the scan: the two sides have no version to compare.
+    let itself = Path::new("/proc/self/exe");
+    let program = if cfg!(target_os = "linux") && itself.exists() { Ok(itself.to_path_buf()) } else { std::env::current_exe() };
+    Some((program.unwrap_or_default(), vec!["parser-process".into()]))
 }
 
 /// `aegisq parser-process`: see `ast/process.rs` of `aegisq-discovery`.
@@ -314,7 +319,7 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
         now,
         honor_suppressions: !a.no_suppressions,
         syntax_analysis: !a.no_syntax,
-        parser: parser(&a)?,
+        parser: parser(&a),
         include_tfstate: a.include_tfstate,
         kms_exports: a.kms_export.clone(),
         ..Default::default()

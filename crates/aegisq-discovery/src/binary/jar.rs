@@ -124,9 +124,19 @@ fn scan_prefix(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mu
 
 /// Scan one member read from an archive or an image layer (a class file, a
 /// key store, or anything else through the rules for files on disk) with
-/// `depth` archives around it.
+/// `depth` archives around it. A fault in it costs this member only
+/// ([`crate::guarded_file`]).
 pub(crate) fn scan_member(member: Member, depth: u32, stats: &mut ScanStats, session: &mut Session, out: &mut Vec<Finding>) {
+    let (label, kept) = (member.label.clone(), out.len());
+    if crate::guarded_file(&label, stats, session, |stats, session| read_member(member, depth, stats, session, out)).is_none() {
+        out.truncate(kept);
+    }
+}
+
+fn read_member(member: Member, depth: u32, stats: &mut ScanStats, session: &mut Session, out: &mut Vec<Finding>) {
     let Member { label, bytes } = member;
+    #[cfg(test)]
+    crate::faults::at("member", &label);
     let mark = session.weighed;
     if let Some(claim) = claim(&label, &bytes, session) {
         let claimed = claim.claimed();

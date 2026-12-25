@@ -160,8 +160,22 @@ static RULES: &[Rule] = &[
         UNK,
         H
     ),
-    rule!("js.webcrypto.digest", JS, r#"\bsubtle\.digest\(\s*['"](?P<alg>SHA-(?:1|256|384|512))['"]"#, Algo::Capture, INT, H),
-    rule!("js.webcrypto.hash", JS, r#"\bhash\s*:\s*(?:\{\s*name\s*:\s*)?['"](?P<alg>SHA-(?:1|256|384|512))['"]"#, Algo::Capture, INT, M),
+    rule!(
+        "js.webcrypto.digest",
+        JS,
+        r#"\bsubtle\.digest\(\s*(?:\{[^{}]*?\bname\s*:\s*)?['"](?P<alg>(?i:SHA-(?:1|256|384|512)))['"]"#,
+        Algo::Capture,
+        INT,
+        H
+    ),
+    rule!(
+        "js.webcrypto.hash",
+        JS,
+        r#"\bhash\s*:\s*(?:\{\s*name\s*:\s*)?['"](?P<alg>(?i:SHA-(?:1|256|384|512)))['"]"#,
+        Algo::Capture,
+        INT,
+        M
+    ),
     // ---------------- jose and node-forge ------------------------------------
     rule!(
         "js.jose.keypair",

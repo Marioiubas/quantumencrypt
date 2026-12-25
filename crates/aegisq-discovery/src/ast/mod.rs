@@ -477,6 +477,14 @@ pub struct Resolved {
     pub line: usize,
 }
 
+#[cfg(feature = "ast")]
+impl CallText {
+    /// The length of the names and values in `resolved`.
+    fn noted(&self) -> usize {
+        self.resolved.iter().map(|r| r.name.len() + r.value.len()).sum()
+    }
+}
+
 /// The result of analysing one file.
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Analysis {
@@ -625,8 +633,9 @@ pub struct Function {
 
 impl Analysis {
     /// Whether every offset and line in this analysis lies in `src`, or in the
-    /// text of its call, and there is no more text than an analysis renders:
-    /// one that another process sent may say anything.
+    /// text of its call, a value that stands for a name is in that text, and
+    /// there is no more text, names and values included, than an analysis
+    /// makes: one that another process sent may say anything.
     #[cfg(feature = "ast")]
     fn fits(&self, src: &str) -> bool {
         let within = |text: &str, r: &Range<usize>| r.start <= r.end && text.is_char_boundary(r.start) && text.is_char_boundary(r.end);
@@ -636,13 +645,22 @@ impl Analysis {
             c.text.len() <= MAX_CALL_TEXT
                 && c.text.is_char_boundary(c.callee_end)
                 && c.keys.iter().chain(&c.strings).all(|r| within(&c.text, r))
-                && c.resolved.iter().all(|r| (1..=lines).contains(&r.line))
+                && c.resolved.iter().map(|r| r.value.len()).sum::<usize>() <= 2 * c.text.len()
+                && c.resolved.iter().all(|r| (1..=lines).contains(&r.line) && !r.value.is_empty() && c.text.contains(&r.value))
                 && c.pieces.iter().all(|(at, from)| c.text.is_char_boundary(*at) && src.is_char_boundary(*from))
                 && c.pieces.is_sorted_by_key(|(at, _)| *at)
         };
         let scopes = &self.scopes;
         let rendered: usize = self.calls.values().flatten().map(|c| c.text.len()).sum();
-        rendered <= MAX_RENDERED + 4 * src.len()
+        let noted: usize = self.calls.values().flatten().map(CallText::noted).sum();
+        let most = MAX_RENDERED + 4 * src.len();
+        // These are each once in the file.
+        let constants: usize = self.constants.iter().map(|(name, (value, _))| name.len() + value.len()).sum();
+        let functions: usize = self.functions.iter().map(|f| f.name.len()).sum();
+        let others = [constants, functions, self.shadows.0.keys().map(String::len).sum(), scopes.bound.keys().map(String::len).sum()];
+        rendered <= most
+            && noted <= 2 * most
+            && others.into_iter().all(|n| n <= src.len())
             && [&self.inert, &self.literals, &self.comments, &self.consumed].into_iter().all(|v| sorted(v))
             && self.calls.iter().all(|(line, calls)| *line < lines && calls.iter().all(call))
             && self.constants.values().all(|(_, line)| (1..=lines).contains(line))
@@ -1231,6 +1249,7 @@ mod engine {
                 }
                 let in_args = args_start.is_some_and(|s| n.start_byte() >= s);
                 let kept = out.text.len();
+                let kept_names = out.resolved.len();
                 if out.callee_end == usize::MAX && in_args {
                     out.callee_end = out.text.len();
                 }
@@ -1306,6 +1325,7 @@ mod engine {
                     out.strings.retain(whole);
                     out.pieces.retain(|p| p.0 < kept);
                     out.keys.clear();
+                    out.resolved.truncate(kept_names);
                     out.cut = true;
                     return Some((out, Vec::new()));
                 }
@@ -1428,6 +1448,7 @@ mod engine {
     /// [`PARSE_BUDGET`]; callers then use line rules alone.
     pub(super) fn analyze(g: Grammar, src: &str) -> Option<Analysis> {
         let spec = g.spec();
+        super::wrappers::prepare(g);
         let started = Instant::now();
         // Both keep every byte where it is.
         let ends = crate::source::line_ends(src);
@@ -1531,7 +1552,8 @@ mod engine {
             }
         }
         let most = MAX_RENDERED + 4 * src.len();
-        let mut size = 0usize;
+        // The names have the same limit: one can be longer than its call.
+        let (mut size, mut noted) = (0usize, 0usize);
         let mut rendered: Vec<(usize, usize, CallText)> = Vec::new();
         let mut consumed: Vec<Range<usize>> = Vec::new();
         for round in 0..2 {
@@ -1546,6 +1568,10 @@ mod engine {
                     if let Some(mut text) = found.filter(|t| t.resolved.iter().any(|r| bindings.doubts.contains(&r.name))) {
                         text.doubt = true;
                         size += text.text.len();
+                        noted += text.noted();
+                        if size.max(noted) > most {
+                            return None;
+                        }
                         rendered.push((seg.node.start_byte(), seg.node.start_position().row, text));
                     }
                 }
@@ -1572,7 +1598,8 @@ mod engine {
                 }
                 if multiline || !text.resolved.is_empty() {
                     size += text.text.len();
-                    if size > most {
+                    noted += text.noted();
+                    if size.max(noted) > most {
                         return None;
                     }
                     rendered.push((seg.node.start_byte(), seg.node.start_position().row, text));

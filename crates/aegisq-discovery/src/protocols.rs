@@ -663,6 +663,15 @@ fn ipsec_proposal(key: &str, value: &str) -> bool {
     keys.contains(&key) && value.contains(|c: char| c.is_ascii_alphanumeric()) && !value.contains('/')
 }
 
+/// Whether a line opens a section of `swanctl.conf` and has such a setting
+/// behind the bracket: `a { proposals = 3des-md5-modp768 }`.
+fn ipsec_section(line: &str) -> bool {
+    line.split(['{', '}', ';']).skip(1).any(|part| {
+        let part = part.trim_start();
+        !part.starts_with('#') && part.split_once('=').is_some_and(|(k, v)| ipsec_proposal(k.trim().to_ascii_lowercase().as_str(), v))
+    })
+}
+
 /// The commands that choose no algorithm.
 const OTHER_COMMANDS: &[&str] = &[
     "options",
@@ -819,6 +828,7 @@ fn read_tls(found: &mut Found, path: &str, text: &Text, with_ssh: bool) {
         let at = start + line.len() - body.len();
         if !is_read && about_tls(&key)
             || haproxy_tls(body)
+            || !body.starts_with(['#', ';', '/']) && ipsec_section(body)
             || assigned && ipsec_proposal(&key, body[end..].trim_start_matches([' ', '\t', '=']))
         {
             found.unread.push(at);
@@ -1636,6 +1646,17 @@ server {
         assert_eq!(of("server.conf", ciphers), some(&["1 AES-256-GCM", "1 DES", "2 NULL cipher", "3 HMAC-SHA-256"]));
         for text in ["conn a\n  ike=3des-md5-modp768!\n", "x\n esp = aes128-sha1\n", "x\nproposals = 3des-md5-modp768\n"] {
             assert_eq!(of("ipsec.conf", text), (vec![], Some((1, 2))), "{text}");
+        }
+        // U2A-4: `swanctl.conf` can be written on one line.
+        for text in [
+            "\nconnections { a { proposals = 3des-md5-modp768 } }\n",
+            "\nconnections{a{version=1;esp_proposals=des-md5}}\n",
+            "\n  children { b { ah_proposals = md5 } }\n",
+        ] {
+            assert_eq!(of("swanctl.conf", text), (vec![], Some((1, 2))), "{text}");
+        }
+        for text in ["# a { proposals = 3des }\n", "a { proposals = }\n", "location / { esp = /boot/efi; }\n"] {
+            assert_eq!(of("swanctl.conf", text), some(&[]), "{text}");
         }
         for text in ["auth required pam_unix.so\nauth basic\ncipher\n", "esp = /boot/efi\nike=\n", "authby=secret\n"] {
             assert_eq!(of("x.conf", text), some(&[]), "{text}");
