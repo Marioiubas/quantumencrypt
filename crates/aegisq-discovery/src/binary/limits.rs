@@ -20,6 +20,8 @@
 //!   its archive declares, and is checked while inflating, so a member is
 //!   abandoned as soon as it passes the ratio rather than after. A member of
 //!   up to [`RATIO_FLOOR`] bytes is read whatever its ratio;
+//! - each charge is a step of the clock that ends a file which takes minutes
+//!   ([`aegisq_core::clock`]);
 //! - text costs the rules far more time than its bytes cost the inflater, so
 //!   the text of one top-level artefact has a budget of its own, in proportion
 //!   to the artefact's size ([`Budget::charge_text`]). It is in bytes, never in
@@ -225,6 +227,7 @@ impl Budget {
 
     /// Charge one entry (a member of any archive, at any depth).
     pub fn charge_entry(&mut self) -> Result<(), LimitExceeded> {
+        aegisq_core::clock::tick();
         if self.entries >= self.limits.max_entries {
             return Err(LimitExceeded::Entries { limit: self.limits.max_entries });
         }
@@ -235,6 +238,7 @@ impl Budget {
     /// Charge `n` decompressed bytes. Nothing is charged when the cap would
     /// be passed, so the caller stops with the budget at or under the cap.
     pub fn charge_bytes(&mut self, n: u64) -> Result<(), LimitExceeded> {
+        aegisq_core::clock::tick();
         let (left, limit) = self.remaining();
         if n > left {
             return Err(limit);
@@ -265,6 +269,7 @@ impl Budget {
     /// Charge a name of `n` bytes that an entry of a table leads to. `false`:
     /// that was more than was left, and nothing is left now.
     pub fn charge_name(&mut self, n: usize) -> bool {
+        aegisq_core::clock::tick();
         let (left, cost) = (self.names_left(), (n as u64).saturating_add(NAME_COST));
         self.names = self.names.saturating_add(cost.min(left));
         cost <= left

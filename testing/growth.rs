@@ -32,7 +32,8 @@ pub fn assert_linear<I>(what: &str, size: usize, make: impl Fn(usize) -> I, run:
     };
     let (mut short, mut long) = (Duration::MAX, Duration::MAX);
     for _ in 0..16 {
-        short = short.min(time(&small));
+        // One slow run of the small input would let quadratic code pass.
+        short = (0..3).fold(short, |best, _| best.min(time(&small)));
         long = long.min(time(&large));
         if long <= TOO_SHORT_TO_TELL || long <= short * 8 {
             return;

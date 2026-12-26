@@ -2193,6 +2193,7 @@ fn note_hidden(images: &[Vec<LayerRef>], read: &mut BTreeMap<String, ReadLayer>,
         }
         let mut visible: BTreeMap<&str, usize> = BTreeMap::new();
         for (j, layer) in image.iter().enumerate() {
+            aegisq_core::clock::tick();
             // Of a layer listed twice only the last place matters: there it
             // brings back its files and hides again all it hid before.
             if image[j + 1..].iter().any(|l| l.path == layer.path) {
@@ -2201,6 +2202,7 @@ fn note_hidden(images: &[Vec<LayerRef>], read: &mut BTreeMap<String, ReadLayer>,
             let (Some(own), Some(layer)) = (files_of.get(layer.path.as_str()), read.get(&layer.path)) else { continue };
             let mut gone: BTreeMap<&str, usize> = BTreeMap::new();
             for effect in &layer.effects {
+                aegisq_core::clock::tick();
                 let keys: Vec<&str> = effect.hidden(&visible).collect();
                 for key in keys {
                     if let Some(file) = visible.remove(key) {

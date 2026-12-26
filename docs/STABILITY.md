@@ -150,10 +150,16 @@ to what an existing command answers. From 1.1 on:
   `["SHA*"]` does not cover `SHA1withRSA`. A wildcard over another spelling
   (`DES-EDE3*`, `prime*`) must also fit the name that AegisQ gives the
   algorithm (`3DES`, `ECDSA-P256`); the full spelling still counts (GX-1,
-  GX-2, U9A-1).
+  GX-2, U9A-1). After the fifth review, of 2026-12-26, the same holds for the
+  size of a key that a CBOM gives under any name (`rsaEncryption` with 1024),
+  for a field with more than one value (`128,256`), and for an OID of another
+  algorithm (U89A-1, U9B-1 to U9B-3).
 - `diff` compares places: a finding in a new place is new also beside one of
   the same component without a place, and a smaller size, fewer bits of
   security or one more broken protocol version is "worsened" (U68A-2, GX-4).
+  So is a weaker curve or parameter set, and one that is no longer given.
+  Another spelling of a protocol version and an added TLS 1.3 are not
+  (U89A-2, U89A-3).
 - A CBOM with a reference that names no component is incomplete, and one with
   a component of a `type` that CycloneDX does not have is refused (exit 2).
 

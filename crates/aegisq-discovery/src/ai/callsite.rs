@@ -1325,6 +1325,7 @@ impl<'a> Code<'a> {
     fn chain(&self, end: usize) -> Option<(Vec<&str>, usize)> {
         let (mut names, mut end) = (Vec::new(), end);
         loop {
+            aegisq_core::clock::tick();
             let dot = self.skip(end);
             if self.at(dot) != Some(b'.') {
                 return Some((names, end));
@@ -1513,6 +1514,7 @@ impl Rebound {
         // end (V6-4).
         let (mut from, mut open) = (0, false);
         while let Some(caps) = re.captures_at(mask, from) {
+            aegisq_core::clock::tick();
             let Some(whole) = caps.get(0) else { break };
             from = whole.end().max(from + 1);
             for group in caps.iter().skip(1).flatten() {
@@ -2282,6 +2284,7 @@ fn text_ranges(lang: Lang, text: &str) -> Vec<(Range<usize>, Class)> {
     let mut open_comment = false;
     let mut line_start = 0usize;
     for line in text.split_inclusive('\n') {
+        aegisq_core::clock::tick();
         let end = line_start + line.len();
         // Text before `i` belongs to a range that began on an earlier line.
         let mut i = out.last().map_or(line_start, |(r, _): &(Range<usize>, Class)| r.end.max(line_start));
@@ -2395,6 +2398,7 @@ pub(crate) fn scan(lang: Lang, rel_path: &str, text: &str, analysis: Option<&ast
         let mut from = 0usize;
         let mut gate: Option<GateState> = None;
         while let Some(caps) = c.callee.captures_at(&code.mask, from) {
+            aegisq_core::clock::tick();
             let (Some(whole), Some(callee)) = (caps.get(0), caps.get(1)) else { break };
             // The bracket again: `OpenAI(OpenAI(` is two calls.
             from = whole.end().saturating_sub(1).max(whole.start() + 1).max(callee.end());
@@ -2422,6 +2426,7 @@ pub(crate) fn scan(lang: Lang, rel_path: &str, text: &str, analysis: Option<&ast
             }
             let mut from = 0usize;
             while let Some(caps) = re.captures_at(&code.mask, from) {
+                aegisq_core::clock::tick();
                 let (Some(whole), Some(callee), Some(name)) = (caps.get(0), caps.get(1), caps.name("name")) else { break };
                 from = whole.end().saturating_sub(1).max(whole.start() + 1).max(callee.end());
                 let named = names.contains(name.as_str()) && !is_definition(&code.mask[..callee.start()]);
@@ -2442,6 +2447,7 @@ pub(crate) fn scan(lang: Lang, rel_path: &str, text: &str, analysis: Option<&ast
     let (mut line, mut counted, mut read, mut all) = (1usize, 0usize, 0usize, true);
     let limit = text.len().saturating_mul(MAX_NESTED).min(MAX_SCOPE_TOTAL);
     for (call, c, callee) in calls {
+        aegisq_core::clock::tick();
         line += text.as_bytes()[counted..call.callee].iter().filter(|b| **b == b'\n').count();
         counted = call.callee;
         let mut s = scope(&code, &call);

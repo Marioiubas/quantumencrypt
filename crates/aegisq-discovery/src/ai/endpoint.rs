@@ -344,6 +344,7 @@ impl<'a> Collector<'a> {
     fn span(&mut self, line: usize, ctx: Context, span: &str, model_key: bool, credential_key: bool) {
         let mut any_url = false;
         for m in URL_RE.find_iter(span) {
+            aegisq_core::clock::tick();
             any_url = true;
             let Some(e) = normalise(m.as_str()) else { continue };
             if let Some(rule) = lookup(&e.host, e.port) {
@@ -584,6 +585,7 @@ pub fn scan_config(rel_path: &str, text: &str, bare_values: bool, warnings: &mut
     let mut c = Collector::new(rel_path);
     let comments = Comments::of_config(rel_path);
     for (i, raw) in text.lines().enumerate() {
+        aegisq_core::clock::tick();
         if c.full() {
             break;
         }

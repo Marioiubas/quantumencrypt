@@ -2417,6 +2417,7 @@ fn scan_as(rel_path: &str, text: &str, kind: Kind, user: bool, claude_code: bool
     let keyed = groups.iter().any(|g| g.claim == Claim::Certain);
     let mut found_in: Vec<(usize, usize)> = Vec::new();
     'groups: for g in &groups {
+        aegisq_core::clock::tick();
         let mut json = serde_json::Deserializer::from_str(clean.get(g.value..).unwrap_or_default());
         let Ok(servers) = Servers::deserialize(&mut json) else {
             unread += 1;
@@ -2457,6 +2458,7 @@ fn scan_as(rel_path: &str, text: &str, kind: Kind, user: bool, claude_code: bool
         let listed = certain && kind == Kind::Known;
         let mut from = g.at;
         for (name, mut s) in servers.items {
+            aegisq_core::clock::tick();
             if s.nested_command && !matches!(g.key, "mcp" | "context_servers") {
                 s.command = Str::Unread;
             }

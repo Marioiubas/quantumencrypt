@@ -362,6 +362,7 @@ pub(super) fn resolve(layers: &mut [(Rc<str>, &mut Links)]) -> Unresolved {
         for (i, (_, links)) in layers.iter_mut().enumerate() {
             let Links { at, again, .. } = &mut **links;
             for (target, at) in at.iter() {
+                aegisq_core::clock::tick();
                 let Some(names) = asked.get(target) else { continue };
                 if names.len() > looks {
                     out.over += names.len();

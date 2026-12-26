@@ -16,6 +16,18 @@ Decided by the owner on 2026-12-23 (docs/REVIEW_GATES.md). The reviewer must be 
 
 `aegisq scan` starts itself once more, as the hidden command `parser-process`, to run the C parsers for source code. When they crash, use too much memory (over 1 GiB of address space; Linux only) or do not answer within 5 seconds, that one file is scanned with line rules only and the scan is incomplete. Before, such a file could end the whole scan, or use all memory of the machine. The findings are the same. A scan of many source files takes longer: 2.8 s instead of 2.0 s for AegisQ's own code. The process is not a sandbox. Library users choose with the new `ScanOptions::parser`; the default parses in the caller's process as before (docs/THREAT_MODEL.md, T5b).
 
+### Fixes after the AI review of `328392d` (2026-12-26)
+
+The reports are in docs/review/ai/2026-12-26-328392d/, with the author's answers in RESPONSE.md there. The fixes, and those for three faults that a short fuzz run found, make a new candidate, the tenth, which needs a new review. **A gate can fail on what was missed before, and more scans are incomplete.**
+
+- **Each file has 120 seconds (security)**, and so has each member of an archive: one that takes longer is given up and counted, a warning names it, and the scan is incomplete. The clock is looked at in AegisQ's own readers, not inside the libraries they use.
+- **Terraform (security)**: the vendored HCL parser no longer takes time that doubles with each nested heredoc, and an object with more than about 5,700 keys is not analysed instead of keeping the scan busy. A heredoc ends where Terraform ends it, so a key behind a line that only starts with the delimiter is no longer hidden ([vendor/README.md](vendor/README.md)). An `ephemeral` key is no longer said to be stored in the state.
+- **Small crafted executables and images no longer take minutes (security)**: long names in the tables of ELF and PE files, chains of symbolic links, one layer under a thousand names, and hard links with very long names. What is over the new limits is reported as not analysed.
+- **`policy check`**: the size of a key in a CBOM of another tool counts whatever the algorithm is called (`rsaEncryption` with 1024 bits is `RSA-1024`), also behind an OID, and so do unusual sizes such as RSA-768. A waiver covers a field only if all of it is read as one value and the OID is of the same family as the name; a waiver for the bare name no longer covers a key whose size is given.
+- **`diff`**: a weaker or missing curve, parameter set or key size is "worsened"; another spelling of a protocol version, an added TLS 1.3 and a dropped TLS 1.0 no longer are.
+- **Probe**: a server that takes only TLS 1.0 or 1.1 is asked for its other certificate as well, with one more connection for each of these versions that it accepted. An answer that refuses the version is a gap.
+- **AI discovery (experimental)**: an MCP server with an address that could not be read, or whose `env` or arguments were cut, is no longer approved by a policy. An address after `--index`, `--from`, `-f` and similar flags is recorded unless the flag belongs to a launcher. Files with many nested client calls are read in linear time; one with too many makes the scan incomplete.
+
 ### Fixes after the AI review of `cfbac69` (2026-12-25)
 
 The reports are in docs/review/ai/2026-12-25-cfbac69/, with the author's answers in RESPONSE.md there. The fixes make a new candidate, the ninth, which needs a new review. **A gate can fail on what was missed before, and more scans are incomplete.**

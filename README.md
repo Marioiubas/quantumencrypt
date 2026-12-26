@@ -384,7 +384,7 @@ xtask/                     repository tooling in Rust (`cargo xtask`): CBOM and 
                            package and check them, for release.yml and the local dry run), and the binary
                            fixtures of examples/artefacts (`cargo xtask artefacts`), and the pinned
                            OpenSSL 3.5 test peer (`cargo xtask openssl-build`, tools/interop/PINS.toml)
-vendor/                    hcl-edit, built with one change (vendor/README.md)
+vendor/                    hcl-edit, built with four changes (vendor/README.md)
 schemas/cyclonedx/         CycloneDX 1.6 JSON schemas, vendored at a tagged commit and pinned by SHA-256
 schemas/aegisq-*.v1.schema.json  JSON Schemas of the native report, diff and bench formats (generated, drift-tested)
 tests/compat/              output of earlier releases that `aegisq diff` must keep reading
