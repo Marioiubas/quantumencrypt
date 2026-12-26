@@ -54,6 +54,8 @@ They count for nothing here, and their hours are not recorded. The first run of 
 
 **That these changes fix what the `hcl` target met is likely, not shown.** On the author's machine the target ran with them for 40 minutes and 2.56 million inputs without a slow one.
 
+Before the tenth candidate was pinned, all 40 targets ran on the author's machine for 90 seconds each, and twelve of them (`elf_pe`, `redact`, `hcl` and `scan_file` among them) for 600 seconds more. One change came after that, to how names in source code are looked up (`source/imports.rs`). `scan_file` and the seven targets that parse source code then ran for 300 seconds each on exactly the tenth candidate. There was no crash and no input that took too long. These runs count no hours.
+
 ## Short runs on 2026-12-25
 
 They count for nothing here, and their hours are not recorded. Before the seventh candidate, `e2684ad`, was pinned, all 38 targets ran on the author's machine for 90 s each without a crash. The first run of it on GitHub, 900 s a target ([run 51790082886](https://github.com/Marioiubas/quantumencrypt/actions/runs/51790082886)), stopped two of 38 targets:
@@ -77,7 +79,7 @@ Short runs then tested the third candidate before the hours were spent: locally 
 - **A small fault of the product**: in Python that does not parse, a string could be missed after an empty part of another. Input: `corpus/ast_python/regression-empty-string-part`.
 - **Four checks that were out of date**, where the output was right: any 24 letters with a digit counted as a secret (14 of the 16 targets that stopped on GitHub), DER keys in PEM blocks of executables, and masked parts in the label of a key. Inputs: `corpus/*/regression-long-word-with-a-digit`, `corpus/elf_pe/regression-der-key-in-a-pem-block`, `corpus/jar/regression-masked-word-in-a-label` and `corpus/jar/regression-header-inside-a-label`.
 
-All are fixed since the fourth candidate, `00ebf5f`, an interim one; the 16 inputs from GitHub pass on it. The fifth was `fac40d1`; the sixth, `98982a7`, differs from it in two characters, and no hour was recorded for it. The eighth, `cfbac69`, of 2026-12-25, was replaced after its review without an hour recorded. The ninth, `328392d`, of the same day, is the one now; no hour is recorded for it yet either. The campaign waits for its review.
+All are fixed since the fourth candidate, `00ebf5f`, an interim one; the 16 inputs from GitHub pass on it. The fifth was `fac40d1`; the sixth, `98982a7`, differs from it in two characters, and no hour was recorded for it. The eighth, `cfbac69`, of 2026-12-25, was replaced after its review without an hour recorded. So was the ninth, `328392d`, of the same day. The tenth, `7691e3b`, of 2026-12-26, is the one now; no hour is recorded for it yet either. The campaign waits for its review.
 
 Before it was pinned, all 37 targets ran on the author's machine for 120 s each, which counts for nothing here. `kms_json` found one fault: `--kms-export` lost keys behind a NUL byte that a plain scan reported (both said that the scan was incomplete). Input: `corpus/kms_json/regression-nul-between-keys`. With the fix, all 37 ran without a crash (41.7 million inputs), and the six that later changes touch ran again for 90 s.
 

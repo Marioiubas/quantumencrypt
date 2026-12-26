@@ -1,14 +1,14 @@
 # The frozen implementation candidate
 
-Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the **ninth candidate**, of 2026-12-25. The fourth AI review read the eighth, `cfbac69`, and asked for changes in 20 of 55 gated files ([its summary](review/ai/2026-12-25-cfbac69/SUMMARY.md)). This one holds the fixes ([RESPONSE.md](review/ai/2026-12-25-cfbac69/RESPONSE.md)). The changes have not been reviewed yet. Written by the implementing agent. Freezing a candidate is not a review.
+Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the **tenth candidate**, of 2026-12-26. The fifth AI review read the ninth, `328392d`, and asked for changes in nine of 57 gated files ([its summary](review/ai/2026-12-26-328392d/SUMMARY.md)). This one holds the fixes ([RESPONSE.md](review/ai/2026-12-26-328392d/RESPONSE.md)). The changes have not been reviewed yet. Written by the implementing agent. Freezing a candidate is not a review.
 
 | | |
 |---|---|
-| Implementation commit | `328392d746489c6dffd0a3eb27a7bbea5170de5ed2458ce83106de86ffee3622` (`dev/2.x`) |
-| Implementation digest | `91f8f761b81266979ec719bcf5344756b68f09f35949ce1bc67457317086fbd1` |
-| Files | 209 (51 of them the vendored HCL parser), listed with their SHA-256 in [review/CANDIDATE.sha256](review/CANDIDATE.sha256) |
+| Implementation commit | `7691e3bca1432dcc9927b1383cd8ef44b5518165d9bbf3425926f5df711ed456` (`dev/2.x`) |
+| Implementation digest | `99496d2a80c92ad34ac1806b293545e9a9652cdab79eff1faba4ef59d9ed32d6` |
+| Files | 211 (51 of them the vendored HCL parser), listed with their SHA-256 in [review/CANDIDATE.sha256](review/CANDIDATE.sha256) |
 
-This is the candidate that qualification evidence is about: fuzzing hours ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), and a review of its hashes. The [review packages](review/packages/) pin this one, `328392d`. It is not a release and has no tag. `release/1.0` and its candidate rc.1 (`f64be83`) are not touched by it.
+This is the candidate that qualification evidence is about: fuzzing hours ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), and a review of its hashes. The [review packages](review/packages/) pin this one, `7691e3b`. It is not a release and has no tag. `release/1.0` and its candidate rc.1 (`f64be83`) are not touched by it.
 
 ## What is frozen
 
@@ -26,7 +26,7 @@ cargo xtask candidate
 
 It compares every frozen file with the list, and exits 1 on a changed, added or missing one. `scripts/verify.sh` and the CI lint job run it, so a change to the implementation fails both.
 
-The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by path, without the comments). It was recomputed on 2026-12-26 without the tool, from the files as committed at `328392d`, with `git show` and `sha256sum` only, and is the same.
+The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by path, without the comments). It was recomputed on 2026-12-26 without the tool, from the files as committed at `7691e3b`, with `git show` and `sha256sum` only, and is the same.
 
 ## Changing the implementation
 
@@ -37,7 +37,7 @@ The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by pat
    cargo xtask candidate --write --commit COMMIT
    ```
 
-   For the fixes of the review of `cfbac69` the owner gave this approval in advance. Asked on 2026-12-25 whether the agent may fix whatever that review finds and pin new candidates without asking each time, the owner answered: "Fix and pin without me". This covers the signing and classification files, and a new AI review of what changed. It does not cover ledger entries, releases, messages to others, or decisions on design.
+   For the fixes of the reviews since that of `cfbac69` the owner gave this approval in advance. Asked on 2026-12-25 whether the agent may fix whatever that review finds and pin new candidates without asking each time, the owner answered: "Fix and pin without me". This covers the signing and classification files, and a new AI review of what changed. It does not cover ledger entries, releases, messages to others, or decisions on design. On 2026-12-26 the owner also allowed it to publish the fix of the vendored Terraform parser ("publish the fix").
 
 3. This page and the review packages then name the new candidate. **Fuzzing hours of the old one no longer count**, because they were spent on other code.
 
@@ -53,16 +53,26 @@ The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by pat
 | `98982a7`, 2026-12-25 | `6ccac709…` | The third AI review ([its summary](review/ai/2026-12-25/SUMMARY.md)), and the process for the C parsers. No hours were lost: none had qualified |
 | `e2684ad`, 2026-12-25 | `0189ed8c…` | Fuzzing found two panics on characters of several bytes ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)). No hours were lost: none had qualified |
 | `cfbac69`, 2026-12-25 | `13cfc969…` | The fourth AI review ([its summary](review/ai/2026-12-25-cfbac69/SUMMARY.md)). No hours were lost: none had qualified |
-| `328392d`, 2026-12-25 | `91f8f761…` | Current |
+| `328392d`, 2026-12-25 | `91f8f761…` | The fifth AI review ([its summary](review/ai/2026-12-26-328392d/SUMMARY.md)), and three targets that stopped in a short fuzz run. No hours were lost: none had qualified |
+| `7691e3b`, 2026-12-26 | `99496d2a…` | Current |
 
 ## What is open in this candidate
 
-**The changes have no review yet.** 57 files are gated. For 20 of them an AI review approved exactly this content, on 2026-12-24 or 2026-12-25. Seven of these approvals are in the ledger. The other 13 are only proposed: `ast/python.rs`, `ast/java.rs`, `ast/go.rs`, `ast/csharp.rs`, `ast/rust.rs`, `mask.rs`, `acvp.rs`, `external.rs`, `json_in.rs`, `one_reading.rs`, `data/fixture.rs`, `data/resolve.rs` and `data/flowset.rs`. Recording them is for the owner to decide. The remaining 37 need a new review; two of them are newly gated: `policy/src/beside.rs` and `policy/src/document.rs`. Files that are not gated changed as well, among them `discovery/src/lib.rs`, `source.rs` and `source/imports.rs`.
+**The changes have no review yet.** 59 files are gated. For 41 of them an AI review approved exactly this content, between 2026-12-24 and 2026-12-26. Seven of these approvals are in the ledger; the other 34 are only proposed, and recording them is for the owner to decide. The remaining 18 need a new review:
 
-What was fixed, finding by finding, and what was not, is in [RESPONSE.md](review/ai/2026-12-25-cfbac69/RESPONSE.md), under "Open" first. In short:
+- `core/src/untrusted.rs`
+- in `discovery/src/`: `binary/elf_pe.rs`, `binary/archive.rs`, `binary/oci.rs`, `binary/names.rs`, `kms/terraform.rs`, `ai/mcp.rs`, `ai/callsite.rs`
+- in `vendor/hcl-edit/src/parser/`: `expr.rs`, and `template.rs` and `nesting.rs`, which are newly gated
+- in `probe/src/`: `lib.rs`, `tls.rs`, `legacy.rs`
+- `report/src/diff.rs`, `report/src/cbom_in.rs`, `report/src/attest.rs`, `policy/src/beside.rs`
 
-- Four findings are not fixed here (U4-F1 to U4-F3 and EXT-F3), because they concern software of others. A small crafted `.tf` file can still keep a scan busy.
-- A fault while a file is read costs that file and is counted; it no longer ends the scan. This does not cover memory that runs out, a stack overflow, or code outside the discovery crate.
+Files that are not gated changed as well, among them `core/src/algorithm.rs`, `core/src/clock.rs` (new), `discovery/src/lib.rs`, `source.rs`, `source/lexical.rs`, `source/imports.rs` and `binary/limits.rs`.
+
+What was fixed, finding by finding, and what was not, is in [RESPONSE.md](review/ai/2026-12-26-328392d/RESPONSE.md), under "Open" first. In short:
+
+- One finding is not fixed here (EXT-F3), because it concerns published software of others.
+- A file, or a member of an archive, that takes longer than 120 seconds is given up and counted. This is no hard limit: one long call into a library runs to its end.
+- A fault while a file is read costs that file and is counted; it does not end the scan. This does not cover memory that runs out, a stack overflow, or code outside the discovery crate.
 - Several findings are fixed in part, for the common forms. What stays silent is listed there and in [COMPLETENESS_MATRIX.md](COMPLETENESS_MATRIX.md).
 - Gates can fail on what they passed before, and more scans are incomplete. [STABILITY.md](STABILITY.md) lists this as a proposed exception that the owner has not approved.
 - The corpus gates, main and AI, pass with the default build. `experimental-helpers` is off by default and does not pass them.
