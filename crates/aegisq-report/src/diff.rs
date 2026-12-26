@@ -19,11 +19,14 @@
 //! renamed file shows up as one resolved and one new finding.
 
 use crate::cbom::{assumptions_digest, evidence_digest};
-use crate::cbom_in::{self, CbomError};
+use crate::cbom_in::{self, weak_versions_of, CbomError};
 use crate::json_in::json_error;
 use crate::{Summary, SCHEMA_VERSION};
+use aegisq_core::algorithm::ecdsa;
+use aegisq_core::recognised::recognised;
 use aegisq_core::untrusted::{markdown_code, markdown_text, safe_text, terminal_document, MAX_MESSAGE};
-use aegisq_core::{AiAsset, AiKind, AiRoute, Algorithm, AssetKind, KeyMaterialKind, QuantumStatus};
+use aegisq_core::{AiAsset, AiKind, AiRoute, Algorithm, AssetKind, Family, KeyMaterialKind, QuantumStatus};
+use aegisq_policy::beside::{as_in_a_name, beside, without_group};
 use aegisq_policy::{assign_fingerprints, worst_status, AssessedFinding, Document, EvidenceCoverage, PolicyOrigin, Priority};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -656,35 +659,101 @@ fn entry(change: Change, f: &AssessedFinding, before: Option<&AssessedFinding>, 
     }
 }
 
-/// The versions in what a report calls broken in a protocol, in small
-/// letters: `1.0` and `sslv3` in the `TLS SSLv3, 1.0` of a CBOM, and `1.0` in
-/// `TLSv1.0`.
-fn versions(weak: &[String]) -> BTreeSet<String> {
-    let words = weak.iter().flat_map(|w| w.split(|c: char| c.is_whitespace() || c == ',' || c == ';'));
-    let one = |w: &str| {
-        let w = w.to_ascii_lowercase();
-        w.strip_prefix("tls").map(|v| v.trim_start_matches('v').to_string()).unwrap_or(w)
+/// What a report calls broken in a protocol, each version in one spelling: a
+/// report of an older AegisQ can have `TLSv1` for `TLSv1.0`.
+fn broken(weak: &[String]) -> BTreeSet<String> {
+    let one = |w: &String| {
+        let versions = weak_versions_of(w);
+        if versions.is_empty() {
+            return vec![w.trim().to_ascii_lowercase()];
+        }
+        versions.into_iter().map(str::to_string).collect()
     };
-    words.map(one).filter(|w| !w.is_empty()).collect()
+    weak.iter().flat_map(one).collect()
+}
+
+/// How strong algorithms are, by family: the digest of a signature is not the
+/// size of its key.
+#[derive(Default)]
+struct Strength {
+    /// The fewest bits of security.
+    bits: HashMap<Family, u16>,
+    /// The smallest modulus of RSA, DH and DSA, of which many have the same
+    /// bits, and the first number of a parameter set whose bits are not known.
+    size: HashMap<Family, u64>,
+}
+
+fn has_modulus(f: Family) -> bool {
+    matches!(f, Family::Rsa | Family::Dh | Family::Dsa)
+}
+
+impl Strength {
+    fn of<'a>(algorithms: impl IntoIterator<Item = &'a Algorithm>) -> Self {
+        let mut out = Self::default();
+        for a in algorithms {
+            // One strength for all curves: ECDH and ECDSA on P-256 are alike.
+            let family = match a.family {
+                Family::Ecdsa | Family::Ecdh | Family::EdDsa | Family::Xdh => Family::Ecdsa,
+                f => f,
+            };
+            if let Some(b) = a.classical_bits {
+                out.bits.entry(family).and_modify(|old| *old = b.min(*old)).or_insert(b);
+            }
+            let digits = a.parameter_set.as_deref().unwrap_or_default().trim_start_matches(|c: char| !c.is_ascii_digit());
+            let number = digits[..digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len())].parse::<u64>().ok();
+            // The 15 of `group15` is no modulus.
+            if let Some(n) = number.filter(|n| if has_modulus(family) { *n >= 256 } else { a.classical_bits.is_none() }) {
+                out.size.entry(family).and_modify(|old| *old = n.min(*old)).or_insert(n);
+            }
+        }
+        out
+    }
+
+    /// Whether something in `self` is less in `after`, or not there. `whole` is
+    /// asked for what `after` does not have.
+    fn falls(&self, after: &Self, whole: &Self) -> bool {
+        fn less<T: PartialOrd>(before: &T, after: Option<&T>) -> bool {
+            after.is_none_or(|a| a < before)
+        }
+        let has_bits = |f: &Family| after.bits.contains_key(f) || whole.bits.contains_key(f);
+        self.bits.iter().any(|(f, bits)| less(bits, after.bits.get(f).or(whole.bits.get(f))))
+            || self.size.iter().any(|(f, size)| {
+                // Of two curves the bits say which is weaker: 448 is not less
+                // than 25519.
+                let rated = self.bits.contains_key(f) && has_bits(f) && !has_modulus(*f);
+                !rated && less(size, after.size.get(f).or(whole.size.get(f)))
+            })
+    }
+}
+
+/// How strong an algorithm is with what stands beside its name, and how strong
+/// that is alone: `SHA-3` is read as SHA3-256, and SHA3-512 beside it counts.
+fn strength(a: &Algorithm) -> [Strength; 2] {
+    let found = recognised(a);
+    let mut fields = beside(a).map(|b| b.algorithms).unwrap_or_default();
+    // A curve also where the name with it says no more than without: `ECIES`.
+    let curve = |text: &Option<String>| text.as_deref().map(|t| ecdsa(Some(as_in_a_name(without_group(t))))).filter(|c| c.curve.is_some());
+    fields.extend([&a.parameter_set, &a.curve].into_iter().filter_map(curve));
+    [Strength::of([a].into_iter().chain(&found.by_name).chain(&found.by_oid).chain(&fields)), Strength::of(&fields)]
 }
 
 /// Whether `after`, at the same priority and status, is weaker than `before`
-/// in what a CBOM says beside the name: a smaller size, fewer bits of
-/// security, or a protocol version that is broken and was not there (GX-4,
-/// V8-4). In a native report these are part of the name, or of the evidence.
+/// in what a CBOM says beside the name: a smaller size, a curve or parameter
+/// set with fewer bits of security, one of these that is no longer given or
+/// understood, or a protocol version that is broken and was not there (GX-4,
+/// V8-4, X4-4). Curves with the same bits are alike here, and so are two modes
+/// at the same status: that is another content and not a worse one. In a native
+/// report these are part of the name, or of the evidence.
 /// A CBOM of an older AegisQ does not list what is broken in a protocol: then
 /// nothing is known of it, and what the later one lists is no change.
 fn weaker(before: &AssessedFinding, after: &AssessedFinding) -> bool {
-    let size = |a: &Algorithm| -> Option<u64> {
-        let digits = a.parameter_set.as_deref()?.trim().trim_start_matches(|c: char| !c.is_ascii_digit());
-        digits[..digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len())].parse().ok()
-    };
     fn less<T: PartialOrd>(after: Option<T>, before: Option<T>) -> bool {
-        after.zip(before).is_some_and(|(a, b)| a < b)
+        before.is_some_and(|b| after.is_none_or(|a| a < b))
     }
-    let algorithm = |b: &Option<Algorithm>, a: &Option<Algorithm>| match (b, a) {
-        (Some(b), Some(a)) => less(size(a), size(b)) || less(a.classical_bits, b.classical_bits),
-        _ => false,
+    let algorithm = |b: &Option<Algorithm>, a: &Option<Algorithm>| {
+        let (Some(b), Some(a)) = (b, a) else { return false };
+        let ([b, b_fields], [a, a_fields]) = (strength(b), strength(a));
+        b.falls(&a, &a) || b_fields.falls(&a_fields, &a)
     };
     let (b, a) = (&before.finding, &after.finding);
     algorithm(&b.algorithm, &a.algorithm)
@@ -695,8 +764,8 @@ fn weaker(before: &AssessedFinding, after: &AssessedFinding) -> bool {
                     || algorithm(&b.signature_algorithm, &a.signature_algorithm)
             }
             (AssetKind::Protocol(b), AssetKind::Protocol(a)) => {
-                let had = versions(&b.weak_versions);
-                !had.is_empty() && versions(&a.weak_versions).iter().any(|v| !had.contains(v))
+                let had = broken(&b.weak_versions);
+                !had.is_empty() && broken(&a.weak_versions).iter().any(|v| !had.contains(v))
             }
             _ => false,
         }

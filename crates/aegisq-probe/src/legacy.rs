@@ -45,9 +45,14 @@
 //! warning that the server does not know the server name (RFC 6066 §3), after
 //! which the handshake goes on.
 //!
+//! A server that takes neither TLS 1.2 nor 1.3 and shows one kind of key here
+//! is asked for the other kind, with the same ClientHello and only the suites
+//! of that kind ([`crate::tls::other_key`]).
+//!
 //! [`crate::tls12`] sends its own fixed ClientHello and reads the reply with
 //! the same code ([`Offer`]).
 
+use crate::tls12::Kind;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, TcpStream};
 use std::time::{Duration, Instant};
@@ -143,6 +148,13 @@ const EXTENSIONS: &[u8] = &[
 impl Version {
     pub(crate) fn offer(self) -> Offer {
         Offer { version: self.wire(), label: self.label(), random: RANDOM, suites: OFFERED_SUITES.into(), extensions: EXTENSIONS }
+    }
+
+    /// The same with only the suites that need a key of `kind`
+    /// ([`crate::tls::other_key`]).
+    pub(crate) fn offer_for(self, kind: Kind) -> Offer {
+        let suites = OFFERED_SUITES.iter().filter(|(_, n)| Kind::of_suite(n) == kind).copied().collect();
+        Offer { suites, ..self.offer() }
     }
 }
 

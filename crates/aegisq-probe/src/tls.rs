@@ -109,7 +109,8 @@ pub struct TlsObservation {
     pub presented: Vec<Presented>,
     /// Why a certificate that the server has, or may have, was not read.
     pub unread: Vec<String>,
-    /// The kinds of key the server was seen to use in TLS 1.2 and 1.3.
+    /// The kinds of key the server was seen to use in TLS 1.2 and 1.3, or, by
+    /// [`other_key`], in the older versions if it takes neither.
     pub kinds: Vec<Kind>,
     /// The server signed a TLS 1.3 handshake.
     pub tls13: bool,
@@ -542,27 +543,35 @@ pub fn probe(host: &str, connect: &mut dyn FnMut() -> io::Result<TcpStream>) -> 
     Ok(obs)
 }
 
-/// Ask for the certificate of the kind of key that no answer of TLS 1.2 and
-/// 1.3 in `obs` showed. At most two connections. It comes after everything
-/// else, so that it takes no time from the other checks.
-pub fn other_key(host: &str, connect: &mut dyn FnMut() -> io::Result<TcpStream>, obs: &mut TlsObservation) {
+/// Ask for the certificate of the kind of key that no answer in `obs` and `old`
+/// showed. At most two connections. It comes after everything else, so that it
+/// takes no time from the other checks. A server that took neither TLS 1.2 nor
+/// 1.3 is asked in the older versions that it took (U6A-1).
+pub fn other_key(
+    host: &str,
+    connect: &mut dyn FnMut() -> io::Result<TcpStream>,
+    obs: &mut TlsObservation,
+    old: &legacy::LegacyObservation,
+) {
+    let only_old = obs.kinds.is_empty();
+    if only_old {
+        obs.kinds.extend(old.accepted().map(|(_, cipher)| Kind::of_suite(cipher)));
+    }
     let missing = |obs: &TlsObservation| [Kind::Rsa, Kind::Ec].into_iter().find(|k| !obs.kinds.contains(k));
     let Some(kind) = missing(obs).filter(|k| obs.kinds.contains(&k.other())) else { return };
-    if matches!(obs.tls12, Some(Verdict::Accepted { .. })) {
-        let more = crate::tls12::check(host, Some(kind), connect);
-        let none = more.alert.is_some_and(crate::tls12::says_none);
-        match (more.verdict, more.chain) {
-            (_, Some(chain)) => {
-                obs.kinds.push(kind);
-                obs.read_in_the_clear("TLS 1.2", chain);
+    if only_old {
+        for (version, _) in old.accepted() {
+            let reply = legacy::ask(&version.offer_for(kind), host, connect);
+            if in_the_clear(kind, version.label(), reply, obs) {
                 return;
             }
-            (Verdict::Unknown(why), _) if !none => obs.unread.push(may_have(kind, "TLS 1.2", &why)),
-            (Verdict::Older(o), _) => {
-                obs.unread.push(may_have(kind, "TLS 1.2", &format!("the server chose {} instead", o.label())));
-            }
-            _ => {}
         }
+        return;
+    }
+    if matches!(obs.tls12, Some(Verdict::Accepted { .. }))
+        && in_the_clear(kind, "TLS 1.2", crate::tls12::check(host, Some(kind), connect), obs)
+    {
+        return;
     }
     if obs.tls13 {
         use aws_lc_rs::kx_group::*;
@@ -584,6 +593,28 @@ pub fn other_key(host: &str, connect: &mut dyn FnMut() -> io::Result<TcpStream>,
             obs.presented.sort_by_key(|p| p.unverified.is_some());
         }
     }
+}
+
+/// Take the certificate from the answer to a ClientHello that offers `kind`
+/// alone, in a `version` that the server took before. `false` when there is
+/// none; unless the answer says so, the server may have one.
+fn in_the_clear(kind: Kind, version: &str, reply: legacy::Reply, obs: &mut TlsObservation) -> bool {
+    if let Some(chain) = reply.chain {
+        obs.kinds.push(kind);
+        obs.read_in_the_clear(version, chain);
+        return true;
+    }
+    if !reply.alert.is_some_and(crate::tls12::says_none) {
+        let why = match reply.verdict {
+            // That it refuses a version it took before says nothing of its
+            // keys (U6A-2).
+            Verdict::Unknown(why) | Verdict::NotAccepted(why) => why,
+            Verdict::Older(o) => format!("the server chose {} instead", o.label()),
+            Verdict::Accepted { .. } => "it showed none".into(),
+        };
+        obs.unread.push(may_have(kind, version, &why));
+    }
+    false
 }
 
 fn may_have(kind: Kind, version: &str, why: &str) -> String {

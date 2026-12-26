@@ -111,7 +111,7 @@ fn coverage(targets: usize, gaps: &[Gap]) -> Coverage {
             "{targets} allow-listed endpoint(s), each at one address and as seen from this host. TLS: the probe's five \
              key-exchange groups, a PQ-capable client, TLS 1.2, for `tls` targets TLS 1.0 and 1.1, and the certificates \
              presented to them for the target's own name, with one more question for the kind of key (RSA, or ECDSA and EdDSA) that \
-             no answer in TLS 1.2 and 1.3 showed. SSH: the version banner and the algorithm lists. Not tested: \
+             no answer showed (in TLS 1.2 and 1.3, or in TLS 1.0 and 1.1 for a server that takes only these). SSH: the version banner and the algorithm lists. Not tested: \
              other groups (P-521, X448, ffdhe) and cipher suites, SSL 3.0, and TLS 1.0 and 1.1 after STARTTLS, and certificates \
              for other names or of further kinds."
         ),

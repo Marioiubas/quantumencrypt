@@ -1667,3 +1667,370 @@ fn key_material_named_a_private_key_is_one() {
     }
     assert_eq!(private_keys(&material("the public part of a private key", Some("public-key"))), 0);
 }
+
+// ---------------------------------------------------------------------------
+// The review of the tenth candidate (2026-12-26)
+
+/// A deny rule for `pattern`, and whether it fires on one of `components`.
+fn denied(pattern: &str, components: Value) -> bool {
+    let rule = format!(
+        "schema_version = 1\n[[rule]]\nid = \"d\"\ndescription = \"d\"\naction = \"deny\"\nseverity = \"high\"\nmatch.algorithm = [{pattern}]\n"
+    );
+    let e = rules::evaluate(&rule_set(&rule), &foreign(components).findings, rules::parse_date("2027-01-01").unwrap()).unwrap();
+    !e.entries.is_empty()
+}
+
+/// The states of `components` under a deny rule for everything and a waiver
+/// for the algorithms `waived`.
+fn under_waiver(waived: &str, components: Value) -> Vec<rules::State> {
+    let text = format!(
+        "schema_version = 1\n[[rule]]\nid = \"all\"\ndescription = \"d\"\naction = \"deny\"\nseverity = \"high\"\npaths = [\"**\"]\n\
+         [[rule]]\nid = \"w\"\ndescription = \"exempt\"\naction = \"waive\"\nmatch.algorithm = [{waived}]\n"
+    );
+    let e = rules::evaluate(&rule_set(&text), &foreign(components).findings, rules::parse_date("2027-01-01").unwrap()).unwrap();
+    e.entries.iter().map(|e| e.state).collect()
+}
+
+/// The algorithm `name` without a place, and a public key of it.
+fn key_of(name: &str, oid: Option<&str>, size: u32) -> Vec<Value> {
+    let m = json!({"type": "public-key", "algorithmRef": "alg", "size": size});
+    vec![
+        nowhere(asset("alg", name, json!({"assetType": "algorithm", "oid": oid}))),
+        asset("k", "server key", json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": m})),
+    ]
+}
+
+fn change_of(before: Value, after: Value) -> Change {
+    let d = diff::diff(&foreign(before), &foreign(after), true);
+    let worst = d.entries.iter().map(|e| e.change).find(|c| matches!(c, Change::New | Change::Worsened));
+    worst.unwrap_or_else(|| d.entries[0].change)
+}
+
+const RSA_NAMES: [&str; 17] = [
+    "RSA",
+    "rsaEncryption",
+    "RSAES-OAEP",
+    "RSASSA-PSS",
+    "RSA-PSS",
+    "RSASSA-PKCS1-v1_5",
+    "SHA256withRSA",
+    "sha256WithRSAEncryption",
+    "rsa-sha2-256",
+    "RSA-PKCS1-1.5",
+    "RSA-OAEP-256",
+    "RSA1_5",
+    "RSA-KEM",
+    "CKM_RSA_PKCS",
+    "RSA key pair",
+    "RS256",
+    "PKCS1",
+];
+
+/// U89A-1, X4-3: a rule on the name, a waiver and `diff` see the size of a
+/// key, whatever its algorithm is called.
+#[test]
+fn the_size_of_a_key_is_seen_under_every_name() {
+    let rsa_oid = Some("1.2.840.113549.1.1.1");
+    for (name, oid) in RSA_NAMES.map(|n| (n, None)).into_iter().chain([("X", rsa_oid), ("X", Some("1.2.840.113549.1.1.11"))]) {
+        let key = |size| key_of(name, oid, size);
+        for size in [1024, 768, 1023] {
+            assert!(denied(&format!("\"RSA-{size}\""), json!(key(size))), "{name} {size}");
+        }
+        assert!(!denied("\"RSA-1024\"", json!(key(2048))), "{name}");
+        // In a certificate and in a protocol.
+        for user in [
+            asset("c", "c", json!({"assetType": "certificate", "certificateProperties": {"subjectPublicKeyRef": "k"}})),
+            asset("p", "p", json!({"assetType": "protocol", "protocolProperties": {"type": "tls", "cryptoRefArray": ["k"]}})),
+        ] {
+            let mut all = key(1024).into_iter().map(nowhere).collect::<Vec<_>>();
+            all.push(user);
+            assert!(denied("\"RSA-1024\"", json!(all)), "{name} {all:?}");
+        }
+        assert!(under_waiver(&format!("\"{name}\""), json!(key(1024))).contains(&rules::State::Violation), "{name}");
+        for (more, less) in [(4096, 2048), (3072, 3071), (2048, 1024)] {
+            assert!(matches!(change_of(json!(key(more)), json!(key(less))), Change::New | Change::Worsened), "{name} {more} {less}");
+            assert!(!matches!(change_of(json!(key(more)), json!(key(more))), Change::New | Change::Worsened), "{name} {more}");
+        }
+    }
+    let nist = RuleSet::from_bytes(&std::fs::read(repo().join("examples/policies/nist-ir-8547.toml")).unwrap()).unwrap();
+    let weak_dsa = |c: Value| {
+        let e = rules::evaluate(&nist, &foreign(c).findings, rules::parse_date("2027-01-01").unwrap()).unwrap();
+        e.entries.iter().any(|e| &*e.rule_id == "nist-sp800-131a-weak-dsa-key")
+    };
+    for name in ["DSA", "dsaEncryption", "id-dsa", "SHA256withDSA", "DSS", "ssh-dss", "dsa-with-sha256"] {
+        assert!(weak_dsa(json!(key_of(name, None, 1024))), "{name}");
+        assert!(!weak_dsa(json!(key_of(name, None, 3072))), "{name}");
+        assert!(weak_dsa(json!([with_fields("a", name, Some("1024"), None, None)])), "{name}");
+    }
+    // An elliptic curve is not guessed, and its size is said once.
+    for (name, size, pattern, want) in [
+        ("ECDSA", 192, "\"ECDSA-192\"", true),
+        ("EC", 160, "\"ECDSA-160\"", true),
+        ("SHA256withECDSA", 192, "\"ECDSA-192\"", true),
+        ("ECDSA-P521", 224, "\"ECDSA-224\"", true),
+        ("ECDSA-P256", 256, "\"ECDSA-256\"", false),
+        ("ECDSA-P521", 521, "\"ECDSA-521\"", false),
+        ("Ed25519", 255, "\"EdDSA*\"", false),
+        ("Ed25519", 256, "\"EdDSA*\"", false),
+        ("X25519", 253, "\"XDH*\"", false),
+        ("Ed448", 456, "\"EdDSA*\"", false),
+    ] {
+        assert_eq!(denied(pattern, json!(key_of(name, None, size))), want, "{name} {size}");
+        // A waiver for the name alone holds where the size says nothing more.
+        assert_eq!(
+            under_waiver(&format!("\"{name}\""), json!(key_of(name, None, size))).contains(&rules::State::Violation),
+            want,
+            "{name} {size}"
+        );
+    }
+    for (name, more, less) in
+        [("ECDSA", 521, 256), ("ECDSA", 521, 224), ("EC", 384, 256), ("ECDSA-P521", 521, 256), ("RSA-4096", 4096, 2048), ("DH", 4096, 2048)]
+    {
+        let of = |size| json!(key_of(name, None, size));
+        assert!(matches!(change_of(of(more), of(less)), Change::New | Change::Worsened), "{name} {more} {less}");
+    }
+}
+
+/// X4-2: a number beside RSA is its size, also below 1024 and where it is no
+/// usual one.
+#[test]
+fn every_size_beside_rsa_counts() {
+    for name in RSA_NAMES {
+        for size in ["256", "512", "768", "1000", "1023", "1024", "2047", "1023 bits"] {
+            let c = with_fields("a", name, Some(size), None, None);
+            // `RSA-OAEP-256`, `rsa-sha2-256` and `RS256` say the 256 themselves.
+            let digest = size == "256" && name.contains("256");
+            let status = foreign(json!([c.clone()])).findings[0].assessment.status;
+            assert_eq!(status == QuantumStatus::ClassicallyBroken, !digest, "{name} {size}: {status:?}");
+            let number = size.trim_end_matches(" bits");
+            assert_eq!(denied(&format!("\"RSA-{number}\""), json!([c])), !digest, "{name} {size}");
+        }
+        for size in ["2048", "3000", "16384"] {
+            let c = with_fields("a", name, Some(size), None, None);
+            assert_eq!(foreign(json!([c])).findings[0].assessment.status, QuantumStatus::QuantumVulnerable, "{name} {size}");
+        }
+    }
+}
+
+/// X4-5: what stands beside an algorithm that only its OID names, and a
+/// curve that is given by its OID.
+#[test]
+fn the_fields_belong_to_what_the_oid_names() {
+    let with = |name: &str, oid: Option<&str>, set: Option<&str>, curve: Option<&str>| {
+        let mut c = with_fields("a", name, set, curve, None);
+        if let Some(oid) = oid {
+            c["cryptoProperties"]["oid"] = json!(oid);
+        }
+        c
+    };
+    for (c, pattern) in [
+        (with("X", Some("1.2.840.113549.1.1.1"), Some("1024"), None), "\"RSA-1024\""),
+        (with("X", Some("1.2.840.113549.1.1.11"), Some("768"), None), "\"RSA-768\""),
+        (with("key-1024", Some("1.2.840.113549.1.1.1"), Some("1024"), None), "\"RSA-1024\""),
+        (with("X", Some("1.2.840.113549.1.3.1"), Some("1024"), None), "\"FFDH-1024\""),
+        (with("X", Some("1.2.840.10045.2.1"), None, Some("P-192")), "\"ECD*-P192\""),
+        (with("ECDSA", None, None, Some("1.2.840.10045.3.1.1")), "\"ECDSA-P192\""),
+        (with("ECDSA", None, Some("1.2.840.10045.3.1.1"), None), "\"ECDSA-P192\""),
+        (with("ECDSA", None, Some("160"), None), "\"ECDSA-160\""),
+        (with("EC", None, Some("160"), None), "\"ECDSA-160\""),
+        (with("ECDH", None, Some("192"), None), "\"ECDH-192\""),
+        (with("ElGamal", None, Some("1024"), None), "\"FFDH-1024\""),
+        (with("DH group", None, Some("1024"), None), "\"FFDH-1024\""),
+    ] {
+        assert_eq!(foreign(json!([c.clone()])).findings[0].assessment.status, QuantumStatus::ClassicallyBroken, "{c}");
+        assert!(denied(pattern, json!([c.clone()])), "{pattern} {c}");
+    }
+    // A size that is good stays what it was.
+    for c in [with("X", Some("1.2.840.113549.1.1.1"), Some("2048"), None), with("ECDSA", None, Some("256"), None)] {
+        assert_eq!(foreign(json!([c.clone()])).findings[0].assessment.status, QuantumStatus::QuantumVulnerable, "{c}");
+    }
+    // Also where nothing says what the algorithm is.
+    for oid in [Some("1.2.840.113549.1.1.1"), None] {
+        let opaque = |size| json!(key_of("X", oid, size));
+        assert_eq!(change_of(opaque(4096), opaque(1024)), Change::Worsened, "{oid:?}");
+        assert_ne!(change_of(opaque(1024), opaque(4096)), Change::Worsened, "{oid:?}");
+    }
+    assert_eq!(under_waiver("\"X\", \"X-4096\"", json!(key_of("X", None, 4096))), [rules::State::Waived]);
+}
+
+/// U9B-1, U9B-2, U9B-3: a waiver covers what it names and nothing else.
+#[test]
+fn a_waiver_covers_no_algorithm_that_it_does_not_name() {
+    let with = |name: &str, family_oid: Option<&str>, set: Option<&str>, curve: Option<&str>, mode: Option<&str>| {
+        let mut c = with_fields("a", name, set, curve, mode);
+        if let Some(oid) = family_oid {
+            c["cryptoProperties"]["oid"] = json!(oid);
+        }
+        c
+    };
+    let spaces = format!("2048{}1024", " ".repeat(70));
+    let long = "2048 bits (current keys); legacy keys on the old gateway are still 1024 bits";
+    let name = format!("RSA {}", "key ".repeat(100));
+    for (waived, c) in [
+        // The OID names something else, or the name nothing.
+        ("\"SHA-256\"", with("digest", Some("1.2.840.113549.2.5"), Some("SHA-256"), None, None)),
+        ("\"SHA-256\"", with("SHA-2", Some("1.2.840.113549.2.5"), Some("SHA-256"), None, None)),
+        ("\"AES-256\"", with("Key wrap", Some("1.2.840.113549.1.9.16.3.6"), Some("AES-256"), None, None)),
+        ("\"AES-256\"", with("AES", Some("1.2.840.113549.1.9.16.3.6"), Some("256"), None, None)),
+        ("\"ECDH-P256\"", with("Corp-Alg", Some("1.2.840.113549.3.4"), None, Some("P-256"), None)),
+        ("\"ECDSA-P256\"", with("ECDSA", Some("1.2.840.113549.3.4"), None, Some("P-256"), None)),
+        ("\"SHA-256\"", with("AES", None, Some("SHA-256"), None, None)),
+        // Only the start of the field is read.
+        ("\"RSA-2048\"", with("RSA", None, Some(long), None, None)),
+        ("\"RSA-2048\"", with("RSA", None, Some(&spaces), None, None)),
+        ("\"RSA-2048\"", with(&name, None, Some("2048"), None, None)),
+        // More than one value.
+        ("\"RSA-2048\"", with("RSA", None, Some("2048,4096"), None, None)),
+        ("\"RSA-2048\"", with("RSA", None, Some("2048 (old: 1536)"), None, None)),
+        ("\"RSA-2048\"", with("RSA", None, Some(">=2048"), None, None)),
+        ("\"RSA-2048\"", with("RSA", None, Some("2048\u{3000}1024"), None, None)),
+        ("\"ECDSA-P256\"", with("ECDSA", None, None, Some("P-256 and P-384"), None)),
+        ("\"ECDSA-P256\"", with("ECDSA", None, None, Some("P-192/P-256"), None)),
+        ("\"ECDSA-P256\"", with("ECDSA", None, None, Some("P-256/P-192"), None)),
+        ("\"ECDSA-P256\"", with("ECDSA", None, None, Some("nist/P-192/P-256"), None)),
+        ("\"ECDSA-P192\"", with("ECDSA", None, None, Some("P-192/P-256"), None)),
+        ("\"AES-128\"", with("AES", None, Some("128,256"), None, None)),
+        ("\"AES-256\"", with("AES", None, Some("128,256"), None, None)),
+        ("\"AES-128-GCM\"", with("AES", None, Some("128"), None, Some("gcm,cbc"))),
+        ("\"AES-128-CBC\"", with("AES", None, Some("128"), None, Some("gcm,cbc"))),
+        ("\"AES-128-GCM\"", with("AES", None, Some("128"), None, Some("gcm-cbc"))),
+        ("\"ML-KEM-768\"", with("ML-KEM", None, Some("768, 512"), None, None)),
+    ] {
+        assert_eq!(under_waiver(waived, json!([c.clone()])), [rules::State::Violation], "{waived} {c}");
+    }
+    for (waived, c) in [
+        ("\"RSA-2048\"", with("RSA", Some("1.2.840.113549.1.1.1"), Some("2048"), None, None)),
+        ("\"RSA-2048\"", with("RSA", None, Some("2048 bits"), None, None)),
+        ("\"rsaEncryption\", \"RSA-2048\"", with("rsaEncryption", None, Some("2048"), None, None)),
+        ("\"RSA-3000\"", with("RSA", None, Some("3000"), None, None)),
+        ("\"AES-256-GCM\"", with("AES", Some("2.16.840.1.101.3.4.1.46"), Some("256"), None, Some("gcm"))),
+        ("\"ECDSA-P256\"", with("ECDSA", Some("1.2.840.10045.2.1"), None, Some("secp256r1"), None)),
+        ("\"ECDSA-P256\"", with("ECDSA", None, None, Some("NIST P-256"), None)),
+        ("\"ECDSA-P256\"", with("ECDSA", None, None, Some("secg/secp256r1"), None)),
+        ("\"ECDSA-P256\"", with("ECDSA", None, None, Some("1.2.840.10045.3.1.7"), None)),
+        ("\"ECDH-P256\", \"EC\"", with("ECDH", Some("1.2.840.10045.2.1"), None, Some("P-256"), None)),
+        ("\"X25519\"", with("ECDH", None, None, Some("X25519"), None)),
+        ("\"FFDH-2048\"", with("FFDH", None, Some("group14"), None, None)),
+        ("\"FFDH-3072\"", with("FFDH", None, Some("ffdhe3072"), None, None)),
+        ("\"SLH-DSA-SHA2-128s\"", with("SLH-DSA", None, Some("SHA2-128s"), None, None)),
+        ("\"ML-DSA-65\"", with("ML-DSA", None, Some("ML-DSA-65"), None, None)),
+    ] {
+        assert_eq!(under_waiver(waived, json!([c.clone()])), [rules::State::Waived], "{waived} {c}");
+    }
+}
+
+/// X4-4, U89A-3: what is weaker is so by its strength, whichever field says
+/// it and however.
+#[test]
+fn a_weaker_value_beside_the_name_is_worse_by_its_strength() {
+    let one = |name: &str, set: Option<&str>, curve: Option<&str>| json!([with_fields("a", name, set, curve, None)]);
+    // Curves from the strongest to the weakest that is not broken; those of a
+    // row are alike.
+    let rows: [&[&str]; 4] = [
+        &["P-521", "secp521r1", "brainpoolP512r1", "1.3.132.0.35", "sect571r1"],
+        &["P-384", "nist/P-384", "secp384r1", "brainpoolP384r1"],
+        &["P-256", "secg/secp256k1", "prime256v1", "brainpoolP256r1", "1.2.840.10045.3.1.7"],
+        &["P-224", "brainpoolP224r1", "secp224k1"],
+    ];
+    for name in ["ECDSA", "EC", "ECDH", "SHA256withECDSA", "ECIES", "ECMQV"] {
+        for (i, before) in rows.iter().enumerate() {
+            for (j, after) in rows.iter().enumerate() {
+                for (b, a) in before.iter().flat_map(|b| after.iter().map(move |a| (*b, *a))) {
+                    let by_curve = change_of(one(name, None, Some(b)), one(name, None, Some(a)));
+                    assert_eq!(by_curve == Change::Worsened, j > i, "{name} {b} {a}: {by_curve:?}");
+                    let by_set = change_of(one(name, Some(b), None), one(name, Some(a), None));
+                    assert_eq!(by_set == Change::Worsened, j > i, "{name} {b} {a} as parameter set: {by_set:?}");
+                }
+            }
+        }
+        // Not given or not understood any more.
+        assert_eq!(change_of(one(name, None, Some("P-256")), one(name, None, None)), Change::Worsened, "{name}");
+        assert_eq!(change_of(one(name, None, Some("P-256")), one(name, None, Some("our-own"))), Change::Worsened, "{name}");
+        assert_eq!(change_of(one(name, None, None), one(name, None, Some("P-256"))), Change::Unchanged, "{name}");
+    }
+    for (name, ordered) in [
+        ("SLH-DSA", &["SHA2-256s", "SHA2-192s", "SHA2-128s"][..]),
+        ("SLH-DSA", &["SLH-DSA-SHAKE-256f", "SLH-DSA-SHA2-192f", "SLH-DSA-SHAKE-128f"]),
+        ("ML-KEM", &["ML-KEM-1024", "768", "ML-KEM-512"]),
+        ("ML-DSA", &["ML-DSA-87", "ML-DSA-65", "44"]),
+        ("SHA-2", &["SHA2-512", "SHA2-384", "SHA2-256", "SHA2-224"]),
+        ("SHA-2", &["512", "384", "256"]),
+        ("SHA-3", &["SHA3-512", "SHA3-256"]),
+        ("AES", &["AES-256", "192", "128"]),
+        ("RSA", &["15360", "8192", "4096", "3072", "3000", "2048", "1024", "768"]),
+        ("rsaEncryption", &["15360", "4096", "3072", "3000", "2048", "1024", "768"]),
+        ("DH", &["4096", "group15", "2048"]),
+        ("ECDSA", &["521", "384", "256", "224"]),
+    ] {
+        for (i, before) in ordered.iter().enumerate() {
+            for (j, after) in ordered.iter().enumerate() {
+                let c = change_of(one(name, Some(before), None), one(name, Some(after), None));
+                assert_eq!(c == Change::Worsened, j > i, "{name} {before} {after}: {c:?}");
+            }
+            let gone = change_of(one(name, Some(before), None), one(name, None, None));
+            // AES-128 and SHA-224 have a reduced margin and `AES` is unknown.
+            assert!(
+                gone == Change::Worsened || *before == "768" || *before == "1024" || gone == Change::Improved,
+                "{name} {before}: {gone:?}"
+            );
+        }
+    }
+    // The key and the signature of a certificate.
+    let certificate = |field: &str, curve: &str| {
+        json!([
+            nowhere(with_fields("alg", "ECDSA", None, Some(curve), None)),
+            nowhere(with_fields("other", "ECDSA", None, Some("P-521"), None)),
+            asset(
+                "c",
+                "c",
+                json!({"assetType": "certificate", "certificateProperties": {
+                "signatureAlgorithmRef": if field == "signature" { "alg" } else { "other" },
+                "subjectPublicKeyRef": if field == "signature" { "other" } else { "alg" }}})
+            )
+        ])
+    };
+    for field in ["signature", "key"] {
+        assert_eq!(change_of(certificate(field, "P-384"), certificate(field, "P-256")), Change::Worsened, "{field}");
+        assert_eq!(change_of(certificate(field, "P-256"), certificate(field, "P-384")), Change::Unchanged, "{field}");
+    }
+}
+
+/// U89A-2: only a broken version that was not there is a worse one, however
+/// the versions are written.
+#[test]
+fn a_protocol_is_worse_only_by_a_broken_version() {
+    let tls = |v: &str| json!([asset("p", "p", json!({"assetType": "protocol", "protocolProperties": {"type": "tls", "version": v}}))]);
+    for (before, after) in [
+        ("1.0, 1.1", "1.0, 1.1, 1.3"),
+        ("1.0, 1.1, 1.2", "1.1, 1.2, 1.3"),
+        ("TLSv1", "TLSv1.0"),
+        ("TLSv1.0", "TLSv1"),
+        ("1.0, 1.1", "1.0-1.1"),
+        ("1.0-1.2", "1.0, 1.1, 1.2"),
+        ("1.0 \u{2013} TLS 1.2", "TLSv1.1, TLSv1_2"),
+        ("TLSv1.0 to TLSv1.2", "TLSv1.1"),
+        ("SSLv3, 1.0", "SSL 3.0"),
+        ("SSLv3-TLSv1.2", "1.1"),
+        ("1.1", "tls 1.1 and 1.2"),
+    ] {
+        assert_eq!(change_of(tls(before), tls(after)), Change::Unchanged, "{before} | {after}");
+    }
+    for (before, after) in [
+        ("1.0", "SSLv3, 1.0"),
+        ("1.1", "1.0, 1.1"),
+        ("1.1", "1.0-1.1"),
+        ("1.0, 1.2", "1.0-1.2"),
+        ("1.2, TLS-1.1", "1.0, 1.1, 1.2"),
+        ("TLSv1", "TLSv1, SSLv2"),
+        ("1.2, 1.3", "1.1, 1.2, 1.3"),
+    ] {
+        assert_eq!(change_of(tls(before), tls(after)), Change::Worsened, "{before} | {after}");
+    }
+    let weak = |v: &str| match &foreign(tls(v)).findings[0].finding.asset {
+        AssetKind::Protocol(p) => p.weak_versions.clone(),
+        _ => unreachable!(),
+    };
+    assert_eq!(weak("1.0, 1.1, 1.3"), ["TLSv1.0", "TLSv1.1"]);
+    assert_eq!(weak("SSL, 1.2"), ["SSL"]);
+    assert!(weak("1.2-1.3").is_empty());
+}

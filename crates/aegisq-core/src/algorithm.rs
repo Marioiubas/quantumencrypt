@@ -7,7 +7,7 @@
 mod names;
 
 use names::canonical_curve;
-pub use names::{curve_oids, identify_all, identify_suite, tls_group_list, GroupList};
+pub use names::{curve_alone, curve_oids, identify_all, identify_suite, tls_group_list, GroupList};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -1452,6 +1452,58 @@ mod tests {
         }
     }
 
+    /// X4-2: a number that is no digest's is the size of the key, also with
+    /// other words before it.
+    #[test]
+    fn an_unusual_size_behind_the_name_of_rsa_counts() {
+        for (n, want) in [
+            ("rsaEncryption-768", "RSA-768"),
+            ("rsaEncryption 1023", "RSA-1023"),
+            ("RSA-PSS-768", "RSA-768"),
+            ("RSA-KEM-896", "RSA-896"),
+            ("RSASSA-PKCS1-v1_5-1000", "RSA-1000"),
+            ("RSAES-OAEP-2047", "RSA-2047"),
+            ("dhKeyAgreement-key-1000", "FFDH-1000"),
+        ] {
+            let found = identify_all(n);
+            let got: Vec<_> = found.iter().map(|a| (a.name.as_str(), a.status)).collect();
+            assert_eq!(got, [(want, QuantumStatus::ClassicallyBroken)], "{n}");
+        }
+        // A digest, the size of something else, and a year.
+        for n in ["RSA-OAEP-512", "RSA-PSS-SHA-512", "RSA-PSS-SHA512-MGF1", "rsa-signing-key-2023"] {
+            assert_eq!(names(n), ["RSA"], "{n}");
+        }
+        let long = |n: usize| format!("rsa {}", "key 1 bit 768 pss ".repeat(n));
+        crate::growth::assert_linear("numbers behind RSA", 5_000, long, |s| drop(identify_all(s)));
+        let none = |n: usize| format!("key {}", "key 1 pss ".repeat(n) + &"768 1 ".repeat(n));
+        crate::growth::assert_linear("numbers without RSA", 5_000, none, |s| drop(identify_all(s)));
+    }
+
+    #[test]
+    fn a_curve_alone_is_one_curve() {
+        for (text, want) in [
+            ("P-256", Some("P256")),
+            ("NIST P-256", Some("P256")),
+            (" secp256r1 ", Some("P256")),
+            ("prime256v1", Some("P256")),
+            ("1.2.840.10045.3.1.1", Some("P192")),
+            ("brainpoolP256r1", Some("brainpoolP256r1")),
+            ("P-256 and P-384", None),
+            ("P-256, P-256", None),
+            ("P-192/P-256", None),
+            ("P-256-P-384", None),
+            ("P-256@P-192", None),
+            ("P-256 old", None),
+            ("P-256 1024", None),
+            ("P-256\u{a0}\u{e9}", None),
+            ("", None),
+            ("nist", None),
+            ("ECDSA", None),
+        ] {
+            assert_eq!(curve_alone(text), want, "{text}");
+        }
+    }
+
     /// V4-6: FIPS 204 section 5.4 and FIPS 205 section 10.2.
     #[test]
     fn a_digest_shorter_than_the_parameter_set_is_not_safe() {
@@ -1464,6 +1516,16 @@ mod tests {
             "HashML-DSA-87-with-SHAKE128",
             "HashSLH-DSA-SHA2-256s-with-SHA256",
             "ML-DSA-87-SHA256",
+            // CA-2: the digest before the name, however it is written.
+            "SHA2-256-with-HashSLH-DSA-SHA2-256s",
+            "SHA-256-HashSLH-DSA-SHA2-256s",
+            "SHA256withHashSLH-DSA-SHA2-256s",
+            "SHAKE-128-HashSLH-DSA-SHAKE-256s",
+            "SHAKE128-HashSLH-DSA-SHAKE-256s",
+            "SHAKE-128-SLH-DSA-SHAKE-256f",
+            "SHAKE128-SLH-DSA-SHAKE-256f",
+            "SHAKE128-SPHINCS+-SHAKE-256f",
+            "SHAKE_128_with_HASH_SLH_DSA_SHAKE_192s",
         ] {
             let found = identify_all(n);
             assert!(!found.is_empty() && found.iter().all(|a| !a.status.is_pq_safe()), "{n}: {found:?}");
@@ -1478,6 +1540,8 @@ mod tests {
             "id-hash-slh-dsa-sha2-128s-with-sha256",
             "id-hash-slh-dsa-shake-128f-with-shake128",
             "id-hash-slh-dsa-shake-192s-with-shake256",
+            "SHAKE-256-HashSLH-DSA-SHAKE-256s",
+            "SHA2-512-with-HashSLH-DSA-SHA2-256s",
         ] {
             let found = identify_all(n);
             assert!(!found.is_empty() && found.iter().all(|a| a.status.is_pq_safe()), "{n}: {found:?}");
