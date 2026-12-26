@@ -4566,9 +4566,14 @@ impl<'a> Reader<'a> {
                             typed = after_type(b, i).map(|eq| (eq, named));
                             // What is in the brackets of a type ends nothing:
                             // `PASSWORD: [u8; 10] = `.
-                            // Nor does the size of an array of C: `password[] = {"x"}`.
+                            // Nor does the size of an array of C: `password[] = {"x"}`,
+                            // which is no object: `passwords[i] = { type: "x" }`.
                             let array = |eq: usize| {
-                                b[i..eq].contains(&b'[') && b[eq + 1..].iter().take(64).find(|c| !c.is_ascii_whitespace()) == Some(&b'{')
+                                let near = |at: usize| at + b[at..].iter().take(64).take_while(|c| c.is_ascii_whitespace()).count();
+                                let open = near(eq + 1);
+                                let first = near((open + 1).min(b.len()));
+                                let object = b.get(first).is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, b'.' | b'_'));
+                                b[i..eq].contains(&b'[') && b.get(open) == Some(&b'{') && (!object || literal_at(b, first).is_some())
                             };
                             if let Some((eq, _)) = typed.filter(|t| b[i..t.0].iter().any(|c| matches!(c, b';' | b',' | b'(')) || array(t.0))
                             {

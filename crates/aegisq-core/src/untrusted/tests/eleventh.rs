@@ -250,6 +250,7 @@ fn other_forms_with_a_secret_name_are_read() {
         "f\"UID=sa;PWD={read(x)};DES\"",
         "rust!(out, \"type Token = {t};\", t = x);",
         "uint8_t kSeed[SEED_LEN] = {0};",
+        "x.credentials[i] = { ...c, type: c.type || 'public-key', h: 'md5' };",
         "<property name=\"key\">value</property>",
     ]);
 }
@@ -335,6 +336,7 @@ fn literals_in_literals_are_read_in_linear_time() {
         "mysqli_connect(\"a\", ",
         "PASSWORD=a,",
     ] {
-        crate::growth::assert_linear(&format!("{unit:?}"), 16 << 10, |n| unit.repeat(n / unit.len()), run);
+        // Long enough that a busy machine slows both sizes alike.
+        crate::growth::assert_linear(&format!("{unit:?}"), 64 << 10, |n| unit.repeat(n / unit.len()), run);
     }
 }
