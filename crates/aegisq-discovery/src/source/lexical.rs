@@ -1127,13 +1127,9 @@ fn quoted(lang: Lang, b: &[u8], comments: bool, turn: &mut dyn FnMut(usize, bool
             }
             _ if comments && slashes(lang) && b[i..].starts_with(b"/*") => {
                 turn(i + 1, true);
-                match find(b, i + 2, b.len(), b"*/") {
-                    Some(end) => {
-                        turn(end + 2, false);
-                        i = end + 1;
-                    }
-                    None => return None,
-                }
+                let end = find(b, i + 2, b.len(), b"*/")?;
+                turn(end + 2, false);
+                i = end + 1;
             }
             // A lifetime or a label, not a character.
             _ if c == b'\'' && lang == Lang::Rust && b.get(i + 1) != Some(&b'\\') && b.get(i + 2) != Some(&b'\'') => {}
