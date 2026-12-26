@@ -306,6 +306,10 @@ fn a_broken_version_or_suite_more_is_worse() {
             );
         }
     }
+    // What comes after many others is seen too.
+    let many: Vec<String> = (0..100).map(|n| format!("RSA-{}", 512 + n)).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).chain([WEAK_SUITES[0]]).collect();
+    pairs.add("the last of many".into(), Want::Worse, |r| protocol(r, "1.2", &many[..100]), |r| protocol(r, "1.2", &many));
     pairs.check();
 }
 

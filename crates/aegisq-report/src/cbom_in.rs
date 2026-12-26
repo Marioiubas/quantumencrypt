@@ -1087,8 +1087,9 @@ fn versions_in(name: &str) -> Vec<(&'static str, String)> {
     out
 }
 
-/// The most entries kept of what is broken in one protocol.
-const MAX_WEAK: usize = 16;
+/// The most entries kept of what is broken in one protocol. One that is not
+/// kept is not seen by `diff`, so this is far above what a server offers.
+const MAX_WEAK: usize = 256;
 
 /// What a protocol offers, gathered from everything it refers to.
 #[derive(Default)]
@@ -1104,7 +1105,7 @@ struct Offer {
 
 impl Offer {
     fn weak(&mut self, what: String) {
-        if !self.weak.contains(&what) && self.weak.len() < MAX_WEAK {
+        if self.weak.len() < MAX_WEAK && !self.weak.contains(&what) {
             self.weak.push(what);
         }
     }
@@ -1123,7 +1124,7 @@ impl Offer {
         self.unclear |= a.status == QuantumStatus::Unknown;
         self.pq |= a.status.is_pq_safe() && matches!(a.family, Family::HybridKem | Family::MlKem);
         self.classical |= a.is_shor_breakable();
-        if a.status == QuantumStatus::ClassicallyBroken && self.weak.len() < MAX_WEAK {
+        if a.status == QuantumStatus::ClassicallyBroken {
             self.weak(a.name.clone());
         }
     }
