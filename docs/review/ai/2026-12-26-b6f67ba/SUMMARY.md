@@ -5,7 +5,7 @@
 - **Reviewed:** commit `b6f67ba5c9fd334a2ae8ecd2bd54f8048f95ecba0fc63c7e7805d7f59d277698`, implementation digest `9ff79dff1d06cc159d79eb8b63c7d9e5581eb05edd569bb10886e7af96f5aa37`, 212 files. The lead checked the digest, the hash of every gated file, and that the packages in `b2c5c95` change no product code.
 - **Result:** of 59 gated paths, **9 are approved now**, **45 were approved earlier and are unchanged**, and **5 have changes requested**. No path is "not reviewed", but the 45 were not read again.
 - **No finding of high severity.** Six of medium severity need a change of code. Two of them are, wholly or in one form, faults that this candidate brought.
-- **One of the 5 had an approval:** `policy/src/beside.rs`. Both faults are in the version of the last review too, which overlooked them. The entry it proposed should not be recorded.
+- **Two of the 5 were approved in the last review:** `policy/src/beside.rs` and `vendor/hcl-edit/src/parser/nesting.rs`. Both have changed since, but XP-2, XP-3 and KX-1 are in the versions of the last review too, which overlooked them. The entries it proposed for the two should not be recorded.
 - **Proposed ledger entries** for the 9: [ledger-entries.toml](ledger-entries.toml). Only the owner records them.
 - **Better than the last candidate:** of the 40 old findings that were on list A or that the author claims, 28 are closed, 10 are closed in part, one answer is accepted, and for one the lead could not show a difference. Both faults of high severity are gone. Masking hides far more, and in several hundred thousand altered files nothing panicked.
 

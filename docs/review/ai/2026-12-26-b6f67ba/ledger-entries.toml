@@ -3,8 +3,9 @@
 # holds for the exact SHA-256. Paths with changes requested have no entry.
 # The 45 unchanged paths that were approved earlier have theirs in the ledger
 # or in the ledger-entries.toml of the earlier reviews; they are not repeated.
-# WITHDRAWN: the entry that ../2026-12-26-7691e3b/ledger-entries.toml proposes
-# for crates/aegisq-policy/src/beside.rs (XP-2, XP-3, medium, also in that version).
+# WITHDRAWN: the entries that ../2026-12-26-7691e3b/ledger-entries.toml proposes
+# for crates/aegisq-policy/src/beside.rs (XP-2, XP-3, medium) and
+# vendor/hcl-edit/src/parser/nesting.rs (KX-1, medium), also in those versions.
 
 [[review]]
 path = "crates/aegisq-discovery/src/ast/csharp.rs"
