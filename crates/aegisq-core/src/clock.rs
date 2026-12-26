@@ -119,7 +119,7 @@ mod tests {
 
     #[test]
     fn a_panic_is_not_taken_for_the_clock() {
-        assert!(!limited(LONG, || resume_unwind(Box::new("on purpose"))).map(|()| ()).unwrap_err().is::<TimeUp>());
+        assert!(!limited::<()>(LONG, || resume_unwind(Box::new("on purpose"))).unwrap_err().is::<TimeUp>());
         assert!(END.get().is_none());
     }
 }
