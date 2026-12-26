@@ -721,6 +721,11 @@ fn algorithm_of(c: &Component) -> Algorithm {
     );
 
     let bits = props.and_then(|p| p.classical_bits).and_then(|b| u16::try_from(b).ok());
+    // A level is a claim of the CBOM's, so it stays only on what is safe.
+    let level = props
+        .filter(|_| status.is_pq_safe() || status == QuantumStatus::ReducedMargin)
+        .and_then(|p| p.nist_level)
+        .and_then(|l| u8::try_from(l).ok());
     let id = name.to_ascii_lowercase();
     if let Some(exact) = candidates().find(|a| a.id() == id && a.status == status) {
         // Its own OID and parameters, but for what it says of them itself:
@@ -736,6 +741,12 @@ fn algorithm_of(c: &Component) -> Algorithm {
             classical_bits: match exact.family {
                 Family::Rsa | Family::Dh | Family::Dsa => exact.classical_bits.or(bits),
                 _ => exact.classical_bits.into_iter().chain(bits).min(),
+            },
+            // The same holds for a level (PB-2), but for a name without a size:
+            // what `AES` and `ML-KEM` stand for is only the least of them.
+            nist_quantum_level: match (level, exact.nist_quantum_level) {
+                (Some(l), _) if exact.parameter_set.is_none() => l,
+                (l, of_name) => l.unwrap_or(of_name).min(of_name),
             },
             ..exact.clone()
         };
@@ -756,12 +767,7 @@ fn algorithm_of(c: &Component) -> Algorithm {
         curve: props.and_then(|p| clean_opt(&p.curve)),
         mode: props.and_then(|p| clean_opt(&p.mode)),
         classical_bits: bits,
-        // A level is a claim of the CBOM's, so it stays only on what is safe.
-        nist_quantum_level: props
-            .filter(|_| status.is_pq_safe() || status == QuantumStatus::ReducedMargin)
-            .and_then(|p| p.nist_level)
-            .and_then(|l| u8::try_from(l).ok())
-            .unwrap_or(0),
+        nist_quantum_level: level.unwrap_or(0),
         status,
         oid,
         name,
@@ -820,7 +826,8 @@ struct Index<'a> {
     bom: &'a Bom,
     components: BTreeMap<&'a str, &'a Component>,
     algorithms: BTreeMap<&'a str, Known>,
-    /// The algorithms of keys that say their size, with it.
+    /// The algorithms of keys that say their size, with it, and of those that
+    /// refer to none.
     keys: BTreeMap<&'a str, Known>,
 }
 
@@ -861,15 +868,38 @@ impl<'a> Index<'a> {
             }
         }
         let mut index = Index { bom, components, algorithms, keys: BTreeMap::new() };
-        let sized = |(r, c): (&&'a str, &&'a Component)| {
-            let m = c.crypto.as_ref()?.material.as_ref()?;
-            // 0 is no size.
-            let size = u32::try_from(m.size?).ok().filter(|s| *s > 0)?;
-            Some((*r, Known::new(with_size(&index.known(m.algorithm.as_deref())?.algorithm, size))))
-        };
+        let sized = |(r, c): (&&'a str, &&'a Component)| Some((*r, Known::new(index.algorithm_of_key(c)?)));
         let keys = index.components.iter().filter_map(sized).collect();
         index.keys = keys;
         Ok(index)
+    }
+
+    /// The algorithm of a key that says more than the component it refers to:
+    /// its size, or its own name and OID where it refers to none, since
+    /// `algorithmRef` is optional (XP-5).
+    fn algorithm_of_key(&self, c: &Component) -> Option<Algorithm> {
+        let m = c.crypto.as_ref()?.material.as_ref()?;
+        // 0 is no size.
+        let size = m.size.and_then(|s| u32::try_from(s).ok()).filter(|s| *s > 0);
+        if m.algorithm.is_some() {
+            return Some(with_size(&self.known(m.algorithm.as_deref())?.algorithm, size?));
+        }
+        if key_kind(c).is_none() && !is_key(m) {
+            return None;
+        }
+        // A name that says nothing is that of the key and not of an algorithm.
+        let mut own = algorithm_of(c);
+        let found = recognised(&own);
+        if found.by_name.is_empty() && found.by_oid.is_empty() && size.is_none() {
+            return None;
+        }
+        // The SHA-256 in the name of a public key is no algorithm of the key.
+        let of_pair = |a: &Algorithm| matches!(purpose(a.primitive), Some(Purpose::Signature | Purpose::KeyEstablishment));
+        if key_kind(c).is_some() && !found.by_name.iter().chain(&found.by_oid).any(of_pair) {
+            own.status = worst_status([own.status, QuantumStatus::Unknown]);
+            own.nist_quantum_level = 0;
+        }
+        Some(size.map_or_else(|| own.clone(), |s| with_size(&own, s)))
     }
 
     fn known(&self, r: Option<&str>) -> Option<&Known> {
@@ -915,12 +945,9 @@ impl<'a> Index<'a> {
                 ("certificate", Some(c), _) => {
                     (Some(self.known(c.signature_algorithm.as_deref())), Some(self.public_key(c.public_key.as_deref()).0))
                 }
-                (_, _, Some(m)) => match (&m.algorithm, m.kind.as_deref()) {
-                    (Some(_), _) => (Some(self.of_key(Some(r), m)), None),
-                    (None, Some("private-key" | "public-key" | "secret-key" | "key")) => (Some(None), None),
-                    // A nonce or a tag is no algorithm.
-                    (None, _) => (None, None),
-                },
+                (_, _, Some(m)) if m.algorithm.is_some() || is_key(m) => (Some(self.of_key(Some(r), m)), None),
+                // A nonce or a tag is no algorithm.
+                (_, _, Some(_)) => (None, None),
                 _ => (Some(None), None),
             },
         };
@@ -1269,6 +1296,11 @@ fn check_kinds(bom: &Bom, c: &Component) -> Result<(), CbomError> {
     }
 }
 
+/// Whether the type of a material says that it is a key.
+fn is_key(m: &MaterialProperties) -> bool {
+    matches!(m.kind.as_deref(), Some(PRIVATE_KEY | "public-key" | "secret-key" | "key"))
+}
+
 /// The kind of key a component is, if it is one that AegisQ reports. A type
 /// that leaves it open does not hide a private key whose name says that it is
 /// one (GX-6).
@@ -1501,7 +1533,8 @@ fn best_effort_findings(
     let occurrences = occurrences(c);
     let algorithm = primary_algorithm(c, &asset, index);
     let identity = Identity::new(c, algorithm.as_ref());
-    let nowhere = Location { path: component_ref(c), line: None };
+    // No path: `crypto/**` does not select `crypto/algorithm/rsa-1024@1.2.840`.
+    let nowhere = Location { path: format!("bom-ref:{}", component_ref(c)), line: None };
     let mut f = Finding::new(asset, algorithm, Usage::Unknown, nowhere, DETECTOR).with_confidence(Confidence::Medium);
     if occurrences.is_empty() {
         f = f.with_note("The CBOM does not say where this is; the location is the component's bom-ref.");

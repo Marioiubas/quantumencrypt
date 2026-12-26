@@ -66,10 +66,24 @@ fn line_comment(lang: Lang, rest: &[u8]) -> bool {
     }
 }
 
+/// How far after a `<?` in a comment of PHP is looked for code.
+const TAG: usize = 256;
+
 /// Where the comment that starts at `at` and ends with its line ends. In PHP,
-/// also where its code ends or starts: `color: #fff` in a page is no comment.
+/// also where its code ends, or starts with something to read: `color: #fff` in
+/// a page is no comment, and `// see <?php` in code is one up to its end.
 fn comment_end(lang: Lang, b: &[u8], at: usize, end: usize) -> usize {
-    let tag = |i: usize| lang == Lang::Php && matches!(b.get(i..i + 2), Some(b"?>" | b"<?"));
+    // `#fff`, `//cdn.example`: what goes on without a space can be of the page.
+    let of_page = !b.get(at + 1 + usize::from(b[at] == b'/')).is_none_or(u8::is_ascii_whitespace);
+    let code = |i: usize| {
+        let line = b[i..end.min(i + TAG)].split(|c| *c == b'\n').next().unwrap_or_default();
+        line.windows(2).any(|w| w == b"?>" || of_page && is_ident(w[0]) && w[1] == b'(')
+    };
+    let tag = |i: usize| match b.get(i..i + 2) {
+        Some(b"?>") => lang == Lang::Php,
+        Some(b"<?") => lang == Lang::Php && code(i + 2),
+        _ => false,
+    };
     (at..end).find(|i| b[*i] == b'\n' || tag(*i)).unwrap_or(end)
 }
 
@@ -1183,11 +1197,19 @@ pub(super) fn overridden(lang: Lang, rest: &str) -> bool {
 }
 
 /// How many round brackets are open after `line`, with `open` before it, and the
-/// fewest that were on the way. A comment at its end counts as none of the line's
-/// code.
-fn open_brackets(lang: Lang, line: &str, open: usize) -> (usize, usize) {
+/// fewest that were on the way. Those in a comment count for nothing: with
+/// `inside`, the line starts in one. (In JavaScript `/*` can be in a regular
+/// expression, so what follows it counts.)
+fn open_brackets(lang: Lang, line: &str, inside: bool, open: usize) -> (usize, usize) {
+    let line = match line.find("*/") {
+        Some(at) if inside => &line[at + 2..],
+        None if inside => return (open, open),
+        _ => line,
+    };
     let line = without_tail(lang, line);
-    let quotes = Quotes::new(lang, line);
+    let mut turns = Vec::new();
+    quoted(lang, line.as_bytes(), lang != Lang::Js, &mut |at, _| turns.push(at));
+    let quotes = Quotes { turns };
     line.bytes().enumerate().filter(|(i, c)| matches!(c, b'(' | b')') && !quotes.inside(*i)).fold((open, open), |(open, least), (_, c)| {
         match c {
             b'(' => (open + 1, least),
@@ -1345,7 +1367,7 @@ pub(super) fn joined(lang: Lang, line: &str, raw: usize, rest: &str, arguments: 
     let next = rest.split_inclusive('\n').next()?.trim();
     // Cheap for the many lines that are not wrapped.
     let open = all.unwrap_or(0);
-    let mut brackets = if arguments && (open > 0 || line.contains('(')) { open_brackets(lang, line, open).0 } else { 0 };
+    let mut brackets = if arguments && (open > 0 || line.contains('(')) { open_brackets(lang, line, false, open).0 } else { 0 };
     if brackets == 0
         && (next.is_empty()
             || !(b".?:-&/#(!".contains(&next.as_bytes()[0])
@@ -1413,7 +1435,7 @@ pub(super) fn joined(lang: Lang, line: &str, raw: usize, rest: &str, arguments: 
         }
         if arguments {
             let least;
-            (brackets, least) = open_brackets(lang, next, brackets);
+            (brackets, least) = open_brackets(lang, next, inside, brackets);
             if next_start.is_none() {
                 outer = outer.min(least);
             }

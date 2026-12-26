@@ -3,7 +3,8 @@
 
 use super::prelude::*;
 
-use crate::expr::{Expression, ObjectKey};
+use crate::expr::{Expression, Object, ObjectKey};
+use crate::visit::Visit;
 
 use winnow::combinator::{cut_err, fail};
 
@@ -133,6 +134,21 @@ pub(super) fn add_operator_depth(input: &mut Input, operators: usize) {
     input.state.operator_depth += operators;
 }
 
+/// AegisQ patch: whether there is an object anywhere in `expr`.
+fn has_object(expr: &Expression) -> bool {
+    struct Finder(bool);
+
+    impl Visit for Finder {
+        fn visit_object(&mut self, _: &Object) {
+            self.0 = true;
+        }
+    }
+
+    let mut finder = Finder(false);
+    finder.visit_expr(expr);
+    finder.0
+}
+
 /// AegisQ patch: charges the comparison of an object `key` of `key_len` bytes with the `keys`
 /// before it, once to look for a duplicate and once to insert it.
 ///
@@ -147,12 +163,13 @@ pub(super) fn check_object_key<'i>(
     key_start: &<Input<'i> as Stream>::Checkpoint,
 ) -> ModalResult<()> {
     // Long keys take longer to compare when they are alike: a name or a text as one piece, any other
-    // expression node by node.
-    let bytes_per_step = match key {
-        ObjectKey::Ident(_) | ObjectKey::Expression(Expression::String(_)) => 32,
-        ObjectKey::Expression(_) => 4,
+    // expression node by node, and with an object in it every member with every other, at each level.
+    let steps = match key {
+        ObjectKey::Ident(_) | ObjectKey::Expression(Expression::String(_)) => key_len / 32,
+        ObjectKey::Expression(expr) if has_object(expr) => (key_len / 8).saturating_pow(2),
+        ObjectKey::Expression(_) => key_len / 2,
     };
-    let work = keys.saturating_mul(2).saturating_mul(1 + key_len / bytes_per_step);
+    let work = keys.saturating_mul(2).saturating_mul(steps.saturating_add(1));
     input.state.key_comparisons = input.state.key_comparisons.saturating_add(work);
 
     if input.state.key_comparisons > MAX_KEY_COMPARISONS {

@@ -5,7 +5,7 @@
 //! the name that the fields make as well (GX-1), and a waiver for a name is
 //! none for the size that stands beside it (GX-2).
 
-use aegisq_core::algorithm::{curve_alone, dh, dsa, ecdh, ecdsa, eddsa, rsa, xdh};
+use aegisq_core::algorithm::{aes, curve_alone, dh, dsa, ecdh, ecdsa, eddsa, rsa, xdh};
 use aegisq_core::recognised::{named, oid_algorithms, recognised, Recognised};
 use aegisq_core::untrusted::MAX_NAME;
 use aegisq_core::{Algorithm, Family, QuantumStatus};
@@ -144,6 +144,15 @@ pub fn sized_by(field: &str, known: &[Algorithm], found: &[Algorithm]) -> Vec<Al
     let first = field.split_whitespace().next().unwrap_or_default();
     let Some(size) = key_size(field).or_else(|| key_size(first)) else { return Vec::new() };
     let mut out: Vec<Algorithm> = Vec::new();
+    // 128 beside `AES-GCM` or `AES/CBC/PKCS5Padding`, whose mode is in the name:
+    // `AES-GCM-128` is no name that a table has (XP-2).
+    let open = known.iter().find(|a| a.family == Family::Aes && a.parameter_set.is_none() && a.mode.is_some());
+    if let (Some(a), Ok(bits @ (128 | 192 | 256))) = (open, u16::try_from(size)) {
+        let text = bits.to_string();
+        if !known.iter().chain(found).any(|a| a.family == Family::Aes && a.parameter_set.as_deref() == Some(&text)) {
+            out.push(aes(Some(bits), a.mode.as_deref()));
+        }
+    }
     // Each family once: a long name can have a hundred algorithms of one.
     for family in [Family::Rsa, Family::Dh, Family::Dsa, Family::Ecdsa, Family::Ecdh, Family::EdDsa, Family::Xdh] {
         if known.iter().all(|a| a.family != family) {
@@ -210,10 +219,13 @@ pub fn beside(a: &Algorithm) -> Option<Beside> {
     for (i, field) in fields.iter().enumerate() {
         let field = field.map(str::trim).unwrap_or_default();
         let silent = field.is_empty() || (i == 2 && ["other", "unknown"].iter().any(|s| s.eq_ignore_ascii_case(field)));
-        if silent || own[i].is_some_and(|o| o.eq_ignore_ascii_case(field)) || says(&full, field) {
+        let end = field.char_indices().nth(MAX_FIELD).map_or(field.len(), |(at, _)| at);
+        // A native report has fields of any length, and this takes the time of
+        // both together (XP-3).
+        let said = || end == field.len() && says(&full[..full.char_indices().nth(MAX_NAME).map_or(full.len(), |(at, _)| at)], field);
+        if silent || own[i].is_some_and(|o| o.eq_ignore_ascii_case(field)) || said() {
             continue;
         }
-        let end = field.char_indices().nth(MAX_FIELD).map_or(field.len(), |(at, _)| at);
         cut |= end < field.len();
         let value = if i < 2 { as_in_a_name(&field[..end]) } else { &field[..end] };
         more[i] = Some(value);

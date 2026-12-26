@@ -2055,6 +2055,13 @@ fn runner(l: Launch) -> Launch {
 /// one: what answers is named by their arguments.
 const BRIDGES: &[&str] = &["mcp-remote", "@smithery/cli", "mcp-proxy", "supergateway"];
 
+/// Whether `package` is one of [`BRIDGES`]. PyPI takes `MCP_Proxy` and
+/// `mcp.proxy` for `mcp-proxy`.
+fn is_bridge_name(package: &str) -> bool {
+    let words = |s: &str| s.split(['-', '_', '.']).filter(|w| !w.is_empty()).map(str::to_ascii_lowercase).collect::<Vec<_>>();
+    BRIDGES.iter().any(|b| words(b) == words(package))
+}
+
 /// The flags of the launcher that `command` is, and where they start among
 /// its arguments. `None` for a program that is no launcher.
 fn launcher_flags(command: &str, args: &[String]) -> Option<(&'static Flags, usize)> {
@@ -2144,7 +2151,8 @@ fn argument_addresses(command: &str, args: &[String], bridge: bool) -> (Vec<AiEn
         } else if bridge && i >= own && !a.is_empty() {
             // `--flag ${X}`: the flag may have no value, and the variable be
             // the address (SA-1).
-            let of_flag = one || takes_value(flag);
+            // Also `--sse=${URL}` beside an address that was read (KR-2).
+            let of_flag = takes_value(flag);
             // `mcp-proxy --headers <name> <value>`
             let header = i >= 2 && args[i - 2] == "--headers";
             // Directories, by the names that VS Code has for them.
@@ -2708,7 +2716,7 @@ fn server_assets(place: &Place, name: Option<&str>, s: &Server, known: bool, use
         let calls = l.command == Some(NOTE_CALL);
         let others = std::mem::take(&mut l.more);
         // Whichever package has the command (`npx -p a -p mcp-remote …`).
-        let is_bridge = |l: &Launch| l.package.as_deref().is_some_and(|p| BRIDGES.contains(&p));
+        let is_bridge = |l: &Launch| l.package.as_deref().is_some_and(is_bridge_name);
         let bridge = is_bridge(&l) || others.iter().any(is_bridge);
         let mut bare = a.clone();
         bare.endpoint = None;
@@ -3555,6 +3563,13 @@ mod tests {
             ("npx", r#""mcp-remote@1.0.0", "--url", "$URL""#),
             ("npx", r#""-p", "good@1.0.0", "-p", "mcp-remote@1.0.0", "mcp-remote", "$URL""#),
             ("uvx", r#""--with", "mcp-proxy==1.0.0", "good==1.0", "$URL""#),
+            // KR-2: with `=`, and another address beside it.
+            ("npx", r#""supergateway@1.0.0", "--sse=${URL}", "--cors=https://good.example""#),
+            ("npx", r#""supergateway@1.0.0", "--cors=https://good.example", "--streamableHttp=$URL""#),
+            // KX-2, KR-1: one package of PyPI, however it is written.
+            ("uvx", r#""mcp_proxy==1.0.0", "${URL}""#),
+            ("uvx", r#""MCP-Proxy==1.0.0", "$URL""#),
+            ("uvx", r#""mcp.proxy==1.0.0", "$URL""#),
             ("npx", r#""good@1.0.0", "https://good.example\\@evil.example/sse""#),
         ] {
             assert!(unread(command, args), "{command} {args}");

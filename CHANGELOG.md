@@ -16,6 +16,17 @@ Decided by the owner on 2026-12-23 (docs/REVIEW_GATES.md). The reviewer must be 
 
 `aegisq scan` starts itself once more, as the hidden command `parser-process`, to run the C parsers for source code. When they crash, use too much memory (over 1 GiB of address space; Linux only) or do not answer within 5 seconds, that one file is scanned with line rules only and the scan is incomplete. Before, such a file could end the whole scan, or use all memory of the machine. The findings are the same. A scan of many source files takes longer: 2.8 s instead of 2.0 s for AegisQ's own code. The process is not a sandbox. Library users choose with the new `ScanOptions::parser`; the default parses in the caller's process as before (docs/THREAT_MODEL.md, T5b).
 
+### Fixes after the AI review of `b6f67ba` (2026-12-26)
+
+The review and the author's answer are in [docs/review/ai/2026-12-26-b6f67ba](docs/review/ai/2026-12-26-b6f67ba/SUMMARY.md). What changes for a user:
+
+- **Secrets in evidence (security)**: the password in `DB_SECRETS={"password": "x"}` inside a literal is hidden again. So are a value with a `=` in it (`password: Sommer2024=x9`), a value before a call (`password=x login("bob")`), a key in a call inside a literal with the other quotation marks (`"SELECT AES_ENCRYPT('a', 'x')"`), and the password of `mysql` after `;`, `|`, `&&` or `$(`.
+- **CBOMs of other tools (security)**: a key without `algorithmRef` is read by its own name, object identifier and size, so a 1024-bit RSA key no longer passes the rules on RSA. The size beside `AES-GCM` or `AES/CBC/PKCS5Padding` counts: a rule on `AES-128*` and the pack `cnsa-2.0.toml` see it. **An asset without a place is shown at `bom-ref:` and its `bom-ref`**, so a waiver for `crypto/**` no longer covers an asset whose `bom-ref` starts with `crypto/`.
+- **`diff` (security)**: a size or signature algorithm that is no longer given is "worsened" and never "improved", also when the size before was a broken one. A stated `nistQuantumSecurityLevel` that falls is "worsened". A larger curve that AegisQ does not know is no longer worse. Two crafted reports of 442 KB are compared in under a second instead of 146.
+- **MCP servers**: `--sse=${URL}` of a bridge counts as an address that is not read, also with another address beside it. `mcp_proxy` and `MCP-Proxy` are taken for `mcp-proxy`.
+- **Terraform**: an object whose keys are objects reaches the limit on keys much sooner. A crafted file of 1.3 MB took 48 seconds.
+- **Source code**: `<?php` in a comment of PHP and a bracket in a comment no longer hide the call around or after them.
+
 ### Fixes after the AI review of `7691e3b` (2026-12-26)
 
 The reports are in docs/review/ai/2026-12-26-7691e3b/, with the author's answers in RESPONSE.md there. The review found one new weakness of severity high and one that an earlier answer had called bounded; both let a small file keep a scan busy. The fixes make a new candidate, the eleventh, which needs a new review. **A gate can fail on what was missed before, and more scans are incomplete.**

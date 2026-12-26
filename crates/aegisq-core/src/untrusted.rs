@@ -100,6 +100,10 @@
 //!   (`password: >-`), and in comments the lines after an empty one and those in
 //!   `/* */`;
 //! - `value="x"` before `key="Password"` or `name="password"` in a tag;
+//! - a PIN of up to five digits without quotation marks (`--pin 1234`), which
+//!   reads like a size; an option with a path (`--password /x`,
+//!   `--password ~x`); `PWD={MySecret2024}`, which reads like a name;
+//!   `password\u003dx`, with an operator that is escaped;
 //! - of SQL, `INSERT INTO users (password) VALUES ('x')`, and one
 //!   plain word without quotation marks after `identified by` in small letters.
 //!
@@ -111,7 +115,11 @@
 //! tiger\'lily` the end is shown. Not read are a comment on the same line
 //! between `-k` and its value, literals in more than four others, and a command
 //! whose quotation marks do not pair up. A call that takes a user and a
-//! password is known only if `PASSWORD_AT` has it, and the salt in
+//! password is known only if `PASSWORD_AT` has it (not `pymysql.connect`,
+//! `load_cert_chain`, `UsmUserData`), and so is one on the result of another
+//! call (`PBKDF2HMAC(..).derive(b"x")`). A salt or pepper that is hashed with
+//! a value is shown: `md5('x' . $password)`. An apostrophe without its pair
+//! earlier on a line turns text and code round. The salt in
 //! `define('AUTH_SALT', 'x')` is no secret name. A UUID is shown unless
 //! something marks it.
 //!
@@ -1584,11 +1592,14 @@ fn named_values(s: &str, spans: &mut Vec<Range<usize>>) {
         let padding = |eq: usize| {
             let rest = b[eq + 1..].strip_prefix(b"\"").or(b[eq + 1..].strip_prefix(b"'")).unwrap_or(&b[eq + 1..]);
             let blank = rest.iter().take(64).take_while(|c| c.is_ascii_whitespace()).count();
-            // `password: str= "x"` has a type.
-            !b[eq - 1].is_ascii_whitespace() && (blank > 0 || rest.is_empty()) && !matches!(rest.get(blank), Some(b'"' | b'\''))
+            // `password: str= "x"` has a type, and `key: str= x`.
+            !starts_with_type(&s[at..eq])
+                && !b[eq - 1].is_ascii_whitespace()
+                && (blank > 0 || rest.is_empty())
+                && !matches!(rest.get(blank), Some(b'"' | b'\''))
         };
         let typed = (b[at - 1] == b':' && !name.contains('-')).then_some(at).and_then(|t| after_type(b, t));
-        if let Some(eq) = typed.filter(|eq| !padding(*eq)) {
+        if let Some(eq) = typed.filter(|eq| !padding(*eq) && is_type_before(s, start, at, *eq, named)) {
             at = eq + 1;
             colon = false;
         }
@@ -1618,6 +1629,11 @@ fn named_values(s: &str, spans: &mut Vec<Range<usize>>) {
                 break;
             }
             let own = s[value..call].trim_end();
+            // `password=tigerlily login("bob")`: the word before is the value.
+            let words = own.trim_end_matches([' ', ':', '&', '[', ']']);
+            if words.rsplit_once(' ').is_some_and(|(before, call)| !call.starts_with([':', '.']) && !is_before_call(before)) {
+                break;
+            }
             let of = last_name(own).to_ascii_lowercase();
             // `os.environ.get("KEY")`, `ENV.fetch("KEY")`, `env::var("KEY")`.
             let of_env = LOOKUP_CALLS.contains(&of.as_str()) && own.to_ascii_lowercase().contains("env");
@@ -1674,6 +1690,7 @@ fn named_values(s: &str, spans: &mut Vec<Range<usize>>) {
         }
         let variable = name.len() > 1 && !name.bytes().any(|c| c.is_ascii_lowercase());
         let of_shell = (name.starts_with("--") || variable) && !spaced && at == op_end && !colon;
+        let mut long = false;
         // An unquoted value, as in an environment file or YAML. Code has
         // expressions there: those keep their names.
         if value_end <= at {
@@ -1686,6 +1703,7 @@ fn named_values(s: &str, spans: &mut Vec<Range<usize>>) {
                         && (b[at] == b'{' || b[value_end] == b',' || b[w.end - 1] == b[value_end])
                         && !s[value_end.min(w.end)..w.end].contains(['=', '(', '[', '{', '$', '`'])
                 });
+                long = word.is_some();
                 value_end = word.map_or(value_end, |word| word.end);
             }
         }
@@ -1757,8 +1775,54 @@ fn named_values(s: &str, spans: &mut Vec<Range<usize>>) {
             continue;
         }
         spans.push(at..end);
-        i = end;
+        // `SECRETS={"password": "x"}` in a literal: the word of a shell ends at
+        // the blank, and the names in it have values of their own. So has the
+        // one in `secret: password: x`.
+        i = if long || text.ends_with(':') { at } else { end };
     }
+}
+
+/// Whether the text from `at` to the `=` at `eq` is the type of the name at
+/// `name`: `password: str = x`, `token: Token="x"`. In `password: Sommer2024=x9`
+/// and `password: dGlnZXI=, new` it is the value.
+fn is_type_before(s: &str, name: usize, at: usize, eq: usize, named: Named) -> bool {
+    let b = s.as_bytes();
+    if b[eq - 1].is_ascii_whitespace() {
+        return true;
+    }
+    if starts_with_type(&s[at..eq]) {
+        return true;
+    }
+    let value = skip_spaces(b, eq + 1);
+    // Unless it closes the literal that the name is in.
+    if let Some(open) = literal_at(b, value) {
+        return !in_literal(s, name, b[open]);
+    }
+    let len = b[value..]
+        .iter()
+        .take(64)
+        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b':' | b'[' | b']' | b'&'))
+        .count();
+    // `host_key: type=rsa`.
+    b.get(value + len) == Some(&b'(') || (named == Named::Key && is_algorithm_text(&s[value..value + len]))
+}
+
+/// Whether `own` starts with the name of a common type: `str`, `&'static str`.
+fn starts_with_type(own: &str) -> bool {
+    let own = own.trim_start().trim_start_matches(['&', '*']);
+    let own = own.strip_prefix("'static ").unwrap_or(own);
+    let word = &own[..own.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(own.len())];
+    !own[word.len()..].starts_with(['.', '_']) && is_type_word(word)
+}
+
+/// Whether a call can follow the last word of `before`: `new f(`, `x or f(`.
+fn is_before_call(before: &str) -> bool {
+    const WORDS: [&str; 20] = [
+        "new", "await", "try", "mut", "unsafe", "return", "yield", "ref", "const", "static", "not", "do", "or", "and", "if", "else",
+        "unless", "then", "in", "is",
+    ];
+    let word = before.trim_end().rsplit(' ').next().unwrap_or_default();
+    WORDS.contains(&word.trim_start_matches([':', '[', '&'])) || word.ends_with(['.', ':', '&', '[', ']'])
 }
 
 /// Where the value in braces that open at `at` ends: `}}` stands for a brace in it.
@@ -1872,14 +1936,26 @@ fn command_values(s: &str, inner: bool, spans: &mut Vec<Range<usize>>) {
     // The command that an option at `at` is of, and not a path: `/lib/mysql`,
     // but `/usr/bin/mysql`. Also `$MYSQL` and `$(MYSQL)`.
     let of_mysql = |at: usize, names: [&str; 2]| {
-        let mut words = s[clip_at(s, at, 256)..at].split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ','));
-        words.any(|w| {
+        let words = s[clip_at(s, at, 256)..at].split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ','));
+        let is_one = |w: &str| {
+            // `X=$(mysql ...)`, `cd /tmp;mysql ...`.
+            if w.split(['|', ';', '&', '(']).skip(1).any(|own| names.iter().any(|n| own.starts_with(n))) {
+                return true;
+            }
             // `@mysql` of a makefile, `%x(mysql ...)` of Ruby.
-            let own = w.rsplit_once("bin/").map_or(w, |(_, own)| own).trim_start_matches('@');
+            let own = w.rsplit_once("bin/").or_else(|| w.rsplit_once("bin\\")).map_or(w, |(_, own)| own);
+            let own = own.trim_start_matches('@').trim_start_matches("./");
             let own = own.rsplit_once('(').filter(|(call, _)| !call.ends_with('$')).map_or(own, |(_, own)| own);
             let variable = own.strip_prefix('$').map(|v| v.trim_start_matches(['{', '(']).to_ascii_lowercase());
             names.iter().any(|n| own.starts_with(n) || variable.as_ref().is_some_and(|v| v.starts_with(n)))
-        })
+        };
+        // `mysql -px; openssl s_client -srppass y`: the last command counts.
+        let (mut found, mut ended) = (false, false);
+        for w in words {
+            found = is_one(w) || found && !(ended && w.starts_with("openssl"));
+            ended = w.ends_with([';', '|', '&']);
+        }
+        found
     };
     let mut i = 0;
     while i < b.len() {
@@ -5292,20 +5368,24 @@ const MAX_INNER: usize = 4;
 fn inner_values(s: &str, spans: &mut Vec<Range<usize>>) {
     let escapes = ["\\\"", "\\'", "\"\"", "''", "`\"", "u0022", "u0027", "x22", "x27", "&quot;", "&apos;", "&#"];
     let has = |s: &str| escapes.iter().any(|e| s.contains(e));
+    // `"SELECT DES_ENCRYPT(a, 'x')"`: a call in a literal of the other kind.
+    let calls = |s: &str| s.contains('(') && s.contains('\'') && s.contains(['"', '`']);
     let commands = Commands::of(s, true);
     let mut outer: Vec<Visible> = Vec::new();
     while outer.len() < MAX_INNER {
         let text = outer.last().map_or(s, Visible::text);
         // The names of the commands and escapes: most texts have none.
-        if !has(text) && !(outer.is_empty() && (commands.any() || commands.mysql)) {
+        if !has(text) && !calls(text) && !(outer.is_empty() && (commands.any() || commands.mysql)) {
             return;
         }
         let (inner, other) = without_quotes(text);
         let mut inside = Vec::new();
         command_values(inner.text(), true, &mut inside);
         // `escaped_quotes` has read the ones after a backslash.
-        if other {
-            named_values(inner.text(), &mut inside);
+        if other || inner.text().contains(['"', '\'']) {
+            if other {
+                named_values(inner.text(), &mut inside);
+            }
             code_literals(inner.text(), &mut inside);
             // A value ends with the literal that it is in.
             for r in &mut inside {

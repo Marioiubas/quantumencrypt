@@ -1891,6 +1891,18 @@ module "kms" {
         assert!(scan("a.tf", "a.tf", &expressions(800), &mut s).scanned.is_some());
         let started = std::time::Instant::now();
         assert!(scan("a.tf", "a.tf", &expressions(4_500), &mut s).scanned.is_none());
+        // KX-1: one that is an object is compared with the square of its size.
+        let nested = |keys: usize, sizes: &[usize]| {
+            let key = |last: usize| {
+                sizes.iter().rev().fold(last.to_string(), |inner, n| {
+                    let more: String = (1..*n).map(|i| format!("k{i} = {inner}, ")).collect();
+                    format!("{{ {more}k0 = {inner} }}")
+                })
+            };
+            format!("locals {{\n  m = {{\n{}  }}\n}}\n", (0..keys).map(|i| format!("    {} = 1\n", key(i))).collect::<String>())
+        };
+        assert!(scan("a.tf", "a.tf", &nested(3, &[3, 3]), &mut s).scanned.is_some());
+        assert!(scan("a.tf", "a.tf", &nested(30, &[8, 8, 8, 8]), &mut s).scanned.is_none());
         assert!(started.elapsed() < std::time::Duration::from_secs(30), "{:?}", started.elapsed());
     }
 

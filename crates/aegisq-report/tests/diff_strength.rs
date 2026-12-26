@@ -83,7 +83,7 @@ impl Pairs {
             found.entry(e.location.as_str()).or_default().push(e.change);
         }
         for (i, (what, want)) in self.what.iter().enumerate() {
-            let got = found.get(format!("r{i}").as_str()).map(Vec::as_slice).unwrap_or_default();
+            let got = found.get(format!("bom-ref:r{i}").as_str()).map(Vec::as_slice).unwrap_or_default();
             // `RSA` with a key of 1024 bits is called RSA-1024, and one of 2048
             // bits is a new finding: that fails a build as well.
             let renamed = got == [Change::New, Change::Resolved];
@@ -235,6 +235,16 @@ fn a_lower_level_is_worse_beside_every_name() {
         let of = |r: &str, level: &u32| vec![algorithm(r, name, &json!({"parameterSetIdentifier": set, "classicalSecurityLevel": level}))];
         pairs.ladder(&format!("level of {name} {set}"), &[64, 80, 112, 128, 192, 256], of, u32::to_string);
     }
+    // PB-2, PA-1, XP-7: the other level that CycloneDX has. Of what AegisQ cannot
+    // rate, such as `AES` without a size, no such claim is kept.
+    for name in ["ML-KEM", "ML-KEM-1024", "ML-DSA", "ML-DSA-87", "AES-256", "AES-256-GCM", "HMAC-SHA256"] {
+        let of = |r: &str, level: &u32| vec![algorithm(r, name, &json!({"nistQuantumSecurityLevel": level}))];
+        // 0 of a name that stands for no level counts as none given.
+        for (before, after) in [(5, 1), (5, 2), (5, 3), (3, 1)] {
+            pairs.add(format!("NIST level of {name}: {before} -> {after}"), Want::Worse, |r| of(r, &before), |r| of(r, &after));
+            pairs.add(format!("NIST level of {name}: {after} -> {before}"), Want::NotWorse, |r| of(r, &after), |r| of(r, &before));
+        }
+    }
     pairs.check();
 }
 
@@ -342,6 +352,79 @@ fn a_certificate_is_worse_by_its_weaker_part() {
     ] {
         let of = |r: &str, s: &&str| certificate(r, s, "RSA", 2048);
         pairs.ladder("signature of a certificate", &signatures, of, |s| s.to_string());
+    }
+    pairs.check();
+}
+
+/// PA-2: two curves that are not known go by the numbers in their names.
+#[test]
+fn curves_that_are_not_known_are_compared_by_their_numbers() {
+    let mut pairs = Pairs::default();
+    let of = |r: &str, set: &&str| vec![algorithm(r, "ECDSA", &json!({"parameterSetIdentifier": set}))];
+    pairs.ladder("curve", &["numsp256t1", "numsp384t1", "numsp512t1"], of, |s| s.to_string());
+    pairs.check();
+}
+
+/// XP-1, PB-4: what is no longer said is no improvement.
+#[test]
+fn a_size_that_is_no_longer_given_is_worse() {
+    let mut pairs = Pairs::default();
+    for name in ["RSA", "rsaEncryption", "SHA256withRSA", "DH", "DSA", "ECDSA"] {
+        for size in ["192", "1024", "4096"].into_iter().filter(|s| (*s == "192") == (name == "ECDSA")) {
+            let given = |r: &str| vec![algorithm(r, name, &json!({"parameterSetIdentifier": size}))];
+            for later in [json!({}), json!({"parameterSetIdentifier": "legacy"})] {
+                pairs.add(format!("{name} {size} -> {later}"), Want::Worse, given, |r| vec![algorithm(r, name, &later)]);
+            }
+        }
+    }
+    let certificate = |r: &str, signature: Option<&str>| {
+        let c = json!({"signatureAlgorithmRef": signature.map(|_| format!("{r}-sig")), "subjectPublicKeyRef": format!("{r}-key")});
+        let mut all = vec![
+            algorithm(&format!("{r}-key"), "RSA-2048", &json!({})),
+            asset(r, "c", json!({"assetType": "certificate", "certificateProperties": c})),
+        ];
+        all.extend(signature.map(|s| algorithm(&format!("{r}-sig"), s, &json!({}))));
+        all
+    };
+    let mut add = |before: Option<&'static str>, after: Option<&'static str>, want: Want| {
+        pairs.add(format!("signature {before:?} -> {after:?}"), want, |r| certificate(r, before), |r| certificate(r, after));
+    };
+    add(Some("SHA1withRSA"), None, Want::Worse);
+    add(Some("SHA1withRSA"), Some("SHA256withRSA"), Want::NotWorse);
+    add(Some("SHA1withRSA"), Some("SHA256withECDSA"), Want::NotWorse);
+    pairs.check();
+}
+
+/// The bits that a component states count also where its size stays.
+#[test]
+fn bits_that_are_no_longer_given_are_worse() {
+    let mut pairs = Pairs::default();
+    for (name, set, bits) in
+        [("Falcon", "40", 112), ("AES-GCM", "521", 192), ("SHA-1", "65", 40), ("BLAKE2b", "256", 112), ("HMAC", "x", 128)]
+    {
+        let of = |r: &str, bits: Value| vec![algorithm(r, name, &json!({"parameterSetIdentifier": set, "classicalSecurityLevel": bits}))];
+        pairs.add(format!("{name} {set} {bits}"), Want::Worse, |r| of(r, json!(bits)), |r| of(r, Value::Null));
+        pairs.add(format!("{name} {set} {bits}, back"), Want::NotWorse, |r| of(r, Value::Null), |r| of(r, json!(bits)));
+    }
+    pairs.check();
+}
+
+/// XP-5: a key without `algorithmRef` says its algorithm and size itself.
+#[test]
+fn a_key_that_refers_to_no_algorithm_is_compared_by_its_own_name_and_size() {
+    let mut pairs = Pairs::default();
+    for (name, oid) in [("RSA", None), ("server key", Some("1.2.840.113549.1.1.1")), ("server key", None)] {
+        for kind in ["public-key", "private-key"] {
+            let of = |r: &str, size: &u32| {
+                let m = json!({"type": kind, "size": size});
+                let mut c = asset(r, name, json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": m}));
+                if let Some(oid) = oid {
+                    c["cryptoProperties"]["oid"] = json!(oid);
+                }
+                vec![c]
+            };
+            pairs.ladder(&format!("key of {name} {oid:?} {kind}"), &[512, 1024, 2048, 4096], of, u32::to_string);
+        }
     }
     pairs.check();
 }

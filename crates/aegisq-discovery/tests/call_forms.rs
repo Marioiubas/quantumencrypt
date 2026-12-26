@@ -428,3 +428,29 @@ fn imported_names_that_make_a_file_grow_are_a_coverage_failure() {
     let (found, stats) = scanned("a.js", &src, false);
     assert_eq!((found.len(), stats.skipped_unreadable), (5_000, 0));
 }
+
+/// SX-2: `<?` in a comment of PHP is text, unless the page before it was no code.
+#[test]
+fn an_opening_tag_in_a_comment_of_php_hides_no_call() {
+    for src in [
+        "<?php\nopenssl_sign($d, $s, $k, // see <?php\n  OPENSSL_ALGO_SHA1);\n",
+        "<?php\nopenssl_sign($d, $s, $k, # see <?php (\n  OPENSSL_ALGO_SHA1);\n",
+    ] {
+        assert!(scanned("a.php", src, false).0.iter().any(|f| f.contains("SHA")), "{src}");
+    }
+    both("a.php", "<?php\nhash( // the <?php tag's\n  'md5', $x);\n", &["2 MD5"]);
+    both("a.php", "<?php\nhash(\n  // e.g. \"<?xml\n  'md5', $x);\n", &["2 MD5"]);
+    both("a.php", "<b style=\"color:#fff\"><?= md5($x) ?></b>\n", &["1 MD5"]);
+    both("a.php", "<b style=color:#fff><?= md5($x) ?></b>\n", &["1 MD5"]);
+}
+
+/// SX-3: a bracket in a comment opens no call.
+#[test]
+fn a_bracket_in_a_comment_opens_no_call() {
+    for see in ["https://x.y (old", "x.y (old", "((("] {
+        let src = format!("foo(/* see {see}\n */ 1) // done\nval h = MessageDigest.getInstance(/* alg\n */ \"MD5\")\n");
+        lines_only("a.kt", &src, &["3 MD5"]);
+        let src = format!("foo(/* a\n {see}\n */ 1) // done\nval h = MessageDigest.getInstance(/* alg\n */ \"MD5\")\n");
+        lines_only("a.kt", &src, &["4 MD5"]);
+    }
+}

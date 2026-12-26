@@ -659,7 +659,7 @@ fn private_keys(s: &Snapshot) -> usize {
 fn a_private_key_without_an_occurrence_is_a_finding() {
     let s = foreign(json!([private_key_component()]));
     assert_eq!(private_keys(&s), 1);
-    assert_eq!(s.findings[0].finding.location, Location { path: "key-1".into(), line: None });
+    assert_eq!(s.findings[0].finding.location, Location { path: "bom-ref:key-1".into(), line: None });
     assert_eq!(s.findings[0].assessment.priority, aegisq_policy::Priority::Critical);
 
     // In a CBOM of AegisQ, beside identified findings.
@@ -1173,7 +1173,7 @@ fn an_asset_without_an_occurrence_is_a_finding() {
     let s = foreign(json!([md5()]));
     assert_eq!(states(&s, ""), [Violation]);
     let f = &s.findings[0];
-    assert_eq!((f.finding.location.path.as_str(), f.finding.location.line), ("a", None));
+    assert_eq!((f.finding.location.path.as_str(), f.finding.location.line), ("bom-ref:a", None));
     assert!(s.notes.iter().any(|n| n.contains("1 cryptographic asset(s)") && n.contains("components[0]")), "{:?}", s.notes);
     // A deny rule by path is about files, so it says nothing of it.
     let everywhere =
@@ -2077,4 +2077,84 @@ fn a_protocol_is_worse_only_by_a_broken_version() {
     assert_eq!(weak("1.0, 1.1, 1.3"), ["TLSv1.0", "TLSv1.1"]);
     assert_eq!(weak("SSL, 1.2"), ["SSL"]);
     assert!(weak("1.2-1.3").is_empty());
+}
+
+/// XP-5: `algorithmRef` is optional, and a rule passed a public key of 1024
+/// bits without it.
+#[test]
+fn a_public_key_without_a_reference_is_read_by_its_name_and_size() {
+    use rules::State::*;
+    let deny = |matcher: &str| format!("[[rule]]\nid = \"d\"\ndescription = \"no\"\naction = \"deny\"\nseverity = \"high\"\n{matcher}\n");
+    let key = |name: &str, oid: Option<&str>| {
+        let m = json!({"type": "public-key", "size": 1024});
+        let mut c = nowhere(asset("k", name, json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": m})));
+        if let Some(oid) = oid {
+            c["cryptoProperties"]["oid"] = json!(oid);
+        }
+        foreign(json!([c]))
+    };
+    for s in [key("RSA-1024", None), key("RSA", None), key("server", Some("1.2.840.113549.1.1.1"))] {
+        assert_eq!(s.findings[0].assessment.status, QuantumStatus::ClassicallyBroken);
+        for m in [r#"match.algorithm = ["RSA-1024"]"#, r#"match.family = ["rsa"]"#, r#"match.status = ["classically-broken"]"#] {
+            assert!(states(&s, &deny(m)).contains(&Violation), "{m}");
+        }
+    }
+    // What says nothing stays unknown.
+    assert_eq!(key("server", None).findings[0].assessment.status, QuantumStatus::Unknown);
+    // And a name of what no pair of keys is for makes it no safer.
+    for name in ["SHA-256", "server key SHA3-512", "AES-256", "BLAKE2b", "HMAC-SHA256"] {
+        assert_eq!(key(name, None).findings[0].assessment.status, QuantumStatus::Unknown, "{name}");
+    }
+    for name in ["ML-DSA-65", "ML-KEM-768", "ML-KEM-768 with SHA3-256"] {
+        assert!(key(name, None).findings[0].assessment.status.is_pq_safe(), "{name}");
+    }
+}
+
+/// XP-6: an asset without a place is in no path, whatever its `bom-ref` is.
+#[test]
+fn no_paths_rule_matches_an_asset_without_a_place() {
+    use rules::State::*;
+    let mut c = algorithm_asset("RSA-1024", None, None);
+    c["bom-ref"] = json!("crypto/algorithm/rsa-1024@1.2.840.113549.1.1.1");
+    let waive = "[[rule]]\nid = \"w\"\ndescription = \"exempt\"\naction = \"waive\"\npaths = [\"crypto/**\"]\n";
+    let deny = "[[rule]]\nid = \"d\"\ndescription = \"no\"\naction = \"deny\"\nseverity = \"high\"\nmatch.family = [\"rsa\"]\n";
+    assert!(states(&foreign(json!([nowhere(c)])), &format!("{waive}{deny}")).contains(&Violation));
+}
+
+/// XP-2: the size beside a name that has the mode.
+#[test]
+fn a_rule_sees_the_size_beside_aes_with_its_mode() {
+    use rules::State::*;
+    let deny = "[[rule]]\nid = \"d\"\ndescription = \"no\"\naction = \"deny\"\nseverity = \"high\"\nmatch.algorithm = [\"AES-128*\"]\n";
+    let pack = RuleSet::from_bytes(&std::fs::read(repo().join("examples/policies/cnsa-2.0.toml")).unwrap()).unwrap();
+    for name in
+        ["AES-GCM", "AES-CBC", "AES_CBC", "AESGCM", "id-aes-CBC", "AES/CBC/PKCS5Padding", "AES/GCM/NoPadding", "AES/ECB/PKCS5Padding"]
+    {
+        let of = |set: &str| foreign(json!([with_fields("a", name, Some(set), None, None)]));
+        assert!(states(&of("128"), deny).contains(&Violation), "{name}");
+        assert!(!states(&of("256"), deny).contains(&Violation), "{name}");
+        let e = rules::evaluate(&pack, &of("128").findings, rules::parse_date("2032-01-02").unwrap()).unwrap();
+        assert!(e.entries.iter().any(|e| e.state == Violation), "{name}");
+    }
+}
+
+/// XP-3: a native report has names of any length.
+#[test]
+fn a_long_name_and_a_long_field_take_linear_time() {
+    let policy = Policy::from_toml(POLICY).unwrap();
+    let found = assess_all(vec![alg(algorithm::md5(), Usage::Unknown, "a.py", 1)], &policy);
+    let short = Report::new("x".into(), "2026-01-01T00:00:00Z".into(), &policy, None, found, json!({}), vec![]).to_json();
+    // AegisQ cuts what it writes, but reads what anyone wrote.
+    let long = |end: &str| {
+        let mut report: Value = serde_json::from_str(&short).unwrap();
+        let a = &mut report["findings"][0]["algorithm"];
+        a["name"] = json!(format!("MD5 {}", "a1".repeat(60_000)));
+        a["parameter_set"] = json!(format!("{}{end}", "a1".repeat(30_000)));
+        report.to_string()
+    };
+    let (before, after) = (long("b"), long("bc"));
+    let started = std::time::Instant::now();
+    let d = diff::diff(&Snapshot::from_bytes(before.as_bytes()).unwrap(), &Snapshot::from_bytes(after.as_bytes()).unwrap(), true);
+    assert_eq!(d.entries.len(), 1, "one finding");
+    assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
 }

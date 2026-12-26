@@ -834,10 +834,19 @@ impl Strength {
             let [after, whole] = known.map(Option::unwrap_or_default);
             let after = Measure { bits: after.bits.or(whole.bits), size: after.size.or(whole.size), ..after };
             // A curve that is not known, by the number in its name.
-            let by_size = || before.size.and_then(|n| sized(Family::Ecdsa, n as u32)).and_then(|a| a.classical_bits);
+            let by_size = |m: &Measure| m.size.and_then(|n| sized(Family::Ecdsa, n as u32)).and_then(|a| a.classical_bits);
             match kind {
-                Kind::Curve => less(after.bits, before.bits.or_else(by_size)) || after.size.is_some() && less(after.size, before.size),
-                _ => less(after.bits, before.bits) || less(after.size, before.size),
+                // Two that are not known are compared by their numbers.
+                Kind::Curve if before.bits.is_none() => {
+                    less(after.bits.or_else(|| by_size(&after)), by_size(before)) || after.size.is_some() && less(after.size, before.size)
+                }
+                Kind::Curve => less(after.bits, before.bits) || after.size.is_some() && less(after.size, before.size),
+                // Of `BLAKE2b` with 256 no table has the bits; with 224 one has.
+                _ => {
+                    let larger = after.size.zip(before.size).is_some_and(|(a, b)| a > b);
+                    let by_bits = after.bits.is_some() || !larger;
+                    by_bits && less(after.bits, before.bits) || less(after.size, before.size)
+                }
             }
         })
     }
@@ -949,7 +958,7 @@ impl<'a> Worked<'a> {
     }
 }
 
-/// Whether `after`, at the same priority and status, is weaker than `before`
+/// Whether `after`, at no worse priority and status, is weaker than `before`
 /// in what a CBOM says beside the name: a smaller size, a curve or parameter
 /// set with fewer bits of security, one of these that is no longer given or
 /// understood, a stated level that fell, or a broken protocol version or suite
@@ -961,14 +970,19 @@ impl<'a> Worked<'a> {
 /// nothing is known of it, and what the later one lists is no change.
 fn weaker<'a>(before: &'a AssessedFinding, after: &'a AssessedFinding, worked: &mut Worked<'a>) -> bool {
     let mut algorithm = |b: &'a Option<Algorithm>, a: &'a Option<Algorithm>| {
-        let (Some(b), Some(a)) = (b, a) else { return false };
-        worked.falls(b, a)
+        match (b, a) {
+            (Some(b), Some(a)) => worked.falls(b, a),
+            // The algorithm of a signature that is no longer named.
+            (b, a) => b.is_some() && a.is_none(),
+        }
     };
     let (b, a) = (&before.finding, &after.finding);
     algorithm(&b.algorithm, &a.algorithm)
         || match (&b.asset, &a.asset) {
             (AssetKind::Certificate(b), AssetKind::Certificate(a)) => {
-                less(a.public_key_bits, b.public_key_bits)
+                // 256 bits of ECDSA are not less than 1024 of RSA.
+                let family = |c: &aegisq_core::CertificateInfo| c.public_key_algorithm.as_ref().map(|k| k.family);
+                (family(a) == family(b) || family(a).is_none()) && less(a.public_key_bits, b.public_key_bits)
                     || algorithm(&b.public_key_algorithm, &a.public_key_algorithm)
                     || algorithm(&b.signature_algorithm, &a.signature_algorithm)
             }
@@ -985,10 +999,12 @@ fn moved<'a>(before: &'a AssessedFinding, after: &'a AssessedFinding, worked: &m
     let worse = |x: QuantumStatus, y: QuantumStatus| x != y && worst_status([x, y]) == x;
     match pa.cmp(&pb) {
         std::cmp::Ordering::Less => Change::Worsened,
-        std::cmp::Ordering::Greater => Change::Improved,
-        _ if worse(sa, sb) => Change::Worsened,
-        _ if worse(sb, sa) => Change::Improved,
+        std::cmp::Ordering::Equal if worse(sa, sb) => Change::Worsened,
+        // Before "improved": `RSA` with 1024 bits, and later with no size, is
+        // called broken and then no longer (XP-1).
         _ if weaker(before, after, worked) => Change::Worsened,
+        std::cmp::Ordering::Greater => Change::Improved,
+        _ if worse(sb, sa) => Change::Improved,
         _ => Change::Unchanged,
     }
 }
