@@ -84,7 +84,8 @@
 //!   `assert_equal "x", password`;
 //! - `password << "x"`, `password by lazy { "x" }`, `password = lambda: "x"`;
 //! - a variable in a function that gives a secret:
-//!   `getPassword() { h := f("x"); return h }`;
+//!   `getPassword() { h := f("x"); return h }`; and one whose name goes on after
+//!   the secret, `getSecretKeySpec() { return f("x") }`;
 //! - the name of a key, not of a password, before braces:
 //!   `char signing_key[] = {"x"}`; `withKey("x")`; and a name with `with` in the
 //!   middle outside a call, `loginWithToken = "x"`;
@@ -99,15 +100,19 @@
 //!   (`password: >-`), and in comments the lines after an empty one and those in
 //!   `/* */`;
 //! - `value="x"` before `key="Password"` or `name="password"` in a tag;
-//! - of SQL, `INSERT INTO users (password) VALUES ('x')`.
+//! - of SQL, `INSERT INTO users (password) VALUES ('x')`, and one
+//!   plain word without quotation marks after `identified by` in small letters.
 //!
 //! Of a command, only the options that the module knows are read: not those of
-//! another program (`wget --http-passwd` is known by its name, `zip -P` is not).
-//! `curl -u` shows two numbers (`1000:1000`, which `docker` takes for a user),
-//! and a value that starts with `$` is a variable. Not read are a comment on the
-//! same line between `-k` and its value, literals in more than four others, and
-//! a command whose quotation marks do not pair up. A call that takes a user and
-//! a password is known only if `PASSWORD_AT` has it. A UUID is shown unless
+//! another program (`wget --http-passwd` is known by its name, `zip -P` is
+//! not). `curl -u` shows two numbers (`1000:1000`, which `docker` takes for a
+//! user), and a value that starts with `$` is a variable. A value without
+//! quotation marks ends at `;`, `)` or an escaped quotation mark: of `-p
+//! tiger\'lily` the end is shown. Not read are a comment on the same line
+//! between `-k` and its value, literals in more than four others, and a command
+//! whose quotation marks do not pair up. A call that takes a user and a
+//! password is known only if `PASSWORD_AT` has it, and the salt in
+//! `define('AUTH_SALT', 'x')` is no secret name. A UUID is shown unless
 //! something marks it.
 //!
 //! `password_hash = "md5"` names an algorithm and stays, `password_hash = "x"`

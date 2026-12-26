@@ -301,6 +301,8 @@ fn the_forms_that_the_comment_names_as_shown_are() {
         "password: >-\n  %",
         "<add value=\"%\" key=\"Password\"/>",
         "INSERT INTO users (password) VALUES ('%')",
+        "function getSecretKeySpec() { return md5(\"%\"); }",
+        "# password:\n#\n# %",
         "zip -P % a",
         "define('AUTH_SALT', '%')",
         "connect(\"bob\", \"%\")",
