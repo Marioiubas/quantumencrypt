@@ -10,7 +10,7 @@ const VALUES: &[&str] = &["tigerlily", "tiger-lily", "Wombat9lily", "hunter2x"];
 
 /// Each text with each of `values`: as one text if it is one line, and each of
 /// its lines as the excerpt of a finding there.
-fn masked_with(values: &[&str], texts: &[&str]) {
+pub(super) fn masked_with(values: &[&str], texts: &[&str]) {
     let mut shown = Vec::new();
     for text in texts {
         for value in values {
@@ -31,11 +31,11 @@ fn masked_with(values: &[&str], texts: &[&str]) {
     assert!(shown.is_empty(), "{shown:#?}");
 }
 
-fn masked(texts: &[&str]) {
+pub(super) fn masked(texts: &[&str]) {
     masked_with(VALUES, texts);
 }
 
-fn stays(texts: &[&str]) {
+pub(super) fn stays(texts: &[&str]) {
     let mut changed = Vec::new();
     for text in texts {
         let context = Context::new(text);
