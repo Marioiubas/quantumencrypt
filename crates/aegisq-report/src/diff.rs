@@ -22,15 +22,16 @@ use crate::cbom::{assumptions_digest, evidence_digest};
 use crate::cbom_in::{self, weak_versions_of, CbomError};
 use crate::json_in::json_error;
 use crate::{Summary, SCHEMA_VERSION};
-use aegisq_core::algorithm::ecdsa;
-use aegisq_core::recognised::recognised;
+use aegisq_core::algorithm::{curve_alone, ecdsa};
+use aegisq_core::recognised::{named, recognised};
 use aegisq_core::untrusted::{markdown_code, markdown_text, safe_text, terminal_document, MAX_MESSAGE};
-use aegisq_core::{AiAsset, AiKind, AiRoute, Algorithm, AssetKind, Family, KeyMaterialKind, QuantumStatus};
-use aegisq_policy::beside::{as_in_a_name, beside, without_group};
+use aegisq_core::{AiAsset, AiKind, AiRoute, Algorithm, AssetKind, Family, KeyMaterialKind, Primitive, QuantumStatus};
+use aegisq_policy::beside::{as_in_a_name, beside, key_size, leaves_size_open, sized, sized_by, without_group};
 use aegisq_policy::{assign_fingerprints, worst_status, AssessedFinding, Document, EvidenceCoverage, PolicyOrigin, Priority};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt::Write;
 
 /// The parts of an AegisQ JSON report that a diff needs.
@@ -659,52 +660,155 @@ fn entry(change: Change, f: &AssessedFinding, before: Option<&AssessedFinding>, 
     }
 }
 
-/// What a report calls broken in a protocol, each version in one spelling: a
-/// report of an older AegisQ can have `TLSv1` for `TLSv1.0`.
-fn broken(weak: &[String]) -> BTreeSet<String> {
-    let one = |w: &String| {
-        let versions = weak_versions_of(w);
-        if versions.is_empty() {
-            return vec![w.trim().to_ascii_lowercase()];
-        }
-        versions.into_iter().map(str::to_string).collect()
-    };
-    weak.iter().flat_map(one).collect()
+/// What a report calls broken in a protocol: its versions by age, each in one
+/// spelling (a report of an older AegisQ can have `TLSv1` for `TLSv1.0`), and
+/// the names of algorithms and suites.
+#[derive(Default, PartialEq)]
+struct Broken<'a> {
+    versions: BTreeSet<usize>,
+    names: HashSet<Cow<'a, str>>,
 }
 
-/// How strong algorithms are, by family: the digest of a signature is not the
+impl<'a> Broken<'a> {
+    fn of(weak: &'a [String]) -> Self {
+        let mut out = Self::default();
+        for w in weak {
+            match weak_versions_of(w) {
+                Some(ages) => out.versions.extend(ages),
+                None if w.contains(|c: char| c.is_ascii_uppercase()) => _ = out.names.insert(w.trim().to_ascii_lowercase().into()),
+                None => _ = out.names.insert(w.trim().into()),
+            }
+        }
+        out
+    }
+
+    /// Whether something is broken in `after` that is not in `self`. Of the
+    /// versions the oldest one that only one of them has decides: TLS 1.1 in
+    /// the place of TLS 1.0 is no worse, and TLS 1.0 beside it is.
+    fn grows(&self, after: &Self) -> bool {
+        self.versions.symmetric_difference(&after.versions).next().is_some_and(|oldest| after.versions.contains(oldest))
+            || after.names.iter().any(|n| !self.names.contains(n))
+    }
+}
+
+/// The algorithms whose strengths can be compared with each other.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Kind {
+    /// All elliptic curves: ECDH and ECDSA on P-256 are alike.
+    Curve,
+    Digest,
+    Of(Family),
+}
+
+impl Kind {
+    fn of(f: Family) -> Self {
+        match f {
+            Family::Ecdsa | Family::Ecdh | Family::EdDsa | Family::Xdh => Kind::Curve,
+            Family::Md5 | Family::Sha1 | Family::Sha2 | Family::Sha3 | Family::Blake => Kind::Digest,
+            f => Kind::Of(f),
+        }
+    }
+
+    fn has_modulus(self) -> bool {
+        matches!(self, Kind::Of(Family::Rsa | Family::Dh | Family::Dsa))
+    }
+
+    /// Of these, one can take the place of another, and the bits tell which is
+    /// weaker.
+    fn is_public_key(self) -> bool {
+        self == Kind::Curve || self.has_modulus()
+    }
+}
+
+/// How strong the algorithms of one [`Kind`] are, by the weakest of them.
+#[derive(Clone, Copy, Default)]
+struct Measure {
+    /// Bits of security, by a table or as the CBOM claims.
+    bits: Option<u16>,
+    /// The size of the key or the digest, or the number of the parameter set.
+    /// Many sizes have the same bits (all of 160 to 223 for a curve), and what
+    /// a CBOM claims can stay the same while the size falls. Of a named curve
+    /// only where it is weak: from 112 bits on the bits are all that counts,
+    /// and brainpoolP512r1 is not less than P-521.
+    size: Option<u64>,
+    broken: bool,
+}
+
+/// The smaller one, or the one that is known.
+fn least<T: Ord>(a: Option<T>, b: Option<T>) -> Option<T> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+/// Whether what was known is less now, or not known any more.
+fn less<T: PartialOrd>(after: Option<T>, before: Option<T>) -> bool {
+    before.is_some_and(|b| after.is_none_or(|a| a < b))
+}
+
+/// The number that says the size in a parameter set: 256 in `AES-256`,
+/// `SLH-DSA-SHA2-256s` and `SHA-512/256`, 160 for `SHA-1`, 2048 in
+/// `2048 SHA-256`.
+fn size_in(set: &str) -> Option<u64> {
+    let set = set.trim();
+    let digest = || named(set).into_iter().find(|a| Kind::of(a.family) == Kind::Digest).and_then(|a| a.parameter_set);
+    let digest = if set.starts_with(|c: char| c.is_ascii_digit()) { None } else { digest() };
+    let set = digest.as_deref().unwrap_or(set);
+    // Each number with what stands before it.
+    let mut numbers: Vec<(&str, Option<u64>)> = Vec::new();
+    let mut rest = set;
+    while let Some(start) = rest.find(|c: char| c.is_ascii_digit()).filter(|_| numbers.len() < 3) {
+        let end = rest[start..].find(|c: char| !c.is_ascii_digit()).map_or(rest.len(), |n| start + n);
+        numbers.push((&rest[..start], rest[start..end].parse().ok()));
+        rest = &rest[end..];
+    }
+    // The 2 of SHA2 is no size.
+    let sha = |(word, n): &(&str, _)| word.trim_end_matches('-').to_ascii_lowercase().ends_with("sha") && matches!(n, Some(2 | 3));
+    let at = usize::from(numbers.len() > 1 && numbers.first().is_some_and(sha));
+    // A digest that is cut has the length that it is cut to.
+    let cut = numbers.get(at + 1).filter(|(word, _)| *word == "/");
+    cut.or(numbers.get(at)).and_then(|(_, n)| *n)
+}
+
+/// The modulus in a parameter set: the number that it starts with, or one that
+/// is no length of a digest (`SHA-256, 2048`). The 15 of `group15` is none.
+fn modulus_in(set: &str) -> Option<u64> {
+    let numbers = || set.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse::<u64>().ok()).filter(|n| *n >= 256);
+    let first = || size_in(set).filter(|n| *n >= 256);
+    let leads = set.trim_start().starts_with(|c: char| c.is_ascii_digit());
+    if leads {
+        key_size(set).map(u64::from).or_else(first)
+    } else {
+        numbers().find(|n| *n > 512).or_else(first)
+    }
+}
+
+/// How strong algorithms are, by kind: the digest of a signature is not the
 /// size of its key.
 #[derive(Default)]
-struct Strength {
-    /// The fewest bits of security.
-    bits: HashMap<Family, u16>,
-    /// The smallest modulus of RSA, DH and DSA, of which many have the same
-    /// bits, and the first number of a parameter set whose bits are not known.
-    size: HashMap<Family, u64>,
-}
-
-fn has_modulus(f: Family) -> bool {
-    matches!(f, Family::Rsa | Family::Dh | Family::Dsa)
-}
+struct Strength(HashMap<Kind, Measure>);
 
 impl Strength {
-    fn of<'a>(algorithms: impl IntoIterator<Item = &'a Algorithm>) -> Self {
+    /// `whole` is the algorithm of the finding, whose status is that of all its
+    /// parts, and whose fields are as the CBOM has them.
+    fn of<'a>(whole: Option<&Algorithm>, parts: impl IntoIterator<Item = &'a Algorithm>) -> Self {
         let mut out = Self::default();
-        for a in algorithms {
-            // One strength for all curves: ECDH and ECDSA on P-256 are alike.
-            let family = match a.family {
-                Family::Ecdsa | Family::Ecdh | Family::EdDsa | Family::Xdh => Family::Ecdsa,
-                f => f,
-            };
-            if let Some(b) = a.classical_bits {
-                out.bits.entry(family).and_modify(|old| *old = b.min(*old)).or_insert(b);
+        for (a, is_part) in parts.into_iter().map(|a| (a, true)).chain(whole.map(|a| (a, false))) {
+            let kind = Kind::of(a.family);
+            let mut bits = a.classical_bits;
+            let mut size = size_of(a);
+            if kind == Kind::Curve && is_part && a.curve.is_some() && bits.is_some_and(|b| b < 112) {
+                size = a.name.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).filter(|n| *n < 256).max();
             }
-            let digits = a.parameter_set.as_deref().unwrap_or_default().trim_start_matches(|c: char| !c.is_ascii_digit());
-            let number = digits[..digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len())].parse::<u64>().ok();
-            // The 15 of `group15` is no modulus.
-            if let Some(n) = number.filter(|n| if has_modulus(family) { *n >= 256 } else { a.classical_bits.is_none() }) {
-                out.size.entry(family).and_modify(|old| *old = n.min(*old)).or_insert(n);
+            if kind.has_modulus() {
+                // Below 1024 no table has a value.
+                bits = bits.or(size.filter(|n| *n < 1024).map(|n| n as u16 / 16));
             }
+            let m = out.0.entry(kind).or_default();
+            m.bits = least(m.bits, bits);
+            m.size = least(m.size, size);
+            m.broken |= is_part && a.status == QuantumStatus::ClassicallyBroken;
         }
         out
     }
@@ -712,48 +816,153 @@ impl Strength {
     /// Whether something in `self` is less in `after`, or not there. `whole` is
     /// asked for what `after` does not have.
     fn falls(&self, after: &Self, whole: &Self) -> bool {
-        fn less<T: PartialOrd>(before: &T, after: Option<&T>) -> bool {
-            after.is_none_or(|a| a < before)
-        }
-        let has_bits = |f: &Family| after.bits.contains_key(f) || whole.bits.contains_key(f);
-        self.bits.iter().any(|(f, bits)| less(bits, after.bits.get(f).or(whole.bits.get(f))))
-            || self.size.iter().any(|(f, size)| {
-                // Of two curves the bits say which is weaker: 448 is not less
-                // than 25519.
-                let rated = self.bits.contains_key(f) && has_bits(f) && !has_modulus(*f);
-                !rated && less(size, after.size.get(f).or(whole.size.get(f)))
-            })
+        self.0.iter().any(|(kind, before)| {
+            let known = [after, whole].map(|s| s.0.get(kind).copied());
+            if known.iter().all(Option::is_none) {
+                if before.bits.is_none() && before.size.is_none() {
+                    return false;
+                }
+                // RSA in the place of ECDSA. A broken part that is gone is no
+                // loss.
+                let public = || [after, whole].into_iter().flat_map(|s| &s.0).filter(|(k, _)| k.is_public_key()).map(|(_, m)| m.bits);
+                return if kind.is_public_key() && public().next().is_some() {
+                    less(public().fold(None, least), before.bits)
+                } else {
+                    !before.broken
+                };
+            }
+            let [after, whole] = known.map(Option::unwrap_or_default);
+            let after = Measure { bits: after.bits.or(whole.bits), size: after.size.or(whole.size), ..after };
+            // A curve that is not known, by the number in its name.
+            let by_size = || before.size.and_then(|n| sized(Family::Ecdsa, n as u32)).and_then(|a| a.classical_bits);
+            match kind {
+                Kind::Curve => less(after.bits, before.bits.or_else(by_size)) || after.size.is_some() && less(after.size, before.size),
+                _ => less(after.bits, before.bits) || less(after.size, before.size),
+            }
+        })
+    }
+
+    /// Whether `after` has a broken part of a kind of which nothing in `self` is
+    /// broken: the SHA-1 of `SHA1withRSA`.
+    fn breaks(&self, after: &Self) -> bool {
+        let weak = |m: &Measure| m.broken || m.bits.is_some_and(|b| b < 112);
+        let had = |kind: Kind| self.0.iter().any(|(k, m)| weak(m) && (*k == kind || k.is_public_key() && kind.is_public_key()));
+        after.0.iter().any(|(kind, m)| m.broken && !had(*kind))
     }
 }
 
-/// How strong an algorithm is with what stands beside its name, and how strong
-/// that is alone: `SHA-3` is read as SHA3-256, and SHA3-512 beside it counts.
-fn strength(a: &Algorithm) -> [Strength; 2] {
-    let found = recognised(a);
-    let mut fields = beside(a).map(|b| b.algorithms).unwrap_or_default();
-    // A curve also where the name with it says no more than without: `ECIES`.
-    let curve = |text: &Option<String>| text.as_deref().map(|t| ecdsa(Some(as_in_a_name(without_group(t))))).filter(|c| c.curve.is_some());
-    fields.extend([&a.parameter_set, &a.curve].into_iter().filter_map(curve));
-    [Strength::of([a].into_iter().chain(&found.by_name).chain(&found.by_oid).chain(&fields)), Strength::of(&fields)]
+/// The size that stands beside the name of `a`: of an elliptic curve only a
+/// plain number, as a curve goes by its bits.
+fn size_of(a: &Algorithm) -> Option<u64> {
+    let set = a.parameter_set.as_deref()?;
+    match Kind::of(a.family) {
+        Kind::Curve if a.classical_bits.is_some() => {
+            // That of X25519 is given as 253 to 256 and means nothing.
+            let any = matches!(a.family, Family::Ecdsa | Family::Ecdh);
+            key_size(set).filter(|_| any).map(u64::from)
+        }
+        Kind::Curve if curve_alone(as_in_a_name(without_group(set))).is_some() => None,
+        Kind::Curve => size_in(set).filter(|n| (100..=1024).contains(n)),
+        kind if kind.has_modulus() => modulus_in(set),
+        _ => size_in(set),
+    }
+}
+
+/// What is compared of an algorithm.
+struct Rated {
+    /// With what stands beside its name.
+    all: Strength,
+    /// What stands there alone: `RSA-1024` with 4096 and then 2048 beside it is
+    /// weaker, although the name has less.
+    beside: Strength,
+    /// The bits, the size and the NIST level that the finding itself has. They
+    /// can fall where the name says less still.
+    claimed: [Option<u64>; 3],
+}
+
+impl Rated {
+    fn of(a: &Algorithm) -> Self {
+        let found = recognised(a);
+        let mut fields = beside(a).map(|b| b.algorithms).unwrap_or_default();
+        // A curve also where the name with it says no more than without: `ECIES`.
+        let curve = |text: &Option<String>| {
+            let text = as_in_a_name(without_group(text.as_deref()?));
+            Some(ecdsa(Some(text))).filter(|c| c.curve.is_some())
+        };
+        fields.extend([&a.parameter_set, &a.curve].into_iter().filter_map(curve));
+        let mut known: Vec<Algorithm> = found.by_name.into_iter().chain(found.by_oid).collect();
+        // The 384 beside `SHA384withECDSA` is the size of the key, although the
+        // name has that number.
+        let by_size = a.parameter_set.as_deref().map(|set| sized_by(set, &known, &fields)).unwrap_or_default();
+        fields.extend(by_size.into_iter().filter(|a| Kind::of(a.family) == Kind::Curve));
+        // `SHA-3` is read as SHA3-256: its size is what stands beside it.
+        let size = size_of(a).map(|n| n.to_string());
+        for open in known.iter_mut().filter(|k| leaves_size_open(&a.name, k) && k.parameter_set != size) {
+            (open.parameter_set, open.classical_bits) = (None, None);
+        }
+        let level = Some(a.nist_quantum_level).filter(|l| *l > 0);
+        Self {
+            all: Strength::of(Some(a), known.iter().chain(&fields)),
+            beside: Strength::of(None, &fields),
+            claimed: [a.classical_bits.map(u64::from), size_of(a), level.map(u64::from)],
+        }
+    }
+}
+
+/// What was worked out for the comparison, once for each algorithm and list:
+/// a report can have a hundred thousand findings of one.
+#[derive(Default)]
+struct Worked<'a> {
+    strengths: HashMap<&'a Algorithm, Rated>,
+    broken: HashMap<&'a [String], Broken<'a>>,
+}
+
+impl<'a> Worked<'a> {
+    fn falls(&mut self, before: &'a Algorithm, after: &'a Algorithm) -> bool {
+        // ML-DSA in the place of RSA is a gain, whatever the numbers are.
+        let to_pq = || {
+            let public = matches!(after.primitive, Primitive::Signature | Primitive::Pke | Primitive::KeyAgree | Primitive::Kem);
+            public && after.status.is_pq_safe() && !before.status.is_pq_safe()
+        };
+        if before == after || to_pq() {
+            return false;
+        }
+        for x in [before, after] {
+            self.strengths.entry(x).or_insert_with(|| Rated::of(x));
+        }
+        let (b, a) = (&self.strengths[before], &self.strengths[after]);
+        // Of two algorithms the numbers can mean different things.
+        let same = before.name == after.name || Kind::of(before.family) == Kind::of(after.family);
+        let claims_less = || b.claimed.iter().zip(a.claimed).any(|(b, a)| a.is_some() && less(a, *b));
+        same && claims_less() || b.all.falls(&a.all, &a.all) || b.beside.falls(&a.beside, &a.all) || b.all.breaks(&a.all)
+    }
+
+    fn grows(&mut self, before: &'a [String], after: &'a [String]) -> bool {
+        // Of a report that does not list them nothing is known.
+        if before.is_empty() || before == after {
+            return false;
+        }
+        for x in [before, after] {
+            self.broken.entry(x).or_insert_with(|| Broken::of(x));
+        }
+        self.broken[before].grows(&self.broken[after])
+    }
 }
 
 /// Whether `after`, at the same priority and status, is weaker than `before`
 /// in what a CBOM says beside the name: a smaller size, a curve or parameter
 /// set with fewer bits of security, one of these that is no longer given or
-/// understood, or a protocol version that is broken and was not there (GX-4,
-/// V8-4, X4-4). Curves with the same bits are alike here, and so are two modes
-/// at the same status: that is another content and not a worse one. In a native
-/// report these are part of the name, or of the evidence.
+/// understood, a stated level that fell, or a broken protocol version or suite
+/// that was not there (GX-4, V8-4, X4-4). Curves with the same bits are alike
+/// here, and so are two modes at the same status: that is another content and
+/// not a worse one. In a native report these are part of the name, or of the
+/// evidence.
 /// A CBOM of an older AegisQ does not list what is broken in a protocol: then
 /// nothing is known of it, and what the later one lists is no change.
-fn weaker(before: &AssessedFinding, after: &AssessedFinding) -> bool {
-    fn less<T: PartialOrd>(after: Option<T>, before: Option<T>) -> bool {
-        before.is_some_and(|b| after.is_none_or(|a| a < b))
-    }
-    let algorithm = |b: &Option<Algorithm>, a: &Option<Algorithm>| {
+fn weaker<'a>(before: &'a AssessedFinding, after: &'a AssessedFinding, worked: &mut Worked<'a>) -> bool {
+    let mut algorithm = |b: &'a Option<Algorithm>, a: &'a Option<Algorithm>| {
         let (Some(b), Some(a)) = (b, a) else { return false };
-        let ([b, b_fields], [a, a_fields]) = (strength(b), strength(a));
-        b.falls(&a, &a) || b_fields.falls(&a_fields, &a)
+        worked.falls(b, a)
     };
     let (b, a) = (&before.finding, &after.finding);
     algorithm(&b.algorithm, &a.algorithm)
@@ -763,10 +972,7 @@ fn weaker(before: &AssessedFinding, after: &AssessedFinding) -> bool {
                     || algorithm(&b.public_key_algorithm, &a.public_key_algorithm)
                     || algorithm(&b.signature_algorithm, &a.signature_algorithm)
             }
-            (AssetKind::Protocol(b), AssetKind::Protocol(a)) => {
-                let had = broken(&b.weak_versions);
-                !had.is_empty() && broken(&a.weak_versions).iter().any(|v| !had.contains(v))
-            }
+            (AssetKind::Protocol(b), AssetKind::Protocol(a)) => worked.grows(&b.weak_versions, &a.weak_versions),
             _ => false,
         }
 }
@@ -774,7 +980,7 @@ fn weaker(before: &AssessedFinding, after: &AssessedFinding) -> bool {
 /// How a finding that is active in both scans changed: by priority, and at
 /// the same priority by quantum status (a protocol that no longer offers the
 /// hybrid group can stay `low`).
-fn moved(before: &AssessedFinding, after: &AssessedFinding) -> Change {
+fn moved<'a>(before: &'a AssessedFinding, after: &'a AssessedFinding, worked: &mut Worked<'a>) -> Change {
     let ((pb, sb), (pa, sa)) = [before, after].map(|f| (f.assessment.priority, f.assessment.status)).into();
     let worse = |x: QuantumStatus, y: QuantumStatus| x != y && worst_status([x, y]) == x;
     match pa.cmp(&pb) {
@@ -782,7 +988,7 @@ fn moved(before: &AssessedFinding, after: &AssessedFinding) -> Change {
         std::cmp::Ordering::Greater => Change::Improved,
         _ if worse(sa, sb) => Change::Worsened,
         _ if worse(sb, sa) => Change::Improved,
-        _ if weaker(before, after) => Change::Worsened,
+        _ if weaker(before, after, worked) => Change::Worsened,
         _ => Change::Unchanged,
     }
 }
@@ -1110,6 +1316,7 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
     }
 
     let mut unchanged_other_evidence = 0;
+    let mut worked = Worked::default();
     for (i, a) in after.findings.iter().enumerate() {
         let mut e = match pairs.of_after[i].map(|b| &before.findings[b]) {
             None if a.is_active() => entry(Change::New, a, None, Some(a)),
@@ -1119,7 +1326,7 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
                 (true, false) => entry(Change::Suppressed, a, Some(b), Some(a)),
                 (false, true) => entry(Change::Unsuppressed, a, Some(b), Some(a)),
                 (false, false) => continue,
-                (true, true) => entry(moved(b, a), a, Some(b), Some(a)),
+                (true, true) => entry(moved(b, a, &mut worked), a, Some(b), Some(a)),
             },
         };
         *counts.entry(e.change.label().into()).or_default() += 1;
@@ -1598,6 +1805,59 @@ mod tests {
 
     fn f(a: aegisq_core::Algorithm, usage: Usage, path: &str, line: usize) -> Finding {
         Finding::new(AssetKind::Algorithm, Some(a), usage, Location { path: path.into(), line: Some(line) }, "t")
+    }
+
+    #[test]
+    fn the_size_in_a_parameter_set() {
+        for (set, want) in [
+            ("256", Some(256)),
+            ("AES-256", Some(256)),
+            ("2048 SHA-256", Some(2048)),
+            ("SHA2-256s", Some(256)),
+            ("SHA2-256", Some(256)),
+            ("SHA3-512", Some(512)),
+            ("SLH-DSA-SHA2-192f", Some(192)),
+            ("SHAKE-128f", Some(128)),
+            ("SHA-512/256", Some(256)),
+            ("SHA-1", Some(160)),
+            // No size, and the same in both CBOMs.
+            ("SHA2", Some(2)),
+            ("ML-KEM-768", Some(768)),
+            ("99999999999999999999", None),
+            ("", None),
+            ("\u{663}\u{e9}", None),
+        ] {
+            assert_eq!(size_in(set), want, "{set}");
+        }
+        for (set, want) in [
+            ("2048", Some(2048)),
+            ("160", Some(160)),
+            ("512 SHA-256", Some(512)),
+            ("SHA-256, 2048", Some(2048)),
+            ("SHA-512, 1024", Some(1024)),
+            ("SHA-512", Some(512)),
+            ("group15", None),
+        ] {
+            assert_eq!(modulus_in(set), want, "{set}");
+        }
+    }
+
+    /// The cost is that of the different algorithms and lists, and not that of
+    /// the findings, of which a small CBOM can have a hundred thousand.
+    #[test]
+    fn each_algorithm_is_worked_out_once() {
+        let algorithms: Vec<Algorithm> = (0..3000).map(|i| algorithm::rsa(Some([4096, 2048, 1024][i % 3]))).collect();
+        let lists: Vec<Vec<String>> = (0..3000).map(|i| vec![["TLSv1.0", "SSLv3", "3DES"][i % 3].to_string()]).collect();
+        let mut worked = Worked::default();
+        for i in 0..2999 {
+            assert_eq!(worked.falls(&algorithms[i], &algorithms[i + 1]), i % 3 != 2, "{i}");
+            assert!(worked.grows(&lists[i], &lists[i + 1]), "{i}");
+        }
+        assert_eq!((worked.strengths.len(), worked.broken.len()), (3, 3));
+        // The same again needs no work at all.
+        let mut worked = Worked::default();
+        assert!(!worked.falls(&algorithms[0], &algorithms[3]) && !worked.grows(&lists[0], &lists[3]));
+        assert!(worked.strengths.is_empty() && worked.broken.is_empty());
     }
 
     /// U68A-6, GX-5: each finding of the earlier CBOM was taken from the front
