@@ -28,6 +28,7 @@ use crate::ast;
 use aegisq_core::untrusted::safe_identifier;
 use aegisq_core::{AiAsset, AiEndpoint, AiKind, Confidence, Location};
 use regex::Regex;
+use std::ops::Range;
 use std::sync::LazyLock;
 
 /// URLs longer than this are not normalised.
@@ -426,9 +427,34 @@ fn literal_content(lit: &str) -> &str {
     lit[start..].trim_start_matches(['"', '\'', '`']).trim_end_matches('#').trim_end_matches(['"', '\'', '`'])
 }
 
-/// Quoted segments of a line, for files without syntax analysis.
-static QUOTED_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#""(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\\n]|\\.)*`"#).expect("quoted regex"));
+/// The quoted segments of a line, with their quotes, for files without
+/// syntax analysis: `"`, `'` or `` ` `` up to the next one that no backslash
+/// escapes. The line is read once from left to right: when a quote has no end,
+/// no later one of its kind has, and none is looked for again (U45A-7).
+fn quoted(line: &str) -> Vec<Range<usize>> {
+    let bytes = line.as_bytes();
+    let mut out = Vec::new();
+    let mut open = [false; 128];
+    let mut i = 0;
+    while i < bytes.len() {
+        let q = bytes[i];
+        i += 1;
+        if !matches!(q, b'"' | b'\'' | b'`') || open[usize::from(q)] {
+            continue;
+        }
+        let mut end = i;
+        while end < bytes.len() && bytes[end] != q {
+            end += if bytes[end] == b'\\' { 2 } else { 1 };
+        }
+        if end < bytes.len() {
+            out.push(i - 1..end + 1);
+            i = end + 1;
+        } else {
+            open[usize::from(q)] = true;
+        }
+    }
+    out
+}
 
 /// What starts a comment line in one kind of file. A marker of another
 /// format is content: in YAML `'` starts a quoted key and `--` an argument
@@ -504,10 +530,9 @@ pub fn scan_source(rel_path: &str, text: &str, analysis: Option<&ast::Analysis>,
                     continue;
                 }
                 let model_key = names_model_key(line);
-                for m in QUOTED_RE.find_iter(line) {
-                    let s = m.as_str();
-                    let credential_key = under_credential_key(&line[..m.start()]);
-                    c.span(i + 1, Context::Source, &s[1..s.len() - 1], model_key, credential_key);
+                for m in quoted(line) {
+                    let credential_key = under_credential_key(&line[..m.start]);
+                    c.span(i + 1, Context::Source, &line[m.start + 1..m.end - 1], model_key, credential_key);
                 }
             }
             c.finish(warnings)
@@ -522,7 +547,7 @@ pub fn scan_source(rel_path: &str, text: &str, analysis: Option<&ast::Analysis>,
 /// literal on it, and the walk stops at [`MAX_PER_FILE`] assets. The key a
 /// literal is assigned to is looked for right before it, so a long line (a
 /// minified bundle) costs no more.
-fn scan_literals(rel_path: &str, text: &str, literals: Vec<std::ops::Range<usize>>, warnings: &mut Vec<String>) -> Vec<AiAsset> {
+fn scan_literals(rel_path: &str, text: &str, literals: Vec<Range<usize>>, warnings: &mut Vec<String>) -> Vec<AiAsset> {
     let lines = super::credentials::Lines::new(text);
     let mut c = Collector::new(rel_path);
     // (line number, its model-key check)
@@ -565,18 +590,18 @@ pub fn scan_config(rel_path: &str, text: &str, bare_values: bool, warnings: &mut
         if comments.is_line(raw) {
             continue;
         }
-        let quoted: Vec<regex::Match<'_>> = QUOTED_RE.find_iter(raw).collect();
+        let quoted = quoted(raw);
         // A ` #` inside quotes starts no comment (`"title": "Issue #5"`).
         let comment = raw.match_indices(" #").map(|(p, _)| p).find(|p| {
-            let next = quoted.partition_point(|q| q.start() <= *p);
-            comments.hash() && (next == 0 || quoted[next - 1].end() <= *p)
+            let next = quoted.partition_point(|q| q.start <= *p);
+            comments.hash() && (next == 0 || quoted[next - 1].end <= *p)
         });
         let line = &raw[..comment.unwrap_or(raw.len())];
         let model_key = names_model_key(line);
         let mut spans: Vec<(&str, bool)> = quoted
             .iter()
-            .filter(|m| m.end() <= line.len())
-            .map(|m| (&m.as_str()[1..m.as_str().len() - 1], !bare_values || under_credential_key(&line[..m.start()])))
+            .filter(|m| m.end <= line.len())
+            .map(|m| (&line[m.start + 1..m.end - 1], !bare_values || under_credential_key(&line[..m.start])))
             .collect();
         if spans.is_empty() {
             let (key, value) = match (line.find('='), line.find(": ")) {
@@ -755,7 +780,7 @@ mod tests {
         let one_line = format!("x = [{}]\n", "\"\", ".repeat(1024 * 1024 / 4));
         let many_lines = "\"\"\n".repeat(1024 * 1024 / 3);
         for text in [one_line, many_lines] {
-            let literals: Vec<std::ops::Range<usize>> = text.match_indices("\"\"").map(|(i, _)| i..i + 2).collect();
+            let literals: Vec<Range<usize>> = text.match_indices("\"\"").map(|(i, _)| i..i + 2).collect();
             let started = std::time::Instant::now();
             assert!(scan_literals("big.js", &text, literals, &mut Vec::new()).is_empty());
             let took = started.elapsed();
@@ -763,7 +788,7 @@ mod tests {
         }
         // The walk stops at the cap.
         let many = "\"gpt-4o\"\n".repeat(MAX_PER_FILE + 10);
-        let literals: Vec<std::ops::Range<usize>> = many.match_indices("\"gpt-4o\"").map(|(i, _)| i..i + 8).collect();
+        let literals: Vec<Range<usize>> = many.match_indices("\"gpt-4o\"").map(|(i, _)| i..i + 8).collect();
         assert_eq!(scan_literals("m.js", &many, literals, &mut Vec::new()).len(), MAX_PER_FILE);
     }
 
@@ -790,12 +815,40 @@ mod tests {
         for got in [
             scan_config("a.json", &json, true, &mut Vec::new()),
             scan_source("a.rb", &json, None, &mut Vec::new()),
-            scan_literals("a.js", &json, QUOTED_RE.find_iter(&json).map(|m| m.range()).collect(), &mut Vec::new()),
+            scan_literals("a.js", &json, quoted(&json), &mut Vec::new()),
         ] {
             assert_eq!(names(&got), [(AiKind::AiEndpoint, "api.openai.com", Some(1))]);
         }
         // Outside quotes, ` #` still starts a comment.
         assert!(scan_config("a.yaml", "a: \"b\" # https://api.openai.com\n", true, &mut Vec::new()).is_empty());
+    }
+
+    /// U45A-7: the quoted parts of a line are those that the pattern found,
+    /// which this module used before, in one pass.
+    #[test]
+    fn quoted_parts_are_read_once() {
+        let re = Regex::new(r#""(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\\n]|\\.)*`"#).unwrap();
+        let pieces = ["\"", "'", "`", "\\", "a", "\u{e9}", "\u{3000}", "\\\"", " #", ": "];
+        let mut n = 7u64;
+        for _ in 0..20_000 {
+            let mut line = String::new();
+            for _ in 0..12 {
+                n = n.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                line.push_str(pieces[(n >> 33) as usize % pieces.len()]);
+            }
+            assert_eq!(quoted(&line), re.find_iter(&line).map(|m| m.range()).collect::<Vec<_>>(), "{line}");
+        }
+        for (what, before, piece) in [
+            ("escaped quotes", "x: \"", "mcpServers'x\\\""),
+            ("three kinds", "x: ", "a'b\\`c\\\"d\\'"),
+            ("no escapes", "x: `", "'a' \"b\\\" # "),
+        ] {
+            let make = |n| format!("{before}{}", piece.repeat(n));
+            crate::growth::assert_linear(what, 8_000, make, |text| {
+                scan_config("a.yaml", text, true, &mut Vec::new());
+                scan_source("a.rb", text, None, &mut Vec::new());
+            });
+        }
     }
 
     /// U5b-7: a marker of another format hid lines of configuration and of

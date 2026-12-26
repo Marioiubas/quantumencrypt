@@ -24,8 +24,9 @@
 //! on purpose: in Claude Code's own `.claude.json`, only the top-level and
 //! per-project `mcpServers` are looked at, since the rest is the user's
 //! history; the text of a Markdown file and other source languages are not
-//! looked at; and servers under a key that has none of these names are not
-//! seen.
+//! looked at; servers under a key that has none of these names are not seen;
+//! and in YAML and TOML neither is a server that is written on one line below
+//! `mcp` or `servers` (`a: {command: npx}`, `a = { command = "npx" }`).
 //!
 //! **Bounded.** Files over [`MAX_FILE`] bytes or nested deeper than
 //! [`MAX_DEPTH`] are skipped with a warning; at most [`MAX_SERVERS`]
@@ -43,7 +44,7 @@
 //! |---|---|---|
 //! | server name (the key) | control and other invisible characters dropped, secrets masked, at most 64 characters | a name that holds a URL |
 //! | `command` | the base name (`npx`, a path's last segment; the first word of a list, where the client takes one) when it is a plain program name (`[A-Za-z0-9._+-]`, at most 64) | the rest of the path; a command with embedded arguments or spaces entirely |
-//! | `args` | for the launchers named below only: each package or image, when it is a plain name of a registry, every flag before it is known to the launcher's flag table, and it matches no credential pattern; and whether it is pinned to one exact version. For every command, the scheme, host and port of an argument that is an `http` or `https` address | every other argument; a path, URL, repository or alias in a package's place; the package after an unknown flag |
+//! | `args` | for the launchers named below only: each package or image, when it is a plain name of a registry, every flag before it is known to the launcher's flag table, and it matches no credential pattern; and whether it is pinned to one exact version. For every command, the scheme, host and port of an argument that is an `http`, `https`, `ws` or `wss` address | every other argument; a path, URL, repository or alias in a package's place; the package after an unknown flag |
 //! | `env` | variable names, when well formed and unlike a credential | every value |
 //! | `url`, `serverUrl`, `httpUrl` | each normalised: scheme, host, port ([`super::endpoint::normalise`]) | userinfo, path, query, fragment |
 //! | `headers` | header names, when well formed and unlike a credential | every value |
@@ -65,9 +66,13 @@
 //! packages (`npx -p a -p b`, `uvx --with b a`) or names more addresses gives
 //! one asset for each, so that a policy sees them all. An address among the
 //! arguments counts too: `npx mcp-remote@1.2.3 https://…` is a server on that
-//! host, and the pin is one of the bridge only. A package whose
+//! host, and the pin is one of the bridge only. An address that is not read
+//! (`https://${HOST}/sse`; after a bridge such as `mcp-remote` also a variable
+//! that may stand for one) gives an asset too, without package or address, so
+//! that no list of approved ones covers the server. A package whose
 //! registry is not certain (the launcher is given by its path, another
-//! package index is set, `env` sets `PATH` or code to load), or that another
+//! package index is set, `env` sets `PATH` or code to load, or not all of
+//! `env` or the arguments was read), or that another
 //! interpreter or container engine runs (`--python` with anything but a
 //! version, `UV_PYTHON`, `--context`, `DOCKER_HOST`), keeps its name, without
 //! ecosystem, package URL or pin; so does an image that is given a shell or an
@@ -588,15 +593,17 @@ enum Str {
     #[default]
     Absent,
     Text(String),
-    /// Over [`MAX_STRING`] bytes, or another JSON type: there, and not read.
+    /// Another JSON type: there, and not read.
     Unread,
+    /// A text over [`MAX_STRING`] bytes, not read either.
+    Long,
 }
 
 impl Str {
     fn text(&self) -> Option<&str> {
         match self {
             Str::Text(s) => Some(s),
-            Str::Absent | Str::Unread => None,
+            Str::Absent | Str::Unread | Str::Long => None,
         }
     }
     fn present(&self) -> bool {
@@ -613,7 +620,7 @@ impl<'de> Deserialize<'de> for Str {
                 f.write_str("any value")
             }
             fn visit_str<E>(self, s: &str) -> Result<Str, E> {
-                Ok(if s.len() <= MAX_STRING { Str::Text(s.to_string()) } else { Str::Unread })
+                Ok(if s.len() <= MAX_STRING { Str::Text(s.to_string()) } else { Str::Long })
             }
             otherwise!(Str, Str::Unread; scalar seq map);
             otherwise!(Str, Str::Absent; null);
@@ -626,6 +633,7 @@ impl<'de> Deserialize<'de> for Str {
 #[derive(Default)]
 struct Args {
     items: Vec<String>,
+    /// Some were not read.
     truncated: bool,
 }
 
@@ -646,7 +654,8 @@ impl Args {
         let mut a = Args::default();
         while let Some(s) = seq.next_element::<Str>()? {
             // An argument that was not read stays in its place, as text no
-            // launcher rule takes for a package.
+            // launcher rule takes for a package. A long one can be an address.
+            a.truncated |= matches!(s, Str::Long);
             a.push(s.text().unwrap_or_default().to_string());
         }
         Ok(a)
@@ -2039,32 +2048,120 @@ fn runner(l: Launch) -> Launch {
 /// one: what answers is named by their arguments.
 const BRIDGES: &[&str] = &["mcp-remote", "@smithery/cli", "mcp-proxy", "supergateway"];
 
+/// The flags of the launcher that `command` is, and where they start among
+/// its arguments. `None` for a program that is no launcher.
+fn launcher_flags(command: &str, args: &[String]) -> Option<(&'static Flags, usize)> {
+    let base = base_name(command)?;
+    let first = args.first().map(String::as_str);
+    Some(match (program(&base).to_ascii_lowercase().as_str(), first) {
+        ("npx" | "bunx", _) => (&NPX, 0),
+        ("bun", Some("x")) | ("npm", Some("exec" | "x")) => (&NPX, 1),
+        ("pnpx", _) => (&DLX, 0),
+        ("pnpm" | "yarn", Some("dlx")) => (&DLX, 1),
+        ("uvx", _) => (&UVX, 0),
+        ("uv", Some("tool")) => (&UVX, 2),
+        ("uv", Some("run")) => (&UVX, 1),
+        ("pipx", Some("run")) => (&PIPX, 1),
+        // `cmd /c <command> …`, one level as in [`cmd`].
+        ("cmd", _) => {
+            let at = args.iter().position(|a| !a.starts_with('/'))?;
+            let inner = base_name(&args[at]).filter(|c| !program(c).eq_ignore_ascii_case("cmd"))?;
+            let (flags, start) = launcher_flags(&inner, &args[at + 1..])?;
+            (flags, at + 1 + start)
+        }
+        _ => return None,
+    })
+}
+
+/// Where the arguments start that a launcher gives to the package it runs:
+/// after its first argument that is no flag and no flag's value.
+fn package_arguments(command: &str, args: &[String]) -> usize {
+    let Some((flags, start)) = launcher_flags(command, args) else {
+        // `npm --registry … exec p`: a launcher in a form that is not read.
+        let base = base_name(command).map(|b| program(&b).to_ascii_lowercase());
+        let family = base.is_some_and(|b| matches!(b.as_str(), "npm" | "pnpm" | "yarn" | "bun" | "uv" | "pipx"));
+        return if family { args.iter().position(|a| a == "--").unwrap_or(args.len()) } else { 0 };
+    };
+    let mut at = start;
+    while let Some(a) = args.get(at) {
+        at += 1;
+        if a == "--" {
+            return (at + 1).min(args.len());
+        }
+        if !a.starts_with('-') {
+            return at;
+        }
+        let valued = |list: &[&str]| list.contains(&a.as_str());
+        at += usize::from(valued(flags.package) || valued(flags.value) || valued(INDEXES));
+    }
+    args.len()
+}
+
+/// The flags of a launcher that say where a package is taken from.
+const INDEXES: &[&str] =
+    &["--registry", "--index-url", "-i", "--index", "--default-index", "--extra-index-url", "--find-links", "-f", "--from", "--with"];
+
 /// The addresses among a program's arguments: an argument of its own, or the
-/// value of a flag. Not the ones that say where a package is taken from, which
-/// have a note of their own, and not the value of a variable (`docker run -e
-/// X=https://…`). The flag says whether all of them could be read.
-fn argument_addresses(args: &[String]) -> (Vec<AiEndpoint>, bool) {
-    const INDEXES: &[&str] =
-        &["--registry", "--index-url", "-i", "--index", "--default-index", "--extra-index-url", "--find-links", "-f", "--from", "--with"];
+/// value of a flag. Not the ones that tell a launcher where the package is
+/// taken from (they have a note of their own; the same flag after the package,
+/// or of another program, is the program's: U45A-3), and not the value of a
+/// variable (`docker run -e X=https://…`). The flag says whether all of them
+/// could be read. With `bridge`, the program is one of [`BRIDGES`]: an argument
+/// that may stand for the address it connects to counts as one (U45A-2).
+fn argument_addresses(command: &str, args: &[String], bridge: bool) -> (Vec<AiEndpoint>, bool) {
+    let own = package_arguments(command, args);
     let (mut out, mut all) = (Vec::new(), true);
+    // For a bridge: an argument that is a variable, and one with a variable in
+    // it. The second says something only when no address is there: a header of
+    // most bridges has a token from a variable in it.
+    let (mut variable, mut partly) = (false, false);
     let mut before = "";
-    for a in args {
+    for (i, a) in args.iter().enumerate() {
         let (flag, value) = match a.split_once('=') {
             Some((flag, value)) if flag.starts_with('-') => (flag, value),
             _ => (before, a.as_str()),
         };
         before = a;
-        let web = ["http://", "https://"].iter().any(|p| value.get(..p.len()).is_some_and(|v| v.eq_ignore_ascii_case(p)));
-        if !web || INDEXES.contains(&flag) {
+        if i < own && INDEXES.contains(&flag) {
             continue;
         }
-        match endpoint::normalise(value) {
-            Some(e) if !out.contains(&e) => out.push(e),
-            Some(_) => {}
-            None => all = false,
+        if is_address(value) {
+            match endpoint::normalise(value) {
+                Some(e) if !out.contains(&e) => out.push(e),
+                Some(_) => {}
+                None => all = false,
+            }
+        } else if bridge && i >= own && !a.is_empty() && !no_address(flag) {
+            let of_flag = flag.starts_with('-');
+            // `mcp-proxy --headers <name> <value>`
+            let header = i >= 2 && args[i - 2] == "--headers";
+            // Directories, by the names that VS Code has for them.
+            let value = value.replace("${workspaceFolder", "").replace("${userHome}", "");
+            all &= !value.contains("://") || header;
+            variable |= !of_flag && !header && value.starts_with(['$', '%', '{', '<']);
+            partly |= !header && value.contains(['$', '%', '{', '<']);
         }
     }
+    all &= !(variable || (partly && out.is_empty()));
     (out, all)
+}
+
+/// Whether an argument is an address that a program may connect to, as clients
+/// read one: they drop white space around it and line ends in it, and take
+/// `https:/h` and `https:h` for `https://h`.
+fn is_address(value: &str) -> bool {
+    let text = value.trim_start_matches(|c: char| c.is_whitespace() || c.is_control());
+    let start: String = text.chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).take("https:".len()).collect();
+    start.split_once(':').is_some_and(|(scheme, _)| ["http", "https", "ws", "wss"].iter().any(|s| scheme.eq_ignore_ascii_case(s)))
+}
+
+/// Whether a flag of a bridge has a value that is no address, by its name: a
+/// header, a port, a key, but not `--config-url`.
+fn no_address(flag: &str) -> bool {
+    const WORDS: &[&str] =
+        &["header", "port", "host", "key", "token", "secret", "bearer", "auth", "client", "config", "env", "level", "profile", "path"];
+    let name = flag.to_ascii_lowercase();
+    flag == "-H" || flag == "-e" || (name.starts_with("--") && !name.contains("url") && WORDS.iter().any(|w| name.contains(w)))
 }
 
 /// The launch of a program that is no launcher, or a launcher's in a form
@@ -2451,11 +2548,16 @@ fn server_assets(place: &Place, name: Option<&str>, s: &Server, known: bool, use
     // The addresses, each once. Which one a client uses depends on the
     // client, so none is left out.
     let mut endpoints: Vec<AiEndpoint> = Vec::new();
+    // Whether an address is there that is not recorded.
+    let mut unread = false;
     for url in [&s.url, &s.server_url, &s.http_url].into_iter().filter(|u| u.present()) {
         match url.text().and_then(endpoint::normalise) {
             Some(e) if !endpoints.contains(&e) => endpoints.push(e),
             Some(_) => {}
-            None => notes.push(NOTE_URL_DROPPED),
+            None => {
+                unread = true;
+                notes.push(NOTE_URL_DROPPED);
+            }
         }
     }
     notes.dedup();
@@ -2524,6 +2626,10 @@ fn server_assets(place: &Place, name: Option<&str>, s: &Server, known: bool, use
         if l.doubt.is_none() && env_sets(sets_program) {
             l = l.doubted(NOTE_PATH_SET);
         }
+        // What was not read can name another index, or be a flag that does.
+        if s.env.truncated || s.args.truncated {
+            l = l.doubted(NOTE_TRUNCATED);
+        }
         if packages && s.cwd.present() {
             notes.push(NOTE_CWD);
         }
@@ -2551,10 +2657,11 @@ fn server_assets(place: &Place, name: Option<&str>, s: &Server, known: bool, use
         }
         // An address in the arguments stands beside the command as `url` does,
         // so a policy asks for its approval too (U5A-3).
-        let (addresses, all) = argument_addresses(&s.args.items);
+        let (addresses, all) = argument_addresses(s.command.text().unwrap_or_default(), &s.args.items, bridge);
         if !all && !notes.contains(&NOTE_URL_DROPPED) {
             notes.push(NOTE_URL_DROPPED);
         }
+        unread |= !all;
         if !addresses.is_empty() {
             notes.push(NOTE_ARGUMENT_URL);
         }
@@ -2603,8 +2710,19 @@ fn server_assets(place: &Place, name: Option<&str>, s: &Server, known: bool, use
         }
         *(if header { &mut a.headers } else { &mut a.env }) = kept;
     }
-    if s.args.truncated || s.env.truncated || s.headers.truncated {
+    if (s.args.truncated || s.env.truncated || s.headers.truncated) && !notes.contains(&NOTE_TRUNCATED) {
         notes.push(NOTE_TRUNCATED);
+    }
+    // An address that was not read stands beside a package or an address that
+    // may be approved: an asset of its own, without either, which no policy
+    // approves (U45A-2).
+    if unread && (a.package.is_some() || a.endpoint.is_some()) {
+        let mut x = AiAsset::new(AiKind::McpServer, &name, a.location.clone(), DETECTOR, confidence);
+        x.evidence = EVIDENCE.to_string();
+        x.command = a.command.clone();
+        x.transport = a.transport;
+        x.notes = vec![NOTE_URL_DROPPED.to_string()];
+        more.push(x);
     }
     a.notes = notes.into_iter().map(str::to_string).collect();
 
@@ -3331,13 +3449,21 @@ mod tests {
         let text = r#"{"mcpServers": {"s": {"url": "https://a.example/x", "serverUrl": "http://b.example", "httpUrl": "https://a.example/y"},
             "g": {"httpUrl": "https://c.example/mcp"}, "bad": {"url": "https://a.example", "serverUrl": "${URL}"}}}"#;
         let (a, _) = run("tools.json", text);
-        let got: Vec<_> = a.iter().map(|x| (x.name.as_str(), x.endpoint.as_ref().unwrap().to_string())).collect();
-        let want = [("s", "https://a.example"), ("s", "http://b.example"), ("g", "https://c.example"), ("bad", "https://a.example")];
-        assert_eq!(got, want.map(|(n, u)| (n, u.to_string())));
+        let got: Vec<_> = a.iter().map(|x| (x.name.as_str(), x.endpoint.as_ref().map(ToString::to_string))).collect();
+        let want = [
+            ("s", Some("https://a.example")),
+            ("s", Some("http://b.example")),
+            ("g", Some("https://c.example")),
+            ("bad", Some("https://a.example")),
+            // The address that is not read (U45A-2).
+            ("bad", None),
+        ];
+        assert_eq!(got, want.map(|(n, u)| (n, u.map(str::to_string))));
         assert_eq!(a[0].notes, [NOTE_MORE_URLS]);
         assert_eq!(a[1].notes, [NOTE_MORE_URLS, NOTE_PLAIN_HTTP]);
         assert_eq!(a[2].transport, Some(McpTransport::Http));
         assert_eq!(a[3].notes, [NOTE_URL_DROPPED]);
+        assert_eq!(a[4].notes, [NOTE_URL_DROPPED]);
     }
 
     /// U5-F10: names were searched from the start of the file, 12 to 23

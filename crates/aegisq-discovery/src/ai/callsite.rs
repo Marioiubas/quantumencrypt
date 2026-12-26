@@ -84,6 +84,7 @@ use crate::ast;
 use crate::source::Lang;
 use aegisq_core::{AiAsset, AiEndpoint, AiKind, AiRoute, Confidence, Location};
 use regex::Regex;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -91,10 +92,16 @@ use std::sync::LazyLock;
 /// A call whose arguments (and builder chain) are longer than this is
 /// reported with its route `unresolved`: they are not read.
 const MAX_SCOPE: usize = 16 * 1024;
-/// At most this many bytes of arguments are read per file, so that calls
-/// nested in each other cost bounded work. Every call after that is still
-/// reported, `unresolved`.
+/// Arguments are read at most this many times the length of their file, and
+/// at most [`MAX_SCOPE_TOTAL`] bytes of them: those of a call that stands in
+/// another are read for both, and so is the rest of a line for each call in
+/// it that is not read whole. The first limit also holds for a scan of many
+/// small files. Every call after that is still reported, `unresolved`, and
+/// the file is not analysed in full.
+const MAX_NESTED: usize = 16;
 const MAX_SCOPE_TOTAL: usize = 16 * 1024 * 1024;
+pub const NOT_READ: &str =
+    "AI client calls stand in each other, or on one long line, so often that not all of their arguments were read; the last of them have no resolved route";
 
 pub const DETECTOR: &str = "ai.callsite";
 pub const SDK_EVIDENCE: &str = "AI SDK client constructed in source";
@@ -1196,6 +1203,8 @@ struct Code<'a> {
     rebound: Rebound,
     /// See [`repointed`].
     repointed: BTreeSet<String>,
+    /// See [`Code::address_words`].
+    address_words: OnceCell<Vec<Range<usize>>>,
 }
 
 /// How a byte range of a file is read.
@@ -1254,7 +1263,16 @@ impl<'a> Code<'a> {
         let mask = String::from_utf8(mask).unwrap_or_default();
         let rebound = if analysis.is_some() { Rebound::of(lang, &mask) } else { Rebound::default() };
         let repointed = repointed(lang, &mask, &kept, &close);
-        Code { lang, raw, mask, kept, close, analysis, rebound, repointed }
+        Code { lang, raw, mask, kept, close, analysis, rebound, repointed, address_words: OnceCell::new() }
+    }
+
+    /// The names of the file that speak of an address
+    /// ([`speaks_of_an_address`]), in order. Each name is looked at once,
+    /// however many calls it stands in.
+    fn address_words(&self) -> &[Range<usize>] {
+        static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z_$][\w$]*").expect("name"));
+        self.address_words
+            .get_or_init(|| NAME.find_iter(&self.kept).filter(|m| speaks_of_an_address(m.as_str())).map(|m| m.range()).collect())
     }
 
     fn at(&self, o: usize) -> Option<u8> {
@@ -1709,7 +1727,8 @@ fn route(c: &Compiled, code: &Code<'_>, origin: &Origin, callee: &str, s: &Scope
         // set through an object the call does not show.
         let elsewhere = mentions.iter().any(|m| m != word && !(value <= m.start && m.end <= end));
         // `fromEnv()` in a builder chain may replace what it follows.
-        if elsewhere || !own_argument(code, s, word.start) || s.chain.contains(&"fromEnv") {
+        let own = Open::at_start(s).own_argument(code, s, word.start) == Some(true);
+        if elsewhere || !own || s.chain.contains(&"fromEnv") {
             return UNRESOLVED;
         }
         return explicit(e);
@@ -1730,17 +1749,17 @@ fn route(c: &Compiled, code: &Code<'_>, origin: &Origin, callee: &str, s: &Scope
 /// `openai_api_base=`, `websocket_base_url=`, `basePath:`, or one of the
 /// SDKs' own that choose another service (`provider`, `profile`).
 fn other_address(c: &Compiled, code: &Code<'_>, s: &Scope<'_>) -> bool {
-    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z_$][\w$]*").expect("name"));
     /// More such words than any call has: some are nested ones.
     const MAX_WORDS: usize = 16;
     let own: &[&str] = match c.rule.url {
         Url::None => &[],
         Url::Named(w) | Url::FirstOr(w) => w,
     };
-    let text = &code.kept[s.all.clone()];
+    let words = code.address_words();
+    let words = &words[words.partition_point(|w| w.start < s.all.start)..];
+    let mut open = Open::at_start(s);
     let mut seen = 0;
-    for m in NAME.find_iter(text).filter(|m| !own.contains(&m.as_str()) && speaks_of_an_address(m.as_str())) {
-        let word = s.all.start + m.start()..s.all.start + m.end();
+    for word in words.iter().take_while(|w| w.end <= s.all.end).filter(|w| !own.contains(&&code.kept[(*w).clone()])) {
         // `{apiUrl}` gives a property its own name.
         let short = || {
             code.lang == Lang::Js
@@ -1752,7 +1771,8 @@ fn other_address(c: &Compiled, code: &Code<'_>, s: &Scope<'_>) -> bool {
             continue;
         }
         seen += 1;
-        if seen > MAX_WORDS || own_argument(code, s, word.start) {
+        // Where that is not known, the name counts.
+        if seen > MAX_WORDS || open.own_argument(code, s, word.start) != Some(false) {
             return true;
         }
     }
@@ -1788,27 +1808,61 @@ fn positional(code: &Code<'_>, arg: Range<usize>) -> Option<usize> {
     }
 }
 
-/// Whether the base URL word at `at` is the call's own argument: at its
-/// argument level, or in options containers only ([`container`]).
-fn own_argument(code: &Code<'_>, s: &Scope<'_>, at: usize) -> bool {
-    let mut open: Vec<usize> = Vec::new();
-    for (i, b) in code.mask[s.all.start..at].bytes().enumerate() {
-        match b {
-            b'(' | b'[' | b'{' => open.push(s.all.start + i),
-            b')' | b']' | b'}' => {
-                open.pop();
-            }
-            _ => {}
-        }
+/// The brackets of a call that are open at one place of it. The places are
+/// asked for from left to right, so that every byte and every bracket is
+/// looked at once for all the words of the call (X3-1).
+struct Open {
+    /// How far the call is read.
+    at: usize,
+    open: Vec<usize>,
+    /// How many of `open`, from the outermost, are known to be options
+    /// containers.
+    fit: usize,
+    /// What [`container`] said of the one after them, when it is none.
+    misfit: Option<Option<bool>>,
+}
+
+impl Open {
+    fn at_start(s: &Scope<'_>) -> Self {
+        Open { at: s.all.start, open: Vec::new(), fit: 0, misfit: None }
     }
-    open.into_iter().all(|o| container(code, s, o))
+
+    /// Whether the word at `at` is the call's own argument: at its argument
+    /// level, or in options containers only ([`container`]). `None` when that
+    /// is not known. Nothing is read of what stands in a bracket that is no
+    /// container.
+    fn own_argument(&mut self, code: &Code<'_>, s: &Scope<'_>, at: usize) -> Option<bool> {
+        for (i, b) in code.mask[self.at..at].bytes().enumerate() {
+            match b {
+                b'(' | b'[' | b'{' => self.open.push(self.at + i),
+                b')' | b']' | b'}' => {
+                    self.open.pop();
+                    if self.open.len() <= self.fit {
+                        self.misfit = None;
+                        self.fit = self.open.len();
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.at = at;
+        while self.misfit.is_none() {
+            let Some(open) = self.open.get(self.fit) else { return Some(true) };
+            match container(code, s, *open) {
+                Some(true) => self.fit += 1,
+                other => self.misfit = Some(other),
+            }
+        }
+        self.misfit.flatten()
+    }
 }
 
 /// Whether the bracket at `open` holds the client's own options: the object
 /// argument in JavaScript, `http_options=types.HttpOptions(` in Python,
 /// `&genai.ClientConfig{HTTPOptions: genai.HTTPOptions{` in Go,
-/// `.httpOptions(` in Java, `new OpenAIClientOptions {` in C#.
-fn container(code: &Code<'_>, s: &Scope<'_>, open: usize) -> bool {
+/// `.httpOptions(` in Java, `new OpenAIClientOptions {` in C#. `None` when
+/// what stands before the bracket is longer than [`MAX_LABEL`].
+fn container(code: &Code<'_>, s: &Scope<'_>, open: usize) -> Option<bool> {
     static LABELS: LazyLock<Vec<(Lang, u8, Regex)>> = LazyLock::new(|| {
         [
             (
@@ -1828,11 +1882,37 @@ fn container(code: &Code<'_>, s: &Scope<'_>, open: usize) -> bool {
     });
     // The object initialiser right after the constructor's arguments.
     if code.lang == Lang::CSharp && open > s.args.end {
-        return code.mask[s.args.end + 1..open].trim().is_empty();
+        return Some(code.mask[s.args.end + 1..open].trim().is_empty());
     }
+    let mut labels = LABELS.iter().filter(|(lang, b, _)| *lang == code.lang && code.at(open) == Some(*b)).peekable();
+    if labels.peek().is_none() {
+        return Some(false);
+    }
+    // Only back to the first character that no label has in it, which is read
+    // too: Go's label may follow a comma. All of the text before, read for
+    // each bracket, took minutes for a small file (X3-1).
+    let part = |c: char| {
+        c.is_ascii_alphanumeric()
+            || !c.is_ascii()
+            || c.is_whitespace()
+            || matches!(c, '_' | '.' | '=' | ':' | '&' | '"' | '\'')
+            || (code.lang == Lang::CSharp && matches!(c, '(' | ')'))
+    };
     let before = &code.kept[s.args.start..open];
-    LABELS.iter().any(|(lang, b, re)| *lang == code.lang && code.at(open) == Some(*b) && re.is_match(before))
+    let (mut from, mut cut) = (before.len(), false);
+    for (i, c) in before.char_indices().rev() {
+        from = i;
+        cut = i > 0 && part(c) && before.len() - i >= MAX_LABEL;
+        if cut || !part(c) {
+            break;
+        }
+    }
+    let fits = labels.any(|(_, _, re)| re.is_match_at(before, from));
+    (fits || !cut).then_some(fits)
 }
+
+/// A longer text before a bracket is not read back to its start.
+const MAX_LABEL: usize = 256;
 
 /// Whether a call may take a base URL it does not show: `**kwargs`, a
 /// spread, an options object passed by name, an argument of an unknown kind,
@@ -2287,6 +2367,12 @@ fn closing_quote(s: &[u8], q: u8, verbatim: bool) -> Option<usize> {
 /// for each, in the order of their lines. With `analysis` a call may span
 /// lines and constants resolve; without it neither.
 pub fn scan_source(lang: Lang, rel_path: &str, text: &str, analysis: Option<&ast::Analysis>) -> Vec<AiAsset> {
+    scan(lang, rel_path, text, analysis).0
+}
+
+/// [`scan_source`], and whether the arguments of every call were read as far
+/// as [`MAX_NESTED`] allows ([`NOT_READ`]).
+pub(crate) fn scan(lang: Lang, rel_path: &str, text: &str, analysis: Option<&ast::Analysis>) -> (Vec<AiAsset>, bool) {
     // Whether any callee is in the text at all, before the file is prepared.
     let mut rules = COMPILED.iter().filter(|c| c.rule.lang == lang);
     let direct = rules.any(|c| c.callee.is_match(text));
@@ -2297,7 +2383,7 @@ pub fn scan_source(lang: Lang, rel_path: &str, text: &str, analysis: Option<&ast
         // Under another name: only where an import gives a client one.
         let imports = imports(lang, text);
         if !COMPILED.iter().any(|c| c.rule.lang == lang && !renamed(c, &imports).is_empty()) {
-            return Vec::new();
+            return (Vec::new(), true);
         }
     }
     let code = Code::new(lang, text, analysis);
@@ -2348,34 +2434,37 @@ pub fn scan_source(lang: Lang, rel_path: &str, text: &str, analysis: Option<&ast
         }
     }
     if calls.is_empty() {
-        return Vec::new();
+        return (Vec::new(), true);
     }
     calls.sort_by_key(|(call, _, _)| call.callee);
     let origin = Origin::of(lang, &code, &imports);
     let mut out = Vec::with_capacity(calls.len());
-    let (mut line, mut counted, mut read) = (1usize, 0usize, 0usize);
+    let (mut line, mut counted, mut read, mut all) = (1usize, 0usize, 0usize, true);
+    let limit = text.len().saturating_mul(MAX_NESTED).min(MAX_SCOPE_TOTAL);
     for (call, c, callee) in calls {
         line += text.as_bytes()[counted..call.callee].iter().filter(|b| **b == b'\n').count();
         counted = call.callee;
-        let s = scope(&code, &call).filter(|_| read < MAX_SCOPE_TOTAL);
+        let mut s = scope(&code, &call);
         // Of a call that is not read whole, only the rest of its line is
         // looked at for environment variables.
-        let reads = match &s {
-            Some(s) => {
-                read += s.all.len();
-                env_reads(&code.kept[s.all.clone()])
-            }
-            None if read < MAX_SCOPE_TOTAL => {
+        let mut part = match &s {
+            Some(s) => s.all.clone(),
+            None => {
                 let rest = &code.kept[call.callee..];
-                let mut end = rest.find('\n').unwrap_or(rest.len()).min(MAX_SCOPE);
+                let near = &rest.as_bytes()[..rest.len().min(MAX_SCOPE)];
+                let mut end = near.iter().position(|b| *b == b'\n').unwrap_or(near.len());
                 while !rest.is_char_boundary(end) {
                     end -= 1;
                 }
-                read += end;
-                env_reads(&rest[..end])
+                call.callee..call.callee + end
             }
-            None => Vec::new(),
         };
+        // Paid for before it is read.
+        if read + part.len() > limit {
+            (s, part, all) = (None, 0..0, false);
+        }
+        read += part.len();
+        let reads = env_reads(&code.kept[part]);
         let mut a =
             AiAsset::new(c.rule.kind, c.rule.name, Location { path: rel_path.into(), line: Some(line) }, DETECTOR, Confidence::Medium);
         a.provider = Some(c.rule.provider.to_string());
@@ -2396,7 +2485,7 @@ pub fn scan_source(lang: Lang, rel_path: &str, text: &str, analysis: Option<&ast
         }
         out.push(a);
     }
-    out
+    (out, all)
 }
 
 /// Set `route = gateway` on every call-site asset whose resolved base URL
