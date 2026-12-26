@@ -92,8 +92,8 @@ Ten of the eleven tests in `untrusted/tests/eleventh.rs` that measure no time fa
 |---|---|---|---|
 | PB-1, XG-3 | Versions are compared by age, and suites by name. A 3DES suite is no SSLv3 any more. Of the versions that only one side has, the oldest decides | `a_broken_version_or_suite_more_is_worse` | yes |
 | XG-1, PB-4 | Bits, size and stated level are each compared, by kind of algorithm | `a_smaller_size_is_worse_in_every_family`, `a_smaller_key_is_worse_under_every_name`, `a_lower_level_is_worse_beside_every_name` | yes |
-| PB-3 | The strength is worked out once for each distinct algorithm. 100,000 occurrences: 61 s with the tenth candidate, now 1.4 s | `each_algorithm_is_worked_out_once` | not run |
-| PB-2 | No number of an OID, an RFC, a FIPS or PKCS document, a version, a year or a date is a size | unit tests in `names.rs`, a table in `tests/cbom_in.rs` | the table: yes; the unit tests: not run |
+| PB-3 | The strength is worked out once for each distinct algorithm. 100,000 occurrences: 61 s with the tenth candidate, now 1.4 s | `each_algorithm_is_worked_out_once` | tests a new function; the times are above |
+| PB-2 | No number of an OID, an RFC, a FIPS or PKCS document, a version, a year or a date is a size | `a_number_that_is_no_size_is_not_read_as_one`, a table in `tests/cbom_in.rs` | yes |
 | XG-2 = V-5 | `SHA-3` leaves the size open, and what stands beside it says it. The same holds for HMAC with SHA-3 | `tests/cbom_in.rs` | yes |
 | V-4 (list B) | The OID of a curve is read with `urn:oid:`, `oid:` or `OID.` before it | `a_weaker_curve_is_worse_however_it_is_written` | yes |
 
@@ -123,13 +123,14 @@ Reading 20,000 distinct long names (9.8 MB) takes 38 s, as in the tenth candidat
 | UA-3, UB-4, XA-6, SA-4 | Hidden now | `eleventh.rs` | yes |
 | UA-4, UA-5, UB-5, XA-7, V-3, V-8 | In part; what is left is under "Open" | `eleventh.rs` | yes |
 
-Not in the review: a value that ends in one `=` (`password: Wombat9lily=`) was shown and is hidden now. Of what is broken in a protocol, only 16 entries were kept without saying so, so `diff` did not see the 17th; the limit is 256 now, and the last of 101 is seen (`a_broken_version_or_suite_more_is_worse`).
+Not in the review: a value that ends in one `=` (`password: Wombat9lily=`) was shown and is hidden now. Of what is broken in a protocol, only 16 entries were kept without saying so, so `diff` did not see the 17th; the limit is 256 now, and the last of 101 is seen (`a_broken_version_or_suite_more_is_worse`, fails without the fix). A comment in `aegisq-probe/src/lib.rs`, which is approved and was left alone for that, still gives `RSA-31415926` as an example of a name; a number above 65,536 is no longer part of one.
 
 ## Compared with the tenth candidate
 
-- Ten trees of real code and archives (Python, Ruby, Perl, Node, Maven, Gradle, a cloud SDK), 1,402 findings: the same findings with both programs, before the changes of the two agents were merged.
+- Ten trees of real code and archives (Python, Ruby, Perl, Node, Maven, Gradle, a cloud SDK), 1,402 findings: the same findings with both programs; and with all changes merged, 922 Rust crates, the Go, Python, Ruby and Node trees of the test machine and three repositories: 15,501 findings, the same with both programs.
 - 68 inputs of earlier reviews: the same exit status with both programs.
-@@CMP_MORE@@
+- The inputs of this review: every case of SA-1, XS-1 to XS-3, XA-1, XA-2, XA-5 and V-6 that passed or was silent with the old program fails, is reported or is counted with the new one, but for SA-1 with an argument that is no text.
+- 50 kinds of file, each grown from 60 KB to 960 KB: none takes more than in proportion.
 
 ## Limits of this answer
 
