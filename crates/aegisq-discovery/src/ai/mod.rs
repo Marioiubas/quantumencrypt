@@ -59,7 +59,11 @@ pub fn scan_text(
             w.push(OTHER_FORMAT.into());
         }
         if let Some(lang) = lang {
-            out.extend(callsite::scan_source(lang, rel_path, text, analysis));
+            let (calls, all) = callsite::scan(lang, rel_path, text, analysis);
+            out.extend(calls);
+            if !all {
+                w.push(callsite::NOT_READ.into());
+            }
         }
     } else if endpoint::is_config(file_name, ext.as_deref()) {
         // In an MCP client configuration, `env` and `headers` values may be
@@ -123,7 +127,11 @@ pub fn scan_notebook(
 ) -> Vec<AiAsset> {
     let mut w = Vec::new();
     let mut out = endpoint::scan_source(rel_path, code, analysis, &mut w);
-    out.extend(callsite::scan_source(lang, rel_path, code, analysis));
+    let (calls, all) = callsite::scan(lang, rel_path, code, analysis);
+    out.extend(calls);
+    if !all {
+        w.push(callsite::NOT_READ.into());
+    }
     if matches!(lang, Lang::Python | Lang::Js) && mcp::named_in_source(code) {
         w.push(OTHER_FORMAT.into());
     }

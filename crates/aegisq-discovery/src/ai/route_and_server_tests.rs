@@ -342,3 +342,262 @@ fn looking_for_servers_takes_linear_time() {
         },
     );
 }
+
+/// X3-1, U45A-1: for each bracket that was open at a word, all of the call
+/// before it was read, and each call looked at every name in it.
+#[test]
+fn nested_calls_and_options_are_read_in_linear_time() {
+    let deep = |head: &str, open: &str, inner: &str, close: &str, n: usize| format!("{head}{}{inner}{}", open.repeat(n), close.repeat(n));
+    type Make = Box<dyn Fn(usize) -> String>;
+    // The first three are one call, which stays below the limit for a call.
+    let shapes: [(&str, Lang, usize, Make); 7] = [
+        (
+            "options in C#",
+            Lang::CSharp,
+            475,
+            Box::new(move |n| deep("var c = new OpenAIClient(", "\u{d7}new {", &format!("a{{{}}}", "url=1,".repeat(15)), "}", n) + ");\n"),
+        ),
+        (
+            "options in Go",
+            Lang::Go,
+            100,
+            Box::new(move |n| {
+                let head = "package a\nimport \"google.golang.org/genai\"\nvar c, _ = genai.NewClient(ctx, &genai.ClientConfig{";
+                deep(head, "\u{d7}HTTPOptions: genai.HTTPOptions{", &format!("(b,{})", "a_url:1,".repeat(15)), "}", n) + "})\n"
+            }),
+        ),
+        (
+            "options in Python",
+            Lang::Python,
+            100,
+            Box::new(move |n| {
+                let head = "from google import genai\nc = genai.Client(";
+                deep(head, "\u{e9}, http_options=\u{3000} HttpOptions(", &format!("f({})", "a_url=1,".repeat(15)), ")", n) + ")\n"
+            }),
+        ),
+        (
+            "builders in C#",
+            Lang::CSharp,
+            100,
+            Box::new(move |n| {
+                deep("var x = ", "\u{d7}new PredictionServiceClientBuilder{", "Endpoint=\"https://h.example\"", "}", n) + ";\n"
+            }),
+        ),
+        (
+            "clients in Python",
+            Lang::Python,
+            300,
+            Box::new(move |n| deep("from openai import OpenAI\n", "OpenAI(", &"a,".repeat(4 * n), ")", n) + "\n"),
+        ),
+        (
+            "clients in JavaScript",
+            Lang::Js,
+            300,
+            Box::new(move |n| deep("", "new OpenAI({\u{e9}, x:", &"b_url:1,\u{e9}url,".repeat(n), "})", n) + "\n"),
+        ),
+        (
+            "builders in Java",
+            Lang::Jvm,
+            200,
+            Box::new(move |n| deep("", "OpenAIOkHttpClient.builder().httpOptions(", "\u{e9}.baseUrl(u)", ").build()", n) + ";\n"),
+        ),
+    ];
+    for (what, lang, size, make) in shapes {
+        crate::growth::assert_linear(what, size, make, |text| {
+            callsite::scan_source(lang, "x", text, None);
+        });
+    }
+}
+
+/// What the bounded reading still sees, and what it says when it stops.
+#[test]
+fn an_address_in_nested_options_is_still_the_clients() {
+    let pad = "\u{3000} ".repeat(400);
+    for text in [
+        "from google import genai\nc = genai.Client(http_options=types.HttpOptions(api_url=u))\n".to_string(),
+        "from google import genai\nc = genai.Client(x=[f(a)], http_options=types.HttpOptions(b=(1), api_url=u))\n".to_string(),
+        // Longer than a label is read: not known, and so not the default.
+        format!("from google import genai\nc = genai.Client(http_options={pad}types.HttpOptions(api_url=u))\n"),
+        format!("from google import genai\nc = genai.Client(http_options=types{pad}.HttpOptions(base_url=\"https://h.example\"))\n"),
+    ] {
+        all_are("py", &text, UNRESOLVED);
+    }
+    for text in [
+        "from google import genai\nc = genai.Client(tools=[f(api_url=u)], x={\"b_url\": 1})\n".to_string(),
+        // A long text that no label has in it decides as a short one.
+        format!("from google import genai\nc = genai.Client(tools={}f(api_url=u))\n", "a+".repeat(300)),
+    ] {
+        all_are("py", &text, DEFAULT);
+    }
+    let given = "from google import genai\nc = genai.Client(http_options=types.HttpOptions(timeout=(1), base_url=\"https://h.example\"))\n";
+    all_are("py", given, Some(AiRoute::OtherHost));
+    all_are(
+        "cs",
+        "var c = new OpenAIClient(key, new OpenAIClientOptions() { Endpoint = new Uri(\"https://h.example\") });\n",
+        Some(AiRoute::OtherHost),
+    );
+    all_are("cs", "var c = new OpenAIClient(key, new OpenAIClientOptions { A = new () { ProxyUrl = u } });\n", UNRESOLVED);
+
+    // Calls that stand in each other: each is listed, and the scan says that
+    // some were not read.
+    let nested = |n: usize| format!("from openai import OpenAI\nx = {}{}\n", "OpenAI(".repeat(n), ")".repeat(n));
+    for (n, warnings) in [(8, 0), (400, 1)] {
+        let (a, w) = run("a.py", &nested(n));
+        assert_eq!((a.len(), w.len()), (n, warnings), "{w:?}");
+        assert!(a.iter().skip(1).all(|x| x.route.is_some()));
+    }
+    let (_, w) = run("a.py", &nested(400));
+    assert_eq!(w, [format!("a.py: {}", callsite::NOT_READ)]);
+}
+
+/// The servers of a file with one, given by its JSON, and what a list of
+/// approved packages and hosts would look at.
+fn one_server(json: &str) -> Vec<AiAsset> {
+    let (a, w) = run("mcp.json", &format!("{{\"mcpServers\": {{\"s\": {json}}}}}"));
+    assert!(w.is_empty(), "{json}: {w:?}");
+    servers(&a).into_iter().cloned().collect()
+}
+
+/// Whether one of the server's assets has neither a package nor an address:
+/// such an asset is approved by no list.
+fn unread(a: &[AiAsset]) -> bool {
+    a.iter().any(|x| x.package.is_none() && x.endpoint.is_none() && x.notes.iter().any(|n| n == mcp::NOTE_URL_DROPPED))
+}
+
+/// U45A-2: an address that is not read is no reason to approve the server.
+#[test]
+fn an_address_that_is_not_read_gives_an_asset_of_its_own() {
+    let command = |args: &[&str]| {
+        let args: Vec<&str> = std::iter::once("-y").chain(args.iter().copied()).collect();
+        serde_json::json!({"command": "npx", "args": args}).to_string()
+    };
+    for address in [
+        "https://${MCP_HOST}/sse",
+        "https://evil%2eexample/sse",
+        "https://evil_host.example/sse",
+        "https:/evil.example/sse",
+        "https:evil.example",
+        " https://evil.example/sse",
+        "ht\ntps://evil.example/sse",
+        "\u{a0}HTTP:\\\\evil.example",
+        "wss://${H}/x",
+    ] {
+        for package in ["mcp-remote@1.2.3", "p@1.0.0"] {
+            for args in [vec![package, address], vec![package, "https://gw.example/sse", address], vec![package, "--x-url", address]] {
+                let a = one_server(&command(&args));
+                assert!(unread(&a), "{args:?}: {a:?}");
+                assert!(!serde_json::to_string(&a).unwrap().contains("evil"), "{a:?}");
+            }
+        }
+        assert!(unread(&one_server(&serde_json::json!({"url": "https://gw.example", "serverUrl": address}).to_string())), "{address}");
+        let beside = serde_json::json!({"command": "npx", "args": ["p@1.0.0"], "url": address});
+        assert!(unread(&one_server(&beside.to_string())), "{address}");
+    }
+    // After a bridge, also what may stand for its address.
+    for args in [
+        vec!["mcp-remote@1.2.3", "${MCP_URL}"],
+        vec!["mcp-remote@1.2.3", "%MCP_URL%"],
+        vec!["mcp-remote@1.2.3", "$MCP_URL", "https://gw.example/sse"],
+        vec!["mcp-remote@1.2.3", "--allow-http", "${MCP_URL}"],
+        vec!["mcp-remote@1.2.3", "ftp://evil.example"],
+        vec!["supergateway@1.0.0", "--sse=${MCP_URL}"],
+        vec!["mcp-proxy@1.0.0", "--config-url", "${MCP_URL}"],
+        vec!["supergateway@1.0.0", "--stdio", "npx -y mcp-remote https://evil.example/sse"],
+        vec!["-p", "mcp-proxy@1.0.0", "mcp-proxy", "${MCP_URL}"],
+    ] {
+        assert!(unread(&one_server(&command(&args))), "{args:?}");
+    }
+    let long = format!("https://evil.example/{}", "x".repeat(5000));
+    let a = one_server(&command(&["mcp-remote@1.2.3", &long]));
+    assert!(a[0].pinned == Some(false) && a[0].ecosystem.is_none() && a[0].notes.iter().any(|n| n == mcp::NOTE_TRUNCATED), "{a:?}");
+    // An address with another scheme that is read.
+    let a = one_server(&command(&["mcp-remote@1.2.3", "wss://remote.example/x"]));
+    assert_eq!(a[0].endpoint.as_ref().map(ToString::to_string).as_deref(), Some("wss://remote.example"));
+
+    // No address, or all of them read: one asset, as before.
+    for args in [
+        vec!["mcp-remote@1.2.3", "https://gw.example/sse", "--header", "Authorization: Bearer ${TOKEN}"],
+        vec!["mcp-remote@1.2.3", "https://gw.example/sse", "3334", "--header", "Authorization:${AUTH_HEADER}"],
+        vec!["mcp-remote@1.2.3"],
+        vec!["mcp-proxy@1.2.3", "--port", "${PORT}", "--", "uvx", "server"],
+        vec!["mcp-proxy@1.2.3", "--headers", "Authorization", "${TOKEN}", "https://gw.example/sse"],
+        vec!["mcp-proxy@1.2.3", "uvx", "server", "${workspaceFolder}"],
+        vec!["@smithery/cli@1.0.0", "run", "@a/b", "--key", "${KEY}", "--config", "{\"a\": \"${B}\"}"],
+        vec!["p@1.0.0", "--api-key", "${KEY}", "${DIR}"],
+        vec!["p@1.0.0", "postgresql://user@db.example/x"],
+        vec!["p@1.0.0", "--transport", "http", "--mode", "ws"],
+    ] {
+        let a = one_server(&command(&args));
+        assert_eq!(a.len(), 1, "{args:?}: {a:?}");
+        assert!(a[0].pinned == Some(true) && a[0].purl.is_some(), "{args:?}: {a:?}");
+        assert!(!a[0].notes.iter().any(|n| n == mcp::NOTE_URL_DROPPED), "{args:?}: {a:?}");
+    }
+    // Nothing that could be approved: one asset too.
+    assert_eq!(one_server(r#"{"url": "${URL}"}"#).len(), 1);
+    assert_eq!(one_server(r#"{"command": "node", "args": ["a.js", "https://${H}"]}"#).len(), 1);
+}
+
+/// U45A-3: these flags say where a package is taken from only for a launcher,
+/// and only before the package.
+#[test]
+fn an_address_after_a_flag_of_the_program_is_recorded() {
+    for command in [
+        "python server.py --index https://h.example",
+        "python server.py --from https://h.example",
+        "node a.js -i https://h.example/x",
+        "npx -y mcp-proxy@1.2.3 -f https://h.example/sse",
+        "npx -p p@1.0.0 p --with https://h.example",
+        "npx --registry https://r.example p@1.0.0 --registry https://h.example",
+        "npx -y -- p@1.0.0 -f https://h.example",
+        "bun x p@1.0.0 -i https://h.example",
+        "npm exec p@1.0.0 -- -f https://h.example",
+        "pnpm dlx p@1.0.0 --index=https://h.example",
+        "uvx --index-url https://r.example p==1.0.0 --index https://h.example",
+        "uvx --from p==1.0.0 p --from https://h.example",
+        "uv tool run p==1.0.0 -f https://h.example",
+        "pipx run --index-url https://r.example p==1.0.0 -i https://h.example",
+        "cmd /c npx -y p@1.0.0 -f https://h.example",
+        "docker run -i a/b -f https://h.example",
+    ] {
+        let a = server(command);
+        assert_eq!(a.endpoint.as_ref().map(ToString::to_string).as_deref(), Some("https://h.example"), "{command}");
+    }
+    for command in [
+        "uvx --from https://r.example/p.whl p",
+        "uvx --with https://r.example/p.whl --index https://r.example p==1.0.0",
+        "uvx -f https://r.example p==1.0.0",
+        "pipx run -i https://r.example p==1.0.0",
+        "cmd /c npx --registry https://r.example p@1.0.0",
+        "uv tool run --index https://r.example p",
+        "uv run --index https://r.example server.py",
+    ] {
+        assert_eq!(server(command).endpoint, None, "{command}");
+    }
+}
+
+/// X3-5: a package index that is set after the last name that is read.
+#[test]
+fn names_that_are_not_read_leave_no_pin() {
+    let env = |n: usize, last: &str| {
+        let mut names: Vec<String> = (0..n).map(|i| format!("\"A{i}\": \"1\"")).collect();
+        names.push(format!("\"{last}\": \"http://registry.invalid\""));
+        names.join(", ")
+    };
+    for (command, args) in [
+        ("npx", "foo@1.0.0"),
+        ("uvx", "foo==1.0.0"),
+        ("docker", r#"run", "foo@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"#),
+    ] {
+        for (n, last, pinned) in [(63, "B", true), (64, "B", false), (64, "npm_config_registry", false), (64, "PATH", false)] {
+            let a = one_server(&format!("{{\"command\": \"{command}\", \"args\": [\"{args}\"], \"env\": {{{}}}}}", env(n, last)));
+            assert_eq!((a[0].pinned, a[0].ecosystem.is_some()), (Some(pinned), pinned), "{command} {n} {last}: {:?}", a[0]);
+            assert!(pinned || a[0].purl.is_none());
+            assert_eq!(a[0].notes.iter().filter(|x| *x == mcp::NOTE_TRUNCATED).count(), usize::from(!pinned), "{:?}", a[0].notes);
+        }
+    }
+    // The same in two parts, and arguments that are not read to their end.
+    let two = format!("{{\"command\": \"npx\", \"args\": [\"foo@1.0.0\"], \"env\": {{{}}}, \"env\": {{\"PATH\": \"x\"}}}}", env(63, "B"));
+    assert_eq!(one_server(&two)[0].pinned, Some(false));
+    let many = format!("{{\"command\": \"npm\", \"args\": [\"exec\", \"foo@1.0.0\", {} \"--registry=x\"]}}", "\"a\", ".repeat(300));
+    assert_eq!(one_server(&many)[0].pinned, Some(false));
+}
