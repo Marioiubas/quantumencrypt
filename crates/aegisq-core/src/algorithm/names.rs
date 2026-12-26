@@ -7,6 +7,7 @@
 //! or cipher that happens to stand next to it.
 
 use super::*;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::LazyLock;
 
@@ -733,13 +734,64 @@ fn chunks(s: &str) -> Vec<String> {
     out
 }
 
+/// `s` with the long arcs of an OID as numbers that are no size of anything:
+/// the 840 of `rsaEncryption (1.2.840.113549.1.1.1)` is no key. The arcs stay
+/// numbers, so that a name with them is read as before.
+fn without_arcs(s: &str) -> Cow<'_, str> {
+    let bytes = s.as_bytes();
+    let digits = |i: &usize| bytes[*i].is_ascii_digit();
+    let mut out = String::new();
+    let mut done = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        // Numbers with the same mark between them: `1.2.840`, `1-2-840`.
+        let mut parts: Vec<std::ops::Range<usize>> = Vec::new();
+        let mut mark = None;
+        while let Some(start) = (at..bytes.len()).find(digits) {
+            let gap = parts.last().map(|p| &bytes[p.end..start]);
+            if gap.is_some_and(|g| g.len() != 1 || !matches!(g[0], b'.' | b'-' | b' ') || mark.is_some_and(|m| m != g[0])) {
+                break;
+            }
+            mark = gap.map(|g| g[0]);
+            at = (start..bytes.len()).find(|i| !digits(i)).unwrap_or(bytes.len());
+            parts.push(start..at);
+        }
+        if parts.is_empty() {
+            break;
+        }
+        let number = |i: usize| parts.get(i).and_then(|p| s[p.clone()].parse::<u32>().ok());
+        let is_oid = |i: usize| {
+            // The 2 of `SHA2.256.512` is a part of the word.
+            let in_word = parts[i].start > 0 && bytes[parts[i].start - 1].is_ascii_alphabetic();
+            let (few, start) = match (number(i), number(i + 1)) {
+                (Some(0 | 1), Some(0..=39)) | (Some(2), Some(_)) if mark == Some(b'.') => (3, true),
+                (Some(1), Some(2 | 3)) | (Some(2), Some(5 | 16)) => (5, true),
+                _ => (0, false),
+            };
+            start && !in_word && parts.len() - i >= few
+        };
+        if let Some(first) = (0..parts.len()).find(|i| is_oid(*i)) {
+            for p in parts[first..].iter().filter(|p| p.len() > 2) {
+                out.push_str(&s[done..p.start]);
+                out.push_str("4294967295");
+                done = p.end;
+            }
+        }
+    }
+    if done == 0 {
+        return s.into();
+    }
+    out.push_str(&s[done..]);
+    out.into()
+}
+
 fn words(s: &str) -> Vec<Word> {
     let mut out = Vec::new();
     // Text of a script this vocabulary does not cover explains nothing.
     if !s.is_ascii() {
         out.push(Other);
     }
-    for chunk in chunks(s) {
+    for chunk in chunks(&without_arcs(s)) {
         out.extend(split_chunk(&chunk));
     }
     out
@@ -886,8 +938,44 @@ impl Name<'_> {
 /// one in [`YEARS`] a date's.
 const MODULI: &[u32] = &[1024, 1536, 2048, 3072, 4096, 6144, 7680, 8192, 15360, 16384];
 
-/// `rsa-signing-key-2023`.
-const YEARS: std::ops::RangeInclusive<u32> = 1990..=2039;
+/// `rsa-signing-key-2023`; public keys are known since 1976.
+const YEARS: std::ops::RangeInclusive<u32> = 1976..=2039;
+
+/// Words that a number of their own follows, of a document, a version or an
+/// identifier: `RSA (RFC 8017)`.
+const NUMBERED: &[&str] = &[
+    "rfc",
+    "fips",
+    "nist",
+    "ansi",
+    "pkcs",
+    "x",
+    "v",
+    "v0",
+    "v1",
+    "v2",
+    "v3",
+    "id",
+    "oid",
+    "nid",
+    "openssl",
+    "openssh",
+    "bcrypt",
+    "http",
+    "https",
+    "org",
+    "com",
+    "w3",
+    "secg",
+    "xmldsig",
+    "xmldsig11",
+    "xmlenc",
+    "xmlenc11",
+];
+
+/// More bits than a key has: `RSA-65537` is its exponent, and `RSA-20240115` a
+/// date.
+const MAX_SIZE: u32 = 65536;
 
 /// Words with a key size of their own: a number after one of them is not the
 /// size of another key in the name.
@@ -908,10 +996,14 @@ fn modulus(name: &Name, word: &str) -> Option<u32> {
         let Number(n) = *w else { return None };
         let after = |words: &[&str]| matches!(before(i), Some(Known(k)) if words.contains(k));
         let bits = matches!(name.words.get(i + 1), Some(Filler("bit" | "bits"))) && !after(&["sha"]);
-        let is = if after(&[word]) || bits {
-            n >= 512
+        let numbered = |words: &[&str]| matches!(before(i), Some(Filler(f)) if words.contains(f));
+        // `rsa-2023-01-15`.
+        let date = YEARS.contains(&n) && matches!(name.number_at(i + 1), Some(1..=12));
+        let is = if bits || after(&[word]) && !date {
+            (512..=MAX_SIZE).contains(&n)
         } else {
-            !after(SIZED) && (MODULI.contains(&n) || (513..=16384).contains(&n) && !YEARS.contains(&n) && behind(i))
+            let anywhere = MODULI.contains(&n) && !numbered(&["rfc"]);
+            !after(SIZED) && (anywhere || (513..=16384).contains(&n) && !YEARS.contains(&n) && !numbered(NUMBERED) && behind(i))
         };
         is.then_some(n)
     };
@@ -1017,7 +1109,7 @@ fn public_key(name: &Name) -> Vec<Algorithm> {
     if name.has("dsa") {
         // Only directly after the name: the 1024 of `EXP1024-DHE-DSS-...` is
         // the size of another key.
-        push(dsa(name.number_after("dsa").filter(|n| *n >= 512)));
+        push(dsa(name.number_after("dsa").filter(|n| (512..=MAX_SIZE).contains(n))));
     }
     // A weak curve in the name must not hide behind another key.
     let bare = out.is_empty();
