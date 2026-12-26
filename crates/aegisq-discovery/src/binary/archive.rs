@@ -630,7 +630,10 @@ impl<'a> ApkSignature<'a> {
 /// value in between. Of a signature the certificates are taken. What the
 /// Android Gradle plugin and Google Play add for themselves (a list of
 /// dependencies, encrypted for Google, and metadata of the store) says nothing
-/// of the app's cryptography; anything else is counted.
+/// of the app's cryptography; any other pair is counted. What a signature holds
+/// beside the certificates is not: the digests, the signatures, and the
+/// attributes, where version 3 keeps earlier certificates of an app whose key
+/// was replaced. Those are usually in the version 2 signature as well.
 fn apk_signature(gap: &[u8]) -> Option<(&[u8], ApkSignature<'_>)> {
     const PADDING: u64 = 0x4272_6577;
     // v2, v3 and v3.1.

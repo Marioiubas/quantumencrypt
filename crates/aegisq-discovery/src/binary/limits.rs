@@ -23,7 +23,10 @@
 //! - text costs the rules far more time than its bytes cost the inflater, so
 //!   the text of one top-level artefact has a budget of its own, in proportion
 //!   to the artefact's size ([`Budget::charge_text`]). It is in bytes, never in
-//!   time: a report must not depend on how fast the machine is.
+//!   time: a report must not depend on how fast the machine is;
+//! - the tables of an executable may lead to one long name a million times, so
+//!   the names read from those of one top-level artefact have a budget as well
+//!   ([`Budget::charge_name`]).
 
 use std::fmt;
 
@@ -95,6 +98,14 @@ pub(crate) const RATIO_FLOOR: u64 = 64 * 1024;
 /// bytes for each of its 463 KB, 10 MB in all; none came near the two together.
 const TEXT_FLOOR: u64 = 16 * MIB;
 const TEXT_RATIO: u64 = 16;
+/// The names of libraries, symbols and versions read from the executables of an
+/// artefact may take this much whatever its size, and this many bytes for each
+/// of its own. In an ordinary file no byte is read more than a few times.
+const NAME_FLOOR: u64 = 64 * MIB;
+const NAME_RATIO: u64 = 64;
+/// What reading a name is charged beside its bytes, for the entry that leads to
+/// it: 200,000 short names are within [`NAME_FLOOR`].
+const NAME_COST: u64 = 64;
 
 /// Which cap an artefact reached. Its `Display` text is the warning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,11 +161,13 @@ pub struct Budget {
     started_at: u64,
     /// The text of its members that went to the rules.
     text: u64,
+    /// The names read from its executables.
+    names: u64,
 }
 
 impl Budget {
     pub fn new(limits: Limits) -> Self {
-        Budget { limits, decompressed: 0, entries: 0, size: None, started_at: 0, text: 0 }
+        Budget { limits, decompressed: 0, entries: 0, size: None, started_at: 0, text: 0, names: 0 }
     }
 
     pub fn limits(&self) -> &Limits {
@@ -172,6 +185,7 @@ impl Budget {
         self.entries = 0;
         self.size = None;
         self.text = 0;
+        self.names = 0;
     }
 
     /// [`Self::start_artefact`] for one of `size` bytes, which bounds what may
@@ -181,6 +195,7 @@ impl Budget {
         self.size = Some(size);
         self.started_at = self.decompressed;
         self.text = 0;
+        self.names = 0;
     }
 
     /// The artefact is this much larger: one more file of an image layout.
@@ -239,6 +254,20 @@ impl Budget {
         }
         self.text += n;
         Ok(())
+    }
+
+    /// How many bytes of names may still be read.
+    pub fn names_left(&self) -> u64 {
+        let limit = self.size.unwrap_or(0).saturating_mul(NAME_RATIO).saturating_add(NAME_FLOOR);
+        limit.saturating_sub(self.names)
+    }
+
+    /// Charge a name of `n` bytes that an entry of a table leads to. `false`:
+    /// that was more than was left, and nothing is left now.
+    pub fn charge_name(&mut self, n: usize) -> bool {
+        let (left, cost) = (self.names_left(), (n as u64).saturating_add(NAME_COST));
+        self.names = self.names.saturating_add(cost.min(left));
+        cost <= left
     }
 
     /// Check a member's ratio after `decompressed` of its bytes have been
@@ -364,6 +393,21 @@ mod tests {
         b.start_artefact_of(10);
         b.charge_text(16 * MIB).unwrap();
         assert!(b.charge_text(u64::MAX).is_err(), "no overflow");
+    }
+
+    #[test]
+    fn the_names_in_the_tables_of_an_artefact_have_a_budget() {
+        let mut b = Budget::new(Limits::default());
+        b.start_artefact_of(MIB);
+        assert!((0..200_000).all(|_| b.charge_name(300)), "as many as are read of one file");
+        assert!(b.charge_name(32 << 20));
+        assert!(!b.charge_name(64 << 20));
+        assert_eq!(b.names_left(), 0);
+        assert!(!b.charge_name(0), "what is over stays over");
+        b.start_artefact_of(10);
+        assert!(!b.charge_name(usize::MAX), "no overflow");
+        b.start_artefact();
+        assert!(b.charge_name(1));
     }
 
     #[test]

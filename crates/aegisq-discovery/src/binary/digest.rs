@@ -1,6 +1,7 @@
 //! The one place the discovery crate computes digests: checking a container
 //! image layer against the digest its manifest names (code review of
-//! 2026-12-14, AQ-09). The repository self-scan in
+//! 2026-12-14, AQ-09), and telling long file names in an archive apart by
+//! something short (`names.rs`). The repository self-scan in
 //! `crates/aegisq-cli/tests/syntax_cases_rust.rs` expects exactly these
 //! uses of SHA-256 and SHA-512 and no other crypto API call in the crate.
 

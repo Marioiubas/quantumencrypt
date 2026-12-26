@@ -23,13 +23,24 @@ use std::rc::Rc;
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct NameRules {
     /// The extension, if some rule knows it; `None` for one that none knows.
-    /// Without an extension a script's `#!` line decides.
+    /// Without an extension a script's `#!` line decides. Like `name`, a long
+    /// one is here by its hash ([`short`]).
     ext: Option<String>,
     /// The whole name (lower case) of a dependency manifest, and of a file
     /// that is a client's own MCP configuration.
     name: Option<String>,
     /// One bit for each other question.
     flags: u16,
+}
+
+/// `text`, or its hash where it is long: `requirements-<60,000 letters>.txt` is
+/// a manifest, and its rules are compared and kept for each file that a link of
+/// that name may be to.
+fn short(text: String) -> String {
+    match text.len() {
+        0..=64 => text,
+        _ => super::digest::hex("sha256", text.as_bytes()).unwrap_or(text),
+    }
 }
 
 impl NameRules {
@@ -62,9 +73,9 @@ impl NameRules {
         NameRules {
             ext: match &ext {
                 None => Some(String::new()),
-                Some(ext) => Some(ext.clone()).filter(known),
+                Some(ext) => Some(ext.clone()).filter(known).map(short),
             },
-            name: named.then(|| file.to_ascii_lowercase()),
+            name: named.then(|| short(file.to_ascii_lowercase())),
             flags: flags.iter().enumerate().fold(0, |all, (i, &on)| all | u16::from(on) << i),
         }
     }
@@ -248,6 +259,7 @@ impl Links {
         let mut own: Option<At> = None;
         let mut special = false;
         let link: Rc<str> = path.into();
+        let rules = NameRules::of(path);
         for target in targets {
             if !self.room(path.len() + 2 * target.len()) {
                 self.over += 1;
@@ -256,7 +268,7 @@ impl Links {
             let target: Rc<str> = target.as_str().into();
             let at = self.at.get(&target).cloned().unwrap_or_else(|| At::Below(target.clone()));
             special |= matches!(&at, At::Other(kind) if *kind != Kind::Dir);
-            read_as(&mut self.again, &at, &link, None);
+            read_as(&mut self.again, &at, &rules, &link, None);
             let open = if let At::Below(path) = &at { Some(path.clone()) } else { None };
             self.links.push(Link { path: link.clone(), target, open });
             own = own.or(Some(at));
@@ -303,11 +315,12 @@ impl Links {
     }
 }
 
-fn read_as(again: &mut Again, at: &At, path: &Rc<str>, layer: Option<&Rc<str>>) {
-    let At::File(n, rules) = at else { return };
-    let other = NameRules::of(path);
-    if other != **rules {
-        again.entry(*n).or_default().entry(other).or_insert_with(|| OtherName { path: path.clone(), layer: layer.cloned() });
+/// Note that the file `at` is to be read by the `rules` for its other name
+/// `path` as well, if these are not its own.
+fn read_as(again: &mut Again, at: &At, rules: &NameRules, path: &Rc<str>, layer: Option<&Rc<str>>) {
+    let At::File(n, own) = at else { return };
+    if *rules != **own {
+        again.entry(*n).or_default().entry(rules.clone()).or_insert_with(|| OtherName { path: path.clone(), layer: layer.cloned() });
     }
 }
 
@@ -365,8 +378,8 @@ pub(super) fn resolve(layers: &mut [(Rc<str>, &mut Links)]) -> Unresolved {
                     }
                     At::File(..) | At::Other(_) => {
                         met.insert(target.clone());
-                        for (path, layer) in names.values() {
-                            read_as(again, at, path, (*layer != i).then(|| &ids[*layer]));
+                        for (rules, (path, layer)) in names {
+                            read_as(again, at, rules, path, (*layer != i).then(|| &ids[*layer]));
                         }
                     }
                 }
@@ -470,5 +483,35 @@ mod tests {
         differ("a.json", "a.tf.json");
         differ("main.tf", "override.tf");
         differ("a.ts", "a.tsx");
+    }
+
+    #[test]
+    fn a_long_name_has_short_rules_that_tell_it_apart() {
+        let name = |last: &str| NameRules::of(&format!("requirements-{}{last}.txt", "a".repeat(60_000)));
+        assert!(name("a").name.is_some_and(|name| name.len() <= 64));
+        assert_eq!(name("a"), name("a"));
+        assert_ne!(name("a"), name("b"));
+        let env = |last: &str| NameRules::of(&format!(".env.{}{last}", "a".repeat(60_000)));
+        assert!(env("a").ext.is_none_or(|ext| ext.len() <= 64));
+    }
+
+    /// U3B-2 and U3A-5: 250 links with names of 60 KB, and a file that they may
+    /// be to in each of 1,000 layers, took half a minute.
+    #[test]
+    fn what_the_name_of_a_link_decides_is_found_out_once() {
+        let make = |n: usize| (n * 8, format!("{}requirements.txt", "d/".repeat(n * 80)));
+        let run = |(n, name): &(usize, String)| {
+            let mut layers: Vec<Links> = (0..*n).map(|_| Links::new(0)).collect();
+            for layer in &mut layers {
+                layer.entry(0, "x", Kind::File);
+            }
+            let mut last = Links::new(0);
+            last.link(name, &["x".to_string()]);
+            layers.push(last);
+            let mut layers: Vec<(Rc<str>, &mut Links)> = layers.iter_mut().map(|links| ("l".into(), links)).collect();
+            assert_eq!(resolve(&mut layers), Unresolved::default());
+            assert!(layers[..*n].iter().all(|(_, links)| links.again[&0].len() == 1));
+        };
+        crate::growth::assert_linear("looks", 100, make, run);
     }
 }

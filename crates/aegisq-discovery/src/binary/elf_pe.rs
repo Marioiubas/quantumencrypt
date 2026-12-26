@@ -25,8 +25,10 @@
 //! (`material::read_pem_text`) like a PEM file: a private key as its header
 //! line only (the body is never read, so it cannot be decoded or copied:
 //! THREAT_MODEL T32), a certificate or public key as its block; a block of
-//! another kind is counted as not analysed, but for constants of ordinary
-//! programs ([`is_known_constant`]). Its evidence
+//! another kind is counted as not analysed if a full line of base64 comes right
+//! after its header, but for constants of ordinary programs
+//! ([`is_known_constant`]); one that has a line such as `Version: GnuPG v1`
+//! first, as older PGP keys do, or short lines, is passed over. Its evidence
 //! names the section, if it is in one, and the file offset. The whole file is
 //! searched, once, because the section table is only a claim: the loader does
 //! not read it, a packed or stripped file has none, and a crafted one can
@@ -39,26 +41,30 @@
 //! program headers lead to, or that the section headers cut or give other
 //! names, are counted as not analysed. For that the dynamic table is read as a
 //! loader does: at its address, up to its empty entry. A file where this is
-//! not clear is counted too.
+//! not clear is counted too. A section is taken for what its type and its name
+//! say: data that a section named `.comment`, or one of a type that is not
+//! loaded, takes in up to the end of the file is not counted.
 //!
 //! Bounds (THREAT_MODEL T31): a file is read up to
 //! [`super::Limits::max_artefact_bytes`] (64 MiB; the 2 MiB text cap does not
 //! apply, because the file never goes through the text rules); at most
-//! [`MAX_IMPORTS`] library and symbol entries, fewer where their names are very
-//! long ([`max_names`]), [`MAX_LIBRARIES`] known
+//! [`MAX_IMPORTS`] library and symbol entries, fewer where their names, or
+//! those in the tables of symbol versions, are very long
+//! ([`super::Budget::charge_name`]), [`MAX_LIBRARIES`] known
 //! libraries and [`MAX_PEM_HEADERS`] PEM headers per file, and
 //! [`MAX_PEM_BLOCK`] bytes per certificate block.
 //! A file `object` cannot parse is a warning and stays a skipped binary;
 //! malformed tables inside a parsed file are warnings, never panics.
 
 use super::archive::{self, Claimed};
-use super::{jar, ArtefactKind, Scanned, Session};
+use super::{jar, ArtefactKind, Budget, Scanned, Session};
 use crate::{material, ScanStats};
 use aegisq_core::algorithm::{self as alg, Algorithm};
 use aegisq_core::{AssetKind, Confidence, Finding, LibraryInfo, Location, Usage};
 use object::read::{Import, ImportFlags};
 use object::{Object, ObjectSection};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::CStr;
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -467,8 +473,10 @@ impl Libraries {
     /// Record a linked library; returns its key when it is a known one.
     fn link(&mut self, raw: &[u8]) -> Option<String> {
         // Of a path that is long or has other characters in it, the last part
-        // says which library it is.
-        let name = clean_name(raw).or_else(|| clean_name(raw.rsplit(|b| b"/\\".contains(b)).next()?))?;
+        // says which library it is. It is short, so only the end is searched:
+        // each of 200,000 symbols may name the same library of 1 MB.
+        let end = &raw[raw.len().saturating_sub(MAX_NAME + 1)..];
+        let name = clean_name(raw).or_else(|| clean_name(end.rsplit(|b| b"/\\".contains(b)).next()?))?;
         let (family, version) = known_library(self.kind, name)?;
         // Windows resolves DLL names without regard to case.
         let name = if self.kind == ArtefactKind::Pe { name.to_ascii_lowercase() } else { name.to_string() };
@@ -594,13 +602,10 @@ fn listing(names: &BTreeSet<String>) -> String {
     }
 }
 
-/// How many names of up to `longest` bytes are read. `object` searches for the
-/// end of every name on its own, so that 200,000 symbols whose names all start
-/// before 60 MB without a NUL byte would take hours. A name of 64 KiB (a C++
-/// template) leaves room for [`MAX_IMPORTS`].
-fn max_names(longest: usize) -> usize {
-    const WORK: usize = 16 << 30;
-    WORK / (longest + 1)
+/// `bytes` up to the first NUL byte, which is searched for as fast as memory is
+/// read.
+fn until_nul(bytes: &[u8]) -> &[u8] {
+    CStr::from_bytes_until_nul(bytes).map_or(bytes, CStr::to_bytes)
 }
 
 /// The length of the longest run in `bytes` without a NUL byte.
@@ -608,51 +613,63 @@ fn longest_run(bytes: &[u8]) -> usize {
     bytes.split(|&b| b == 0).map(<[u8]>::len).max().unwrap_or(0)
 }
 
-/// Read the library list and, with `symbols`, the imports of `file`, at most
-/// `max_imports` entries together.
+/// Read the library list and the imports of `file`, whose bytes are `bytes`, at
+/// most `max_imports` entries together. `object` searches for the end of every
+/// name on its own, however many entries lead to one: each is charged.
 fn read_imports<'a>(
     file: &object::File<'a>,
+    bytes: &[u8],
+    tables: &ElfTables,
     libs: &mut Libraries,
     rel_path: &str,
     session: &mut Session,
     max_imports: usize,
-    symbols: bool,
 ) {
-    let mut left = max_imports;
-    let mut malformed = 0usize;
-    let mut capped = false;
+    let (mut left, mut malformed) = (max_imports, 0usize);
+    let (mut capped, mut over) = (false, false);
+    // Whether an entry with a name of this length is read, and those after it.
+    // `None`: it has no end, and was searched for one.
+    let mut take = |name: Option<usize>, budget: &mut Budget| {
+        capped = left == 0;
+        if !capped {
+            left -= 1;
+            malformed += usize::from(name.is_none());
+            over = !budget.charge_name(name.unwrap_or(tables.longest_name));
+        }
+        !capped && !over
+    };
+    let mut whole = true;
     match file.import_libraries() {
         Ok(entries) => {
             for entry in entries {
-                if left == 0 {
-                    capped = true;
+                whole = take(entry.as_ref().ok().map(|lib| lib.name().len()), &mut session.budget);
+                if !whole {
                     break;
                 }
-                left -= 1;
-                match entry {
-                    Ok(lib) => {
-                        libs.link(lib.name());
-                    }
-                    Err(_) => malformed += 1,
+                if let Ok(lib) = entry {
+                    libs.link(lib.name());
                 }
             }
         }
         // `object`'s own text may quote the file, so it is not repeated.
         Err(_) => session.not_analysed(rel_path, 1, "could not read the linked library list"),
     }
-    // The table of versions is walked before the first import is given.
-    match if symbols { file.imports().map(Some) } else { Ok(None) } {
+    // Before the first import is given, the tables of versions are read, and of
+    // a PE file every library that has no import: those were charged above.
+    if whole && !tables.versions.fit(bytes, &mut session.budget) {
+        session.not_analysed(rel_path, 1, "the tables of symbol versions are too long: imported symbols were not read");
+        whole = false;
+    }
+    match if whole { file.imports().map(Some) } else { Ok(None) } {
         Ok(None) => {}
         Ok(Some(entries)) => {
             for entry in entries {
-                if left == 0 {
-                    capped = true;
+                let name = entry.as_ref().ok().map(|import| import.name().into_name().map_or(0, <[u8]>::len));
+                if !take(name, &mut session.budget) {
                     break;
                 }
-                left -= 1;
-                match entry {
-                    Ok(import) => libs.import(&import),
-                    Err(_) => malformed += 1,
+                if let Ok(import) = entry {
+                    libs.import(&import);
                 }
             }
         }
@@ -663,6 +680,9 @@ fn read_imports<'a>(
     }
     if capped {
         session.not_analysed(rel_path, 1, format_args!("stopped after {max_imports} library and import entries"));
+    }
+    if over {
+        session.not_analysed(rel_path, 1, "stopped: its library and import entries lead to more bytes of names than are read");
     }
     if libs.capped {
         session.not_analysed(rel_path, 1, format_args!("stopped after {MAX_LIBRARIES} cryptographic libraries"));
@@ -848,16 +868,75 @@ struct ElfTables {
     unknown: usize,
     /// The end of the two header tables.
     end: u64,
-    /// The longest name in the string tables that `object` reads names from.
+    /// The longest name in the string tables that `object` reads names from; of
+    /// a PE file, in all of it.
     longest_name: usize,
-    /// How many entries of needed versions `object` walks.
-    version_steps: usize,
+    versions: VersionTables,
 }
 
-/// Entries of the table of needed versions that are walked. A library asks for
-/// some hundreds. Each has its own chain in an ordinary table, but 4 million of
-/// them can share one of 65,535.
-const MAX_VERSION_STEPS: usize = 1_000_000;
+/// The tables of symbol versions that `object` reads, by the section headers:
+/// where each starts and ends in the file.
+#[derive(Default)]
+struct VersionTables {
+    big_endian: bool,
+    /// Those that the file defines, and those that it needs of its libraries.
+    defined: Option<Range<u64>>,
+    needed: Option<Range<u64>>,
+    /// The names of both. `None`: the symbols have no versions, and neither
+    /// table is read.
+    names: Option<Range<u64>>,
+}
+
+impl VersionTables {
+    /// Charge every name in the tables, as often as an entry leads to it: all
+    /// may lead to one, and 65,535 needed versions can be one entry too.
+    /// `false`: that was more than was left.
+    fn fit(&self, bytes: &[u8], budget: &mut Budget) -> bool {
+        let Some(names) = &self.names else { return true };
+        let int = |at: u64, size: usize| uint(bytes, at, size, self.big_endian);
+        let end = usize::try_from(names.end).map_or(bytes.len(), |end| end.min(bytes.len()));
+        let mut charge = |name: u64| {
+            let start = usize::try_from(names.start.saturating_add(name)).unwrap_or(usize::MAX);
+            let name = bytes.get(start..end).unwrap_or_default();
+            // No more is searched than is left.
+            let most = usize::try_from(budget.names_left()).unwrap_or(usize::MAX);
+            budget.charge_name(until_nul(&name[..name.len().min(most)]).len())
+        };
+        // An entry gives the number of its names, where the first is and where
+        // the next entry is. Of a defined version only the first name is read.
+        for (table, count_at, first_at, next_at, most) in [(&self.defined, 6, 12, 16, 1), (&self.needed, 2, 8, 12, u64::MAX)] {
+            let Some(table) = table else { continue };
+            let mut at = table.start;
+            while at < table.end {
+                let field = |offset: u64, size| int(at.saturating_add(offset), size);
+                let (Some(count), Some(first), Some(next)) = (field(count_at, 2), field(first_at, 4), field(next_at, 4)) else { break };
+                // The entry itself, which may have no name.
+                if !charge(u64::MAX) {
+                    return false;
+                }
+                let needed = most > 1;
+                let mut version = at.saturating_add(first);
+                for _ in 0..count.min(most) {
+                    let (name_at, step_at) = if needed { (8, 12) } else { (0, 4) };
+                    let (Some(name), Some(step)) = (int(version.saturating_add(name_at), 4), int(version.saturating_add(step_at), 4))
+                    else {
+                        break;
+                    };
+                    // The name of its library is read once more for each.
+                    if !charge(name) || needed && !charge(field(4, 4).unwrap_or(0)) {
+                        return false;
+                    }
+                    version = version.saturating_add(step);
+                }
+                if next == 0 {
+                    break;
+                }
+                at = at.saturating_add(next);
+            }
+        }
+        true
+    }
+}
 
 /// A part of the file that is loaded (`PT_LOAD`).
 struct Load {
@@ -1001,7 +1080,8 @@ fn elf_tables(b: &[u8]) -> Option<ElfTables> {
     }
     t.compressed = sections.compressed;
     t.longest_name = sections.longest_name;
-    t.version_steps = sections.version_steps;
+    t.versions = sections.version_tables;
+    t.versions.big_endian = big;
     // ET_EXEC and ET_DYN: in an object file nothing is loaded.
     if matches!(int(16, 2), Some(2 | 3)) {
         t.unknown = sections.unknown;
@@ -1083,7 +1163,7 @@ struct ElfSections {
     unknown: usize,
     /// See [`ElfTables`].
     longest_name: usize,
-    version_steps: usize,
+    version_tables: VersionTables,
 }
 
 /// How the names of sections start that compilers, linkers and tools for
@@ -1166,11 +1246,16 @@ fn elf_sections(b: &[u8], int: &dyn Fn(u64, usize) -> Option<u64>, wide: bool, s
                 s.versions = Some(offset);
                 // Their names are those of the symbols they are for.
                 let symbols = shoff.saturating_add(field(h, 40, 24, 4).saturating_mul(shentsize));
-                s.longest_name = s.longest_name.max(longest(linked(symbols)));
+                let names = linked(symbols);
+                s.longest_name = s.longest_name.max(longest(names));
+                s.version_tables.names = Some(names.0..names.0.saturating_add(names.1));
             }
             0x6fff_fffe if s.version_needs.is_none() => {
                 s.version_needs = Some(offset);
-                s.version_steps = version_steps(int, offset, offset.saturating_add(field(h, 32, 20, word)));
+                s.version_tables.needed = Some(offset..offset.saturating_add(field(h, 32, 20, word)));
+            }
+            0x6fff_fffd if s.version_tables.defined.is_none() => {
+                s.version_tables.defined = Some(offset..offset.saturating_add(field(h, 32, 20, word)));
             }
             _ => {}
         }
@@ -1183,22 +1268,6 @@ fn elf_sections(b: &[u8], int: &dyn Fn(u64, usize) -> Option<u64>, wide: bool, s
         s.unknown += usize::from(flags & 2 == 0 && !has_type && field(h, 32, 20, word) > 0 && !is_known(h));
     }
     s
-}
-
-/// How many entries the table of needed versions from `at` to `end` has, each
-/// library's chain counted as often as it is led to. Counting stops when they
-/// are too many.
-fn version_steps(int: &dyn Fn(u64, usize) -> Option<u64>, mut at: u64, end: u64) -> usize {
-    let mut steps = 0;
-    while at < end && steps <= MAX_VERSION_STEPS {
-        let (Some(count), Some(next)) = (int(at.saturating_add(2), 2), int(at.saturating_add(12), 4)) else { break };
-        steps += 1 + usize::try_from(count).unwrap_or(usize::MAX - steps - 1);
-        if next == 0 {
-            break;
-        }
-        at = at.saturating_add(next);
-    }
-    steps
 }
 
 // Entries of a dynamic table that more than one place here asks for.
@@ -1362,20 +1431,18 @@ fn scan_with(
             return None;
         }
     };
-    let tables = if kind == ArtefactKind::Elf { elf_tables(bytes).unwrap_or_default() } else { ElfTables::default() };
+    let tables = if kind == ArtefactKind::Elf {
+        elf_tables(bytes).unwrap_or_default()
+    } else {
+        ElfTables { longest_name: longest_run(bytes), ..ElfTables::default() }
+    };
     let mut libs = Libraries::new(kind);
-    let longest = if kind == ArtefactKind::Pe { longest_run(bytes) } else { tables.longest_name };
-    let max_imports = max_imports.min(max_names(longest));
-    if tables.version_steps > MAX_VERSION_STEPS {
-        session.not_analysed(rel_path, 1, "the table of needed symbol versions is too long: imported symbols were not read");
-    }
-    read_imports(&file, &mut libs, rel_path, session, max_imports, tables.version_steps <= MAX_VERSION_STEPS);
+    read_imports(&file, bytes, &tables, &mut libs, rel_path, session, max_imports);
     if tables.dynamic_differs {
         // What the loader is asked for is linked, whatever `object` was shown.
         for &name in tables.needed.iter().take(max_imports) {
             let name = bytes.get(name..).unwrap_or_default();
-            let name = &name[..name.len().min(MAX_PATH)];
-            libs.link(name.iter().position(|&b| b == 0).map_or(name, |end| &name[..end]));
+            libs.link(until_nul(&name[..name.len().min(MAX_PATH)]));
         }
     }
     let mut findings = libs.into_findings(rel_path);
@@ -1717,7 +1784,7 @@ mod tests {
         for (kind, data, link, entry) in sections {
             let mut h = [0u8; 64];
             let kind: u32 = match kind {
-                0xfe | 0xff => 0x6fff_ff00 + u32::from(*kind),
+                0xfd..=0xff => 0x6fff_ff00 + u32::from(*kind),
                 _ => u32::from(*kind),
             };
             h[4..8].copy_from_slice(&kind.to_le_bytes());
@@ -1746,10 +1813,18 @@ mod tests {
     /// 200,000 symbols of one name of 60 MB would take hours.
     #[test]
     fn the_bytes_of_names_that_are_read_are_bounded() {
-        for longest in [1, 100, 1 << 16, 1 << 20, 60 << 20] {
-            assert!(max_names(longest) * longest <= 16 << 30, "{longest}");
-        }
-        assert!(max_names(64 << 10) >= MAX_IMPORTS, "a long name of an ordinary file");
+        let names = |longest: usize| [&b"\0"[..], &vec![b'a'; longest], b"\0"].concat();
+        let file = |longest: usize, n: usize| elf_of(&[(3, &names(longest), 0, 0), (11, &symbols(n), 1, 24)]);
+        // A long name (a C++ template), and as many symbols as are read.
+        assert_eq!(imports_not_read(ArtefactKind::Elf, &file(64 << 10, 1000)), 0);
+        assert_eq!(imports_not_read(ArtefactKind::Elf, &file(200, MAX_IMPORTS)), 0);
+        assert_eq!(imports_not_read(ArtefactKind::Elf, &file(1 << 20, 2000)), 1);
+        // The same with libraries, and with names that have no end.
+        let needed = [1u64.to_le_bytes(), 1u64.to_le_bytes()].concat().repeat(2000);
+        let libraries = |names: &[u8]| elf_of(&[(3, names, 0, 0), (6, &needed, 1, 16)]);
+        assert_eq!(imports_not_read(ArtefactKind::Elf, &libraries(&names(1000))), 0);
+        assert_eq!(imports_not_read(ArtefactKind::Elf, &libraries(&names(1 << 20))), 1);
+        assert_eq!(imports_not_read(ArtefactKind::Elf, &libraries(&vec![b'a'; 1 << 20])), 1);
         // What is measured is the names that are read, not the file.
         let names = [&b"\0EVP_sha256\0"[..], &[b'a'; 5000], b"\0"].concat();
         let file = elf_of(&[(3, &names, 0, 0), (11, &symbols(3), 1, 24), (1, &[b'x'; 9000], 0, 0)]);
@@ -1760,11 +1835,115 @@ mod tests {
         assert_eq!(elf_tables(&file).unwrap().longest_name, 5000);
     }
 
+    /// How many warnings say that names were left.
+    fn imports_not_read(kind: ArtefactKind, bytes: &[u8]) -> usize {
+        let mut s = session();
+        s.budget.start_artefact_of(bytes.len() as u64);
+        scan(kind, "bin", bytes, &mut ScanStats::default(), &mut s).unwrap();
+        s.warnings.iter().filter(|w| w.contains("more bytes of names") || w.contains("symbol versions are too long")).count()
+    }
+
+    /// `n` defined versions of one name, or needed ones: 16 libraries that share
+    /// one entry, which leads to itself `n / 16` times.
+    fn versions_of(name: &[u8], n: usize, defined: bool) -> Vec<u8> {
+        let names = [b"\0", name, b"\0"].concat();
+        let mut table = Vec::new();
+        let (entries, size) = if defined { (n, 20) } else { (16, 16) };
+        for i in 0..entries {
+            let first = (size * (entries - i)) as u32;
+            let next = if i + 1 < entries { size as u32 } else { 0 };
+            if defined {
+                table.extend([1, 0, 0, 0, 2, 0, 1, 0, 0, 0, 0, 0]);
+            } else {
+                table.extend([1, 0]);
+                table.extend(((n / 16) as u16).to_le_bytes());
+                table.extend(1u32.to_le_bytes());
+            }
+            table.extend([first.to_le_bytes(), next.to_le_bytes()].concat());
+        }
+        table.extend(if defined { vec![1, 0, 0, 0, 0, 0, 0, 0] } else { vec![0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0] });
+        let kind = if defined { 0xfd } else { 0xfe };
+        elf_of(&[(3, &names, 0, 0), (11, &symbols(1), 1, 24), (0xff, &[0, 0, 2, 0], 2, 2), (kind, &table, 1, 0)])
+    }
+
+    /// U3A-1: 1 MB took 18 seconds and 2 MB minutes, with nothing said: only the
+    /// number of needed versions had a limit, and defined ones had none.
+    #[test]
+    fn the_names_of_versions_are_charged_before_they_are_read() {
+        for defined in [false, true] {
+            // As many as a large library has.
+            assert_eq!(imports_not_read(ArtefactKind::Elf, &versions_of(&[b'V'; 40], 20_000, defined)), 0, "{defined}");
+            assert_eq!(imports_not_read(ArtefactKind::Elf, &versions_of(&[b'V'; 300_000], 20_000, defined)), 1, "{defined}");
+            let make = |n: usize| versions_of(&vec![b'V'; n * 30], n, defined);
+            crate::growth::assert_linear("versions", 16_000, make, |file| _ = run(ArtefactKind::Elf, file));
+        }
+        // No table is read of a file whose symbols have no versions.
+        let mut file = versions_of(&[b'V'; 300_000], 20_000, true);
+        let versions = (0..).map(|i| u64_of(&file, 40) + 64 * i).find(|&h| file[h + 4..h + 8] == [0xff, 0xff, 0xff, 0x6f]).unwrap();
+        file[versions + 4] = 0;
+        assert_eq!(imports_not_read(ArtefactKind::Elf, &file), 0);
+    }
+
+    /// The version of each symbol gives the name of a library, whose last part
+    /// was searched for from its end.
+    #[test]
+    fn a_long_name_of_a_library_is_not_searched_for_each_symbol() {
+        let make = |n: usize| {
+            let names = [&b"\0RSA_new\0V\0"[..], &vec![b'a'; n * 50], b"\0"].concat();
+            let need = [1u16.to_le_bytes(), 1u16.to_le_bytes(), 11u16.to_le_bytes(), [0; 2], 16u16.to_le_bytes(), [0; 2], [0; 2], [0; 2]];
+            let need = [need.concat(), vec![0, 0, 0, 0, 0, 0, 2, 0, 9, 0, 0, 0, 0, 0, 0, 0]].concat();
+            let versions = [&[0u8, 0][..], &[2, 0].repeat(n)].concat();
+            elf_of(&[(3, &names, 0, 0), (11, &symbols(n), 1, 24), (0xff, &versions, 2, 2), (0xfe, &need, 1, 0)])
+        };
+        assert_eq!(imports_not_read(ArtefactKind::Elf, &make(3)), 0);
+        crate::growth::assert_linear("library names", 4_000, make, |file| _ = run(ArtefactKind::Elf, file));
+    }
+
+    /// `PE` with another table of imports, in a section of its own that takes
+    /// the place of the first.
+    fn pe_of(table: impl Fn(u32) -> Vec<u8>) -> Vec<u8> {
+        let int = |at: usize| u32::from_le_bytes(PE[at..at + 4].try_into().unwrap()) as usize;
+        let coff = int(0x3c) + 4;
+        let optional = coff + 20;
+        let first = optional + usize::from(PE[coff + 16]) + 256 * usize::from(PE[coff + 17]);
+        let address = 0x0100_0000u32;
+        let table = table(address);
+        let mut out = PE.to_vec();
+        let mut set = |at: usize, value: usize| out[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
+        for (at, value) in [(8, table.len()), (12, address as usize), (16, table.len()), (20, PE.len())] {
+            set(first + at, value);
+        }
+        let directories = optional + if PE[optional + 1] == 2 && PE[optional] == 0x0b { 112 } else { 96 };
+        set(directories + 8, address as usize);
+        // No delay-load imports.
+        set(directories + 13 * 8, 0);
+        out.extend(table);
+        out
+    }
+
+    /// `object` walks past every library whose list of functions is empty before
+    /// it gives the next import, and reads the name of each: 12 MB took minutes.
+    #[test]
+    fn libraries_without_functions_are_charged_too() {
+        let make = |n: usize, longest: usize| {
+            pe_of(move |address| {
+                let list = address + 20 * (n as u32 + 1);
+                let entry = [list, 0, 0, list + 8, list].map(u32::to_le_bytes).concat();
+                [&entry.repeat(n)[..], &[0; 28], &vec![b'a'; longest], b".dll\0"].concat()
+            })
+        };
+        assert_eq!(imports_not_read(ArtefactKind::Pe, &make(1000, 100)), 0);
+        assert_eq!(imports_not_read(ArtefactKind::Pe, &make(1000, 1 << 20)), 1);
+        crate::growth::assert_linear("libraries", 8_000, |n| make(n, n * 50), |file| _ = run(ArtefactKind::Pe, file));
+    }
+
     /// Found by fuzzing: the sums overflowed.
     #[test]
     fn a_table_at_the_end_of_the_address_space_is_empty() {
         for back in [1, 2, 12, 16] {
-            assert_eq!(version_steps(&|at, size| uint(ELF, at, size, false), u64::MAX - back, u64::MAX), 0);
+            let table = Some(u64::MAX - back..u64::MAX);
+            let tables = VersionTables { big_endian: false, defined: table.clone(), needed: table.clone(), names: table };
+            assert!(tables.fit(ELF, &mut Budget::new(Limits::default())));
             assert_eq!(dynamic_tags(&|at, size| uint(ELF, at, size, false), 8, u64::MAX - back).2, 0);
         }
     }
@@ -1795,7 +1974,7 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
         let start = std::time::Instant::now();
         let (_, warnings) = run(ArtefactKind::Elf, &file(&needs(60_000, u16::MAX)));
-        assert!(warnings.iter().any(|w| w.contains("symbol versions is too long")), "{warnings:?}");
+        assert!(warnings.iter().any(|w| w.contains("symbol versions are too long")), "{warnings:?}");
         assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
     }
 
