@@ -16,7 +16,7 @@ The fuzz targets themselves are no obstacle this time:
 
 | Hosted run | Commit | Result |
 |---|---|---|
-| fuzz, 51948426187 | `3ee066b` | 39 of 40 targets succeeded, among them the three targets that stopped last time (`elf_pe`, `redact`, `hcl`); `ast_python` was still running at 13:40 UTC; it took 30 minutes in the run before too |
+| fuzz, 51948426187 | `3ee066b` | **all 40 targets succeeded** (900 s each), among them the three targets that stopped last time (`elf_pe`, `redact`, `hcl`). The step of `ast_python` took 39 minutes for its 900 s, 30 in the run before; the cause was not looked into |
 | CI, 51948384790 | `3ee066b` | **failed**: 8 jobs passed, 2 failed ("Experimental features (all at once)", "Tests (with Go interop required)") |
 
 **LEAD-1, the CI failure.** Both jobs stop at the test `adversarial_two_megabyte_inputs_finish_in_time`, limit 2 seconds: C# 2.89 s and 2.67 s, Rust 2.07 s. In the run for the last candidate both jobs passed. The lead measured about 10 percent more CPU time than before for the C# input and no difference for the Rust input. So it is mostly the speed of the hosted machine, with too little room in the limit. The limits are inside gated files (`ast/csharp.rs:668`, `ast/rust.rs:679`), so a change of them needs a new pin as well.
