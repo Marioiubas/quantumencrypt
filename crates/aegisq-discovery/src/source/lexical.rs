@@ -36,7 +36,15 @@ use std::ops::Range;
 const WORK: usize = 16;
 /// How deep interpolated strings are followed into each other.
 const DEPTH: usize = 16;
-/// The most lines a call wrapped at the dot is read over.
+/// How many lines a name is wrapped over, blank ones not counted: `OpenSSL`,
+/// `::HMAC` and `.new(`.
+const NAME_LINES: usize = 3;
+/// How far from its start an excerpt of a joined text still shows a call: it is
+/// cut after 160 characters.
+const SEEN: usize = 120;
+/// How much of a joined text before an excerpt decides what is masked in it.
+const BEFORE: usize = 512;
+/// The most lines after its first one that a call is read over.
 const JOINED_LINES: usize = 16;
 
 fn is_ident(b: u8) -> bool {
@@ -1157,14 +1165,17 @@ pub(super) fn overridden(lang: Lang, rest: &str) -> bool {
     false
 }
 
-/// How many round brackets are open after `line`, with `open` before it. A
-/// comment at its end counts as none of the line's code.
-fn open_brackets(lang: Lang, line: &str, open: usize) -> usize {
+/// How many round brackets are open after `line`, with `open` before it, and the
+/// fewest that were on the way. A comment at its end counts as none of the line's
+/// code.
+fn open_brackets(lang: Lang, line: &str, open: usize) -> (usize, usize) {
     let line = without_tail(lang, line);
     let quotes = Quotes::new(lang, line);
-    line.bytes().enumerate().filter(|(i, c)| matches!(c, b'(' | b')') && !quotes.inside(*i)).fold(open, |open, (_, c)| match c {
-        b'(' => open + 1,
-        _ => open.saturating_sub(1),
+    line.bytes().enumerate().filter(|(i, c)| matches!(c, b'(' | b')') && !quotes.inside(*i)).fold((open, open), |(open, least), (_, c)| {
+        match c {
+            b'(' => (open + 1, least),
+            _ => (open.saturating_sub(1), least.min(open.saturating_sub(1))),
+        }
     })
 }
 
@@ -1212,13 +1223,41 @@ fn without_tail(lang: Lang, line: &str) -> &str {
     line.trim_end().trim_end_matches('\\').trim_end()
 }
 
+/// Whether two lines would be read as something else if nothing stood between
+/// them: two words as one (`input` and `DigestUtils`), a word and a string as a
+/// string with a prefix, two strings as one, or two operators as a comment. A
+/// line break counts as a space in the code of every language, but the rules do
+/// not know one in the middle of a call.
+fn runs_together(before: &str, after: &str) -> bool {
+    let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '@' | '"' | '\'' | '`');
+    match (before.chars().next_back(), after.chars().next()) {
+        (Some('/'), Some('/' | '*')) | (Some('*'), Some('/')) => true,
+        (Some(a), Some(b)) => part(a) && part(b),
+        _ => false,
+    }
+}
+
+/// Whether the backslash at the end of `line` joins it to `next` with nothing
+/// between them: in C everywhere (`EVP_\` and `md5()`), elsewhere in a string.
+fn spliced(lang: Lang, text: &str, line: &str, next: &str) -> bool {
+    let line = line.trim_end_matches(['\n', '\r']);
+    line.strip_suffix('\\').is_some_and(|l| !l.ends_with(char::is_whitespace))
+        && !next.starts_with(char::is_whitespace)
+        && (lang == Lang::C || in_quotes(lang, text))
+}
+
 /// Lines joined into one: see [`joined`].
 pub(super) struct Joined {
     pub(super) text: String,
     /// Where each line's part of `text` starts: the offset in `text`, the
     /// offset from the start of the first line, and the number of lines after
-    /// it.
+    /// it. A space that was put before a part belongs to it, in the place of the
+    /// character before it.
     parts: Vec<(usize, usize, usize)>,
+    /// How many lines after the first one the lines are to be joined again.
+    pub(super) next: usize,
+    /// How many brackets are open where that line starts.
+    pub(super) open: usize,
 }
 
 impl Joined {
@@ -1229,14 +1268,28 @@ impl Joined {
         (from + (at - start), line)
     }
 
+    /// The excerpt for offset `at`: the part of the text to cut it from, where
+    /// that part is from the start of the first line, and where in the part the
+    /// excerpt starts. It is the start of the text, or for what is more than
+    /// [`SEEN`] bytes from there, that of its line; the part then starts
+    /// [`BEFORE`] bytes earlier, for the rules that mask. A text joined again
+    /// starts in the `middle` of a call: that line is only shown for what is on
+    /// it, since its literals can belong to a name that is not in the text.
+    pub(super) fn excerpt(&self, at: usize, middle: bool) -> (&str, usize, usize) {
+        let part = |at: usize| self.parts[self.parts.partition_point(|p| p.0 <= at).max(1) - 1];
+        let own = part(at).0;
+        // An excerpt is short, and what comes long after it is not in it.
+        let end = self.parts.iter().map(|p| p.0).find(|p| *p > own + super::MAX_LINE).unwrap_or(self.text.len());
+        if own <= if middle { 0 } else { SEEN } {
+            return (&self.text[..end], 0, 0);
+        }
+        let (start, from, _) = part(own.saturating_sub(BEFORE));
+        (&self.text[start..end], from, own - start)
+    }
+
     /// Whether `r` lies on more than one line: what is on one was read there.
     pub(super) fn spans(&self, r: &Range<usize>) -> bool {
         self.origin(r.start).1 != self.origin(r.end.max(r.start + 1) - 1).1
-    }
-
-    /// How many lines after the first one the last one is.
-    pub(super) fn last(&self) -> usize {
-        self.parts.last().map_or(0, |p| p.2)
     }
 }
 
@@ -1252,11 +1305,19 @@ impl Joined {
 /// tree, and names that are not calls in the others. In the first ones
 /// (`arguments`) a call goes on as long as its argument list is open too. `None`
 /// if the line is not wrapped.
-pub(super) fn joined(lang: Lang, line: &str, raw: usize, rest: &str, arguments: bool) -> Option<Joined> {
+///
+/// A call is read over [`JOINED_LINES`] lines and [`super::MAX_LINE`] bytes. With
+/// `all`, so is each call that starts on one of these lines: if one is open where
+/// the text would end ([`Joined::next`]), it goes on up to its end, for as much
+/// again at most. Joined again from there, with the brackets that are open there
+/// ([`Joined::open`]) as `all`, no call is cut because of the line that it starts
+/// on.
+pub(super) fn joined(lang: Lang, line: &str, raw: usize, rest: &str, arguments: bool, all: Option<usize>) -> Option<Joined> {
     let next = rest.split_inclusive('\n').next()?.trim();
     // Cheap for the many lines that are not wrapped.
     let commented = open_comment(lang, line);
-    let mut brackets = if arguments && line.contains('(') { open_brackets(lang, line, 0) } else { 0 };
+    let open = all.unwrap_or(0);
+    let mut brackets = if arguments && (open > 0 || line.contains('(')) { open_brackets(lang, line, open).0 } else { 0 };
     if brackets == 0
         && (next.is_empty()
             || !(b".?:-&/#(!".contains(&next.as_bytes()[0])
@@ -1270,12 +1331,19 @@ pub(super) fn joined(lang: Lang, line: &str, raw: usize, rest: &str, arguments: 
     if first.trim().is_empty() {
         return None;
     }
-    let mut out = Joined { text: first.to_string(), parts: vec![(0, 0, 0)] };
+    let mut out = Joined { text: first.to_string(), parts: vec![(0, 0, 0)], next: 0, open };
     let mut offset = raw;
-    for (i, raw) in rest.split_inclusive('\n').take(JOINED_LINES).enumerate() {
+    let mut last = line;
+    let times = if all.is_some() { 2 } else { 1 };
+    let mut next_start = None;
+    // The brackets that were open on each line after the first one: what is
+    // open above that is a call that starts on one of these lines.
+    let mut outer = usize::MAX;
+    for (i, raw) in rest.split_inclusive('\n').take(times * JOINED_LINES).enumerate() {
         if raw.len() > super::MAX_LINE {
             break;
         }
+        let before = std::mem::replace(&mut last, raw);
         // The rest of a comment between the parts, up to its line's code.
         let inside = open_comment(lang, &out.text);
         let next = if inside { raw.trim_end() } else { without_tail(lang, raw) };
@@ -1290,15 +1358,43 @@ pub(super) fn joined(lang: Lang, line: &str, raw: usize, rest: &str, arguments: 
         if brackets > 0 && !inside && (next.is_empty() || (lang == Lang::C && next.starts_with('#'))) {
             continue;
         }
-        if next.is_empty() || out.text.len() + next.len() > super::MAX_LINE || !(inside || brackets > 0 || joins(lang, &out.text, next)) {
+        if next.is_empty() || !(inside || brackets > 0 || joins(lang, &out.text, next)) {
             break;
         }
-        if arguments {
-            brackets = open_brackets(lang, next, brackets);
+        let space = runs_together(&out.text, next) && !spliced(lang, &out.text, before, raw);
+        let size = out.text.len() + usize::from(space) + next.len();
+        if i >= JOINED_LINES || size > super::MAX_LINE {
+            // From the last line that was within, or from this one if only the
+            // first one was: the next text must not start where this one does.
+            if next_start.is_none() && out.parts.len() == 1 {
+                out.open = brackets;
+            }
+            let last = out.parts.last().map_or(0, |p| p.2);
+            let (_, until) = *next_start.get_or_insert((if last == 0 { i + 1 } else { last }, out.parts.len() + NAME_LINES));
+            // Nothing is cut there, but for a name wrapped at its dots.
+            if brackets <= outer && out.parts.len() >= until {
+                break;
+            }
         }
-        out.parts.push((out.text.len(), from, i + 1));
+        if size > times * super::MAX_LINE {
+            break;
+        }
+        if next_start.is_none() {
+            out.open = brackets;
+        }
+        if arguments {
+            let least;
+            (brackets, least) = open_brackets(lang, next, brackets);
+            if next_start.is_none() {
+                outer = outer.min(least);
+            }
+        }
+        // Never at the start of the file: `from` is on a later line.
+        out.parts.push((out.text.len(), from - usize::from(space), i + 1));
+        out.text.extend(space.then_some(' '));
         out.text.push_str(next);
     }
+    out.next = next_start.map(|n| n.0).or(out.parts.last().map(|p| p.2)).unwrap_or(0);
     (out.parts.len() > 1).then_some(out)
 }
 
@@ -1424,9 +1520,16 @@ mod tests {
                 let _ = in_quotes(lang, &src);
                 let first = src.lines().next().unwrap_or("");
                 let (raw, rest) = (src.split_inclusive('\n').next().unwrap_or("").len(), src.split_once('\n').map_or("", |s| s.1));
-                for j in [false, true].into_iter().filter_map(|arguments| joined(lang, first, raw, rest, arguments)) {
-                    // Every offset maps to the byte it came from.
-                    for (i, b) in j.text.bytes().enumerate() {
+                let each = [(false, None), (true, None), (false, Some(0)), (true, Some(0)), (true, Some(2))];
+                for j in each.into_iter().filter_map(|(arguments, all)| joined(lang, first, raw, rest, arguments, all)) {
+                    // Every offset maps to the byte it came from, but for the
+                    // spaces that were put between lines.
+                    for (i, b) in j
+                        .text
+                        .bytes()
+                        .enumerate()
+                        .filter(|(i, _)| !(*i > 0 && j.text.as_bytes()[*i] == b' ' && j.parts.iter().any(|p| p.0 == *i)))
+                    {
                         assert_eq!(src.as_bytes()[j.origin(i).0], b, "{lang:?}: {src:?}");
                     }
                 }

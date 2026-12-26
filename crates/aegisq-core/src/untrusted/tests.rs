@@ -4,6 +4,7 @@ mod forms;
 mod languages;
 mod settings;
 mod shapes;
+mod tenth;
 
 /// Lines with a secret in them, and the secret. Every value is made up; the
 /// long ones say so where their alphabet allows it.

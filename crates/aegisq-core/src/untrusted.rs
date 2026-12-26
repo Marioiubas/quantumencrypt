@@ -33,11 +33,13 @@
 //!    has when it is not set (`getenv("DB_PASSWORD", "x")`,
 //!    `process.env.API_KEY || "x"`, `add_argument("--token", default="x")`);
 //!    what is compared with such a name or copied to it
-//!    (`"x".equals(password)`, `strcpy(password, "x")`), what a function with
-//!    such a name gives (`getPassword() { return "x"; }`), and what the
-//!    commands `openssl`, `curl`, `mysql` and `sshpass`, a statement of SQL
-//!    (`IDENTIFIED BY 'x'`) and the header of a server (`proxy_set_header
-//!    X-Api-Key x`) take as one;
+//!    (`"x".equals(password)`, `strcpy(password, "x")`), or stands beside it in
+//!    a test or a table (`assert_eq!(password, "x")`, `{"password", "x"}`); the
+//!    literals in what a function or a property with such a name gives
+//!    (`getPassword() { return f("x"); }`); and what the commands `openssl`,
+//!    `curl`, `mysql` and `sshpass` (`-u a:x`, `-su a:x`, `--user=a:x`), a
+//!    statement of SQL (`IDENTIFIED BY 'x'`) and the header of a server
+//!    (`proxy_set_header X-Api-Key x`) take as one;
 //! 4. literals in the arguments of a call that takes a key (`hmac.new("x"`,
 //!    `jsonwebtoken.sign(p, "x"`), unless they name an algorithm, an encoding,
 //!    a file or a setting;
@@ -67,7 +69,17 @@
 //! secret name of its own. A default counts only in the statement that reads the
 //! setting: not in `x = getenv("API_KEY")` and `if not x: x = "tiger-lily"`.
 //! What a function gives is read in languages with braces only, not in
-//! `def get_password():` and `return "tiger-lily"` on the next line.
+//! `def get_password():` and `return "tiger-lily"` on the next line. There, all
+//! its literals but names of algorithms and settings are masked, a label too.
+//!
+//! Of SQL, `INSERT INTO users (password) VALUES ('tiger-lily')` is not read.
+//! Of a command, only the options that the module knows are: not those of
+//! another program, nor `-k` with a comment on the same line before its value.
+//!
+//! A call or a function is not known by its name if a comment stands between the
+//! name and its bracket or brace, or a space after one plain word:
+//! `HMAC (md, "tiger-lily")`. Nor is a pair of Kotlin without spaces:
+//! `"password"to"tiger-lily"`.
 //!
 //! `password_hash = "md5"` names an algorithm and stays, `password_hash = "x"`
 //! is masked; so is the password `md5` of a name like that shown.
@@ -222,7 +234,8 @@ pub struct Context<'a> {
 impl<'a> Context<'a> {
     pub fn new(s: &'a str) -> Self {
         let read = move || {
-            let mut reader = Reader::new(s, true);
+            let plain = plain_spaces(s);
+            let mut reader = Reader::new(plain.as_deref().unwrap_or(s), true);
             reader.read(Pass::default());
             reader.places.unwrap_or_default()
         };
@@ -248,19 +261,25 @@ impl<'a> Context<'a> {
         let mut before = place.before.clone();
         match &place.literal {
             Some((end, quote)) if at < *end => before.push_str(quote),
-            Some((end, _)) if at - end <= MAX_READ => before.push_str(&self.s[*end..at]),
-            None if !before.is_empty() && at - place.at <= MAX_READ => before.push_str(&self.s[place.at..at]),
+            // Both can be in the middle of a white space of several bytes.
+            Some((end, _)) if at - end <= MAX_READ => before.push_str(&self.s[boundary(self.s, *end)..at]),
+            None if !before.is_empty() && at - place.at <= MAX_READ => before.push_str(&self.s[boundary(self.s, place.at)..at]),
             _ => {}
         }
         before
     }
 
     /// The property, declared on a line before `at`, whose accessor is there:
-    /// `get() = "x"`.
+    /// `get() = "x"`. Or the function whose body starts there: `{ return "x"; }`.
     fn property(&self, at: usize) -> Option<String> {
         let at = boundary(self.s, at.min(self.s.len()));
-        let lead = self.s.as_bytes()[at..].iter().take(64).take_while(|c| c.is_ascii_whitespace()).count();
+        let lead: usize = self.s[at..].chars().take(64).take_while(|c| c.is_whitespace()).map(char::len_utf8).sum();
         let get = at + lead;
+        if self.s[get..].starts_with('{') {
+            let head = self.s[clip_at(self.s, at, 256)..at].trim_end();
+            let line = &head[head.rfind('\n').map_or(0, |n| n + 1)..];
+            return (!line.contains(['"', '\'', '`', '{', '}', ';'])).then(|| format!("{line}\n"));
+        }
         self.s[get..].starts_with("get()").then_some(())?;
         let of = property_before(self.s, get + 3);
         (named_getter(of) != Named::No).then(|| format!("val {of} "))
@@ -432,6 +451,32 @@ fn boundary(s: &str, mut at: usize) -> usize {
     at
 }
 
+fn boundary_before(s: &str, mut at: usize) -> usize {
+    while !s.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+/// `s` with ASCII spaces, as many as it has bytes, for each white space of
+/// several bytes (U+00A0, U+3000), which languages allow between any two words
+/// and the rules read as part of a word. `None` if there is none.
+fn plain_spaces(s: &str) -> Option<String> {
+    let wide = |c: char| c.len_utf8() > 1 && c.is_whitespace();
+    if s.is_ascii() || !s.contains(wide) {
+        return None;
+    }
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if wide(c) {
+            out.extend(std::iter::repeat_n(' ', c.len_utf8()));
+        } else {
+            out.push(c);
+        }
+    }
+    Some(out)
+}
+
 fn render(s: &str, from: usize, spans: &[Range<usize>]) -> String {
     let mut out = String::with_capacity((s.len() - from).min(MAX_READ));
     let mut at = from;
@@ -549,6 +594,13 @@ fn secret_spans(s: &str, keep_digests: bool) -> Vec<Range<usize>> {
         }));
     }
     command_values(s, &mut spans);
+    if let Some(plain) = plain_spaces(s) {
+        let mut inside = Vec::new();
+        named_values(&plain, &mut inside);
+        code_literals(&plain, &mut inside);
+        command_values(&plain, &mut inside);
+        spans.extend(inside.into_iter().map(|r| boundary_before(s, r.start)..boundary(s, r.end)));
+    }
     random_runs(s, &runs, keep_digests, &mut spans);
     byte_lists(s, &mut spans);
     let b = s.as_bytes();
@@ -1492,6 +1544,18 @@ fn named_values(s: &str, spans: &mut Vec<Range<usize>>) {
         if joint {
             continue;
         }
+        // `UID=sa;PWD={x};`: the quotes of a connection string.
+        if named == Named::Secret && !colon && !spaced && after_name == i && at == op_end && b.get(at) == Some(&b'{') {
+            let near = b[at + 1..].iter().take(256).position(|c| matches!(c, b'}' | b'"' | b'\'' | b'\n' | b'{' | b'(' | b'.' | b'['));
+            let end = near.map(|n| at + 1 + n).filter(|e| b[*e] == b'}' && *e > at + 1);
+            let of_list = |e: usize| b.get(e + 1) == Some(&b';') || s[..start].ends_with(';');
+            // `PWD={password}` is a template.
+            if let Some(end) = end.filter(|e| of_list(*e) && named_secret(&s[at + 1..*e]) == Named::No) {
+                spans.push(at + 1..end);
+                i = end;
+                continue;
+            }
+        }
         let upper = name.len() > 1 && !name.bytes().any(|c| c.is_ascii_lowercase());
         // Any key in an environment file; one in YAML when its name says what
         // it is for (`encryption_key: ...`).
@@ -1641,16 +1705,22 @@ fn is_phrase(value: &str) -> bool {
 fn command_values(s: &str, spans: &mut Vec<Range<usize>>) {
     let b = s.as_bytes();
     let word_end = |at: usize| {
-        let stop = |c: &u8| c.is_ascii_whitespace() || matches!(c, b'"' | b'\'' | b'`' | b',' | b';' | b')' | b'<' | b'|');
-        boundary(s, at + b[at..].iter().take(1024).position(stop).unwrap_or((b.len() - at).min(1024)))
+        // `tiger\ lily` is one word of a shell.
+        let space = |k: usize, c: u8| c.is_ascii_whitespace() && !(c == b' ' && k > 0 && b[at + k - 1] == b'\\');
+        let stop = |(k, c): (usize, &u8)| space(k, *c) || matches!(c, b'"' | b'\'' | b'`' | b',' | b';' | b')' | b'<' | b'|');
+        boundary(s, at + b[at..].iter().take(1024).enumerate().position(stop).unwrap_or((b.len() - at).min(1024)))
     };
     let name_byte = |c: &u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.' | b':');
-    let (openssl, curl) = (s.contains("openssl"), s.contains("curl"));
-    let (mysql, sshpass) = (s.contains("mysql") || s.contains("mariadb"), s.contains("sshpass"));
-    // The command that an option at `at` is of, and not a path: `/lib/mysql`.
-    let of_mysql = |at: usize| {
-        let words = s[clip_at(s, at, 256)..at].split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ','));
-        words.into_iter().any(|w| w.starts_with("mysql") || w.starts_with("mariadb"))
+    let commands = Commands::of(s);
+    let mysql = s.contains("mysql") || s.contains("mariadb");
+    // The command that an option at `at` is of, and not a path: `/lib/mysql`,
+    // but `/usr/bin/mysql`.
+    let of_mysql = |at: usize, names: [&str; 2]| {
+        let mut words = s[clip_at(s, at, 256)..at].split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ','));
+        words.any(|w| {
+            let own = w.rsplit_once("bin/").map_or(w, |(_, own)| own);
+            names.iter().any(|n| own.starts_with(n))
+        })
     };
     let mut i = 0;
     while i < b.len() {
@@ -1681,8 +1751,8 @@ fn command_values(s: &str, spans: &mut Vec<Range<usize>>) {
         if mysql
             && of_word
             && b[i..].starts_with(b"-p")
-            && b.get(i + 2).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'\'')
-            && of_mysql(i)
+            && b.get(i + 2).is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'\'' | b'"'))
+            && of_mysql(i, ["mysql", "mariadb"])
         {
             let value = quoted_value(s, i + 2).unwrap_or(i + 2..word_end(i + 2));
             if ["port", "path", "print", "plugin", "prefix", "package", "profile"].contains(&&s[i + 1..value.end]) {
@@ -1692,6 +1762,15 @@ fn command_values(s: &str, spans: &mut Vec<Range<usize>>) {
             i = value.end.max(i + 2);
             spans.push(value);
             continue;
+        }
+        // An option of one of the commands above.
+        if b[i] == b'-' && of_word && commands.any() {
+            if let Some(value) = commands.value(s, i, word_end(i), &word_end) {
+                // The value of another option can stand in it: `-H "Cookie: a"`.
+                i = value.end.max(i + 1);
+                spans.push(value);
+                continue;
+            }
         }
         if b[i] == b'-' && of_word {
             let len = b[i..].iter().take(64).take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')).count();
@@ -1708,30 +1787,21 @@ fn command_values(s: &str, spans: &mut Vec<Range<usize>>) {
             };
             let Some(Range { start: at, end }) = own else { continue };
             let value = &s[at..end];
-            let user = value.find(':').filter(|n| value[n + 1..].bytes().any(|c| !c.is_ascii_digit()));
-            match option {
-                "-u" | "--user" | "--proxy-user" | "-U" if curl => spans.extend(user.map(|n| at + n + 1..end)),
-                "-k" | "-K" | "-hmac" if openssl => spans.push(at..end),
-                "-p" if sshpass => spans.push(at..end),
-                "-macopt" if openssl => spans.extend(value.find("key:").map(|n| at + n + 4..end)),
-                _ => {
-                    let named = named_secret(option.trim_start_matches('-'));
-                    let shown = is_key_path(value)
-                        || (is_algorithm_text(value) && !is_plain_text(value))
-                        || value.contains(['(', '['])
-                        || value.starts_with(['.', '/', '~'])
-                        || (value.starts_with('$') && is_reference(value))
-                        // `[--password PASSWORD]` of a manual.
-                        || (before == b'[' && value.ends_with(']'));
-                    let text = value.contains(char::is_alphanumeric);
-                    // `--key FILE` of a manual.
-                    let blank = value.len() <= 8
-                        && ["file", "path", "value", "name", "option", "needs"].contains(&value.to_ascii_lowercase().as_str());
-                    let shown = shown || blank;
-                    if named != Named::No && option.len() > 3 && text && !shown && !CODE_WORDS.contains(value) {
-                        spans.push(at..end);
-                    }
-                }
+            let named = named_secret(option.trim_start_matches('-'));
+            let shown = is_key_path(value)
+                || (is_algorithm_text(value) && !is_plain_text(value))
+                || value.contains(['(', '['])
+                || value.starts_with(['.', '/', '~'])
+                || (value.starts_with('$') && is_reference(value))
+                // `[--password PASSWORD]` of a manual.
+                || (before == b'[' && value.ends_with(']'));
+            let text = value.contains(char::is_alphanumeric);
+            // `--key FILE` of a manual.
+            let blank =
+                value.len() <= 8 && ["file", "path", "value", "name", "option", "needs"].contains(&value.to_ascii_lowercase().as_str());
+            let shown = shown || blank;
+            if named != Named::No && option.len() > 3 && text && !shown && !CODE_WORDS.contains(value) {
+                spans.push(at..end);
             }
             continue;
         }
@@ -1751,6 +1821,22 @@ fn command_values(s: &str, spans: &mut Vec<Range<usize>>) {
                 spans.push(i + 1..end);
                 i = end;
                 continue;
+            }
+            if word == "passwd" && commands.openssl {
+                passwd_words(s, start, i, &word_end, spans);
+            }
+            // `mysqladmin -u root password x`.
+            if word == "password" && mysql && of_word && of_mysql(start, ["mysqladmin", "mariadb-admin"]) {
+                let value = if !before.is_ascii_whitespace() && b.get(i) == Some(&before) {
+                    next_argument(s, i + 1)
+                } else {
+                    word_value(s, skip_spaces(b, i), &word_end)
+                };
+                if let Some(value) = value.filter(|v| v.start > i && !s[v.clone()].starts_with('-')) {
+                    i = value.end;
+                    spans.push(value);
+                    continue;
+                }
             }
             if let Some(value) = header_value(s, word, i).or_else(|| sql_password(s, start, i)) {
                 i = value.end;
@@ -1780,6 +1866,176 @@ fn command_values(s: &str, spans: &mut Vec<Range<usize>>) {
         i += 1;
         while !s.is_char_boundary(i) {
             i += 1;
+        }
+    }
+}
+
+/// The commands with options that [`Commands::value`] knows, as far as a text
+/// names them.
+#[derive(Clone, Copy)]
+struct Commands {
+    openssl: bool,
+    curl: bool,
+    sshpass: bool,
+}
+
+/// What an option of one of the [`Commands`] takes.
+#[derive(Clone, Copy)]
+enum Takes {
+    Secret,
+    /// `user:password`.
+    User,
+    /// A header: `X-Api-Key: x`.
+    Header,
+    /// `key:x`, `hexkey:x`.
+    MacKey,
+}
+
+impl Commands {
+    fn of(s: &str) -> Self {
+        Commands { openssl: s.contains("openssl"), curl: s.contains("curl"), sshpass: s.contains("sshpass") }
+    }
+
+    fn any(self) -> bool {
+        self.openssl || self.curl || self.sshpass
+    }
+
+    /// What the option that `word` starts with takes, and the length of the
+    /// option: what follows it in the word is its value (`-ua:x`, `--user=a:x`),
+    /// or else the next word is.
+    fn option(self, word: &str) -> Option<(Takes, usize)> {
+        let is = |o: &str| word.strip_prefix(o).is_some_and(|rest| rest.is_empty() || rest.starts_with('='));
+        if self.curl {
+            let long =
+                [("--user", Takes::User), ("--proxy-user", Takes::User), ("--header", Takes::Header), ("--proxy-header", Takes::Header)];
+            if let Some((o, takes)) = long.into_iter().find(|(o, _)| is(o)) {
+                return Some((takes, o.len()));
+            }
+            // One letter after the other, up to the first that takes a value:
+            // `-sSfu a:x`. These take none.
+            let letters = word.strip_prefix('-').unwrap_or_default().trim_start_matches(|c| "#012346BGIJLMNORSVZafgijklnpqsv".contains(c));
+            let takes = match letters.as_bytes().first() {
+                Some(b'u' | b'U') => Some(Takes::User),
+                Some(b'H') => Some(Takes::Header),
+                _ => None,
+            };
+            if let Some(takes) = takes {
+                return Some((takes, word.len() - letters.len() + 1));
+            }
+        }
+        if self.openssl {
+            if let Some(o) = ["-k", "-K", "-hmac"].into_iter().find(|o| is(o)) {
+                return Some((Takes::Secret, o.len()));
+            }
+            if is("-macopt") {
+                return Some((Takes::MacKey, "-macopt".len()));
+            }
+            // `-ktigerlily`, but not `-keyout` and other options.
+            let own = word.strip_prefix("-k").filter(|rest| !["ey", "df", "file"].iter().any(|o| rest.starts_with(o)));
+            if own.is_some() {
+                return Some((Takes::Secret, 2));
+            }
+        }
+        (self.sshpass && word.starts_with("-p")).then_some((Takes::Secret, 2))
+    }
+
+    /// The secret that the option at `at` takes, whose word ends at `end`.
+    fn value(self, s: &str, at: usize, end: usize, word_end: &impl Fn(usize) -> usize) -> Option<Range<usize>> {
+        let b = s.as_bytes();
+        let (takes, len) = self.option(&s[at..end])?;
+        let after = at + len;
+        let value = match b.get(after)? {
+            b'=' => word_value(s, after + 1, word_end)?,
+            // `"-k", "x"` and `.arg("-k").arg("x")`.
+            q @ (b'"' | b'\'') if at > 0 && b[at - 1] == *q => next_argument(s, after + 1)?,
+            c if c.is_ascii_whitespace() => {
+                let next = skip_spaces(b, after);
+                (!matches!(b.get(next), Some(b'-' | b'=' | b':'))).then(|| word_value(s, next, word_end))??
+            }
+            _ => word_value(s, after, word_end)?,
+        };
+        let text = &s[value.clone()];
+        match takes {
+            // `sshpass -e ssh -p22`: a port.
+            Takes::Secret if after < end && text.bytes().all(|c| c.is_ascii_digit()) && !s[..at].trim_end().ends_with("sshpass") => None,
+            Takes::Secret => Some(value),
+            Takes::MacKey => text.find("key:").map(|n| value.start + n + 4..value.end),
+            Takes::Header => header_secret(text).map(|n| value.start + n..value.end),
+            Takes::User => {
+                let n = text.find(':')?;
+                // `-u a:'x'`.
+                if n + 1 == text.len() {
+                    return quoted_value(s, value.end);
+                }
+                text[n + 1..].bytes().any(|c| !c.is_ascii_digit()).then_some(value.start + n + 1..value.end)
+            }
+        }
+    }
+}
+
+/// The word of a command at `at`, with or without quotation marks around it.
+/// `None` for a variable, and where there is none.
+fn word_value(s: &str, at: usize, word_end: &impl Fn(usize) -> usize) -> Option<Range<usize>> {
+    match s.as_bytes().get(at)? {
+        b'"' | b'\'' => quoted_value(s, at),
+        b'$' | b'<' => None,
+        _ => Some(at..word_end(at)).filter(|r| !r.is_empty() && &s[r.clone()] != "%s"),
+    }
+}
+
+/// Where the value of the header `text` starts, if its name is a secret one:
+/// `X-Api-Key: x`, `Authorization: Bearer x`.
+fn header_secret(text: &str) -> Option<usize> {
+    let (name, value) = text.split_once(':')?;
+    let auth = name.to_ascii_lowercase().contains("auth");
+    if named_secret(name.trim()) == Named::No && !auth {
+        return None;
+    }
+    let value = value.trim_start();
+    let value = if auth { value.split_once(' ').map_or(value, |(_, v)| v) } else { value };
+    (!value.is_empty() && !value.starts_with(['$', '{', '%', '<'])).then_some(text.len() - value.len())
+}
+
+/// Whether the word at `at` comes right after `openssl`, in a list of words too.
+fn of_openssl(s: &str, at: usize) -> bool {
+    let mut words = s[clip_at(s, at, 64)..at].split(|c: char| !c.is_ascii_alphanumeric()).rev();
+    words.find(|w| !matches!(*w, "" | "arg" | "args")) == Some("openssl")
+}
+
+/// The passwords after `openssl passwd`, whose last word is `start..at`: what is
+/// no option and no value of one.
+fn passwd_words(s: &str, start: usize, at: usize, word_end: &impl Fn(usize) -> usize, spans: &mut Vec<Range<usize>>) {
+    let b = s.as_bytes();
+    if !of_openssl(s, start) {
+        return;
+    }
+    // `["openssl", "passwd", "-1", "x"]`, or one text.
+    let list = start > 0 && matches!(b[start - 1], b'"' | b'\'') && b.get(at) == Some(&b[start - 1]);
+    let (mut next, mut of_option) = (at, false);
+    for _ in 0..16 {
+        let word = if list {
+            next_argument(s, next + 1)
+        } else {
+            next += b[next..].iter().take(64).take_while(|c| matches!(c, b' ' | b'\t' | b',')).count();
+            if matches!(b.get(next), Some(b'|' | b';' | b'&' | b'>' | b')' | b'\n' | b'\r' | b'#' | b'\\' | b'`' | b']')) {
+                return;
+            }
+            word_value(s, next, word_end)
+        };
+        let Some(word) = word else { return };
+        let text = &s[word.clone()];
+        let quoted = matches!(b.get(word.end), Some(b'"' | b'\''));
+        // The quotation mark after a word is that of the whole command, unless
+        // one is before the word too.
+        let last = !list && quoted && word.start == next;
+        next = word.end + usize::from(quoted && !list);
+        if text.starts_with('-') {
+            of_option = ["-salt", "-in", "-rand", "-writerand", "-provider", "-provider-path", "-propquery"].contains(&text);
+        } else if !std::mem::take(&mut of_option) && !text.starts_with('$') {
+            spans.push(word);
+        }
+        if last {
+            return;
         }
     }
 }
@@ -1835,32 +2091,58 @@ fn next_argument(s: &str, at: usize) -> Option<Range<usize>> {
 /// `-k x`, or `.arg("--passphrase")` and then `.arg("x")`. Empty without them.
 fn command_before(s: &str, at: usize) -> String {
     let head = &s[clip_at(s, at, 512)..at];
-    let next = s[at..].bytes().take(64).find(|c| !c.is_ascii_whitespace());
+    let next = s[at..].chars().take(64).find(|c| !c.is_whitespace());
     // A line goes on after a backslash or in a list, and before a `.`.
-    let (mut from, mut dot) = (head.len(), next == Some(b'.'));
+    let (mut lines, mut dot) = (Vec::new(), next == Some('.'));
+    // In a comment, the lines before are those of the comment.
+    let inside = before_comment(s[at..].split('\n').next().unwrap_or_default()).is_empty();
     for line in head.split_inclusive('\n').rev() {
-        if line.ends_with('\n') && !dot && !line.trim_end().ends_with(['\\', ',', '(', '[', '{']) {
+        let code = if inside { line } else { before_comment(line) };
+        // A line that is only a comment ends nothing.
+        if code.is_empty() {
+            continue;
+        }
+        if line.ends_with('\n') && !dot && !code.trim_end().ends_with(LINE_GOES_ON) {
             break;
         }
-        from -= line.len();
+        lines.push(code);
         dot = line.trim_start().starts_with('.');
     }
-    let run = &head[from..];
+    lines.reverse();
+    let run = lines.concat();
     let commands = ["openssl", "curl", "sshpass", "mysql", "mariadb"];
-    let command = commands.into_iter().filter_map(|c| run.rfind(c).map(|i| (i, c))).max().map_or("", |(_, c)| c);
+    let command = commands.into_iter().filter_map(|c| run.rfind(c).map(|i| (i, c))).max();
+    // `openssl passwd` takes its words as passwords.
+    let passwd = |i: usize| run[i..].find("passwd").is_some_and(|n| of_openssl(&run, i + n));
+    let command = command.map_or("", |(i, c)| if c == "openssl" && passwd(i) { "openssl passwd" } else { c });
     let end = run.trim_end();
     let literal = end.strip_suffix([',', ')']).and_then(|t| {
         let quote = t.chars().next_back().filter(|c| matches!(c, '"' | '\''))?;
         let open = t[..t.len() - 1].rfind(quote)?;
         let option = &t[open + 1..t.len() - 1];
-        let short = matches!(option, "-k" | "-K" | "-u" | "-U" | "-p" | "-hmac" | "-macopt" | "--user" | "--proxy-user");
+        let short = Commands::of(command).option(option).is_some_and(|(_, len)| len == option.len());
         let secret = option.len() > 3 && named_secret(option.trim_start_matches('-')) != Named::No;
-        (option.starts_with('-') && (short && !command.is_empty() || secret)).then_some(&end[open..])
+        (option.starts_with('-') && (short || secret)).then_some(&end[open..])
     });
     match (command, literal) {
         ("", None) => String::new(),
         (_, literal) => format!("{command} {}", literal.unwrap_or_default()),
     }
+}
+
+/// What a line ends with when its call or its command goes on in the next one.
+const LINE_GOES_ON: [char; 5] = ['\\', ',', '(', '[', '{'];
+
+/// `line` up to its comment, as far as [`command_before`] needs it: nothing of a
+/// line that is only one, and the code before one where the line goes on.
+fn before_comment(line: &str) -> &str {
+    let text = line.trim();
+    if text.starts_with('#') || text.starts_with("//") || text.starts_with("* ") || (text.starts_with("/*") && text.ends_with("*/")) {
+        return "";
+    }
+    let ends = [" #", "\t#", " //", "\t//", " /*"].into_iter().flat_map(|mark| line.match_indices(mark));
+    let end = ends.map(|(i, _)| i).filter(|i| line[..*i].trim_end().ends_with(LINE_GOES_ON)).min();
+    &line[..end.unwrap_or(line.len())]
 }
 
 /// The value of a header with a secret name in the settings of a server, after
@@ -1885,7 +2167,8 @@ fn header_value(s: &str, word: &str, at: usize) -> Option<Range<usize>> {
 }
 
 /// The password in a statement of SQL: `PASSWORD 'x'`, `IDENTIFIED BY 'x'`,
-/// `IDENTIFIED WITH plugin AS 'x'`. The word is `start..at`.
+/// `IDENTIFIED BY x`, `IDENTIFIED WITH plugin AS 'x'`, `SET PASSWORD FOR a = 'x'`.
+/// The word is `start..at`.
 fn sql_password(s: &str, start: usize, at: usize) -> Option<Range<usize>> {
     let b = s.as_bytes();
     let word = &s[start..at];
@@ -1900,7 +2183,28 @@ fn sql_password(s: &str, start: usize, at: usize) -> Option<Range<usize>> {
     if b.get(at) == Some(&b'(') {
         next = skip_spaces(b, at + 1);
     }
-    let value = (next > at).then(|| quoted_value(s, next))??;
+    if b.get(at) == Some(&b' ') && b[next..].get(..4).is_some_and(|w| w.eq_ignore_ascii_case(b"for ")) {
+        let eq = b[next..].iter().take(160).take_while(|c| **c != b'\n').position(|c| *c == b'=')?;
+        next = skip_spaces(b, next + eq + 1);
+    }
+    // Without quotation marks, as Oracle takes it. `identified by the server` is
+    // a sentence.
+    if by && next > at && b.get(next).is_some_and(u8::is_ascii_alphanumeric) {
+        let before = s[clip_at(s, start, 128)..start].to_ascii_lowercase();
+        let len = b[next..].iter().take(128).take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'#' | b'!')).count();
+        let word = &s[next..next + len];
+        let other = ["password", "values", "external", "externally", "globally"].iter().any(|w| word.eq_ignore_ascii_case(w));
+        let of_user = ["create user ", "alter user ", "create role ", "alter role "].iter().any(|w| before.contains(w))
+            || s[clip_at(s, start, 128)..start].contains("GRANT ");
+        return (of_user && !other).then_some(next..next + len);
+    }
+    let mut value = (next > at).then(|| quoted_value(s, next))??;
+    // `'tiger''lily'`: two quotation marks stand for one.
+    let quote = b[value.start - 1];
+    while b.get(value.end) == Some(&quote) && b.get(value.end + 1) == Some(&quote) {
+        let Some(end) = closing(b, value.end + 2, quote) else { break };
+        value.end = end;
+    }
     let text = &s[value.clone()];
     (by || !is_algorithm_text(text) || is_plain_text(text)).then_some(value)
 }
@@ -1968,6 +2272,12 @@ struct Callee {
     looks_up: bool,
     /// It compares its arguments (`strcmp(password, "...")`).
     compares: bool,
+    /// It is a macro for tests and patterns (`assert_eq!`, `matches!`): only its
+    /// first two arguments count, and only beside a name that [`is_sure`], since
+    /// `assert_eq!(tokens.to_string(), "...")` is what parsers have.
+    asserts: bool,
+    /// It writes the others into the first one (`snprintf(password, n, "...")`).
+    writes: bool,
     /// It takes a text for a person.
     message: bool,
     /// Each of its literals is a name (`EVP_PKEY_CTX_set_group_name`).
@@ -2199,6 +2509,8 @@ fn is_setting_call(name: &str) -> bool {
         "addoption",
         "addargument",
         "option_env",
+        "formvalue",
+        "postformvalue",
         "config",
         "conf",
         "setting",
@@ -2355,6 +2667,10 @@ fn callee(callee: &str, before: &str, base: &str) -> Callee {
     {
         return Callee { looks_up, compares: last == "isequal", ..Callee::default() };
     }
+    // `matches!(password, "x")` of Rust, and not the `matches` of a pattern.
+    if last == "matches" && lower.ends_with('!') {
+        return Callee { compares: true, asserts: true, message: true, ..Callee::default() };
+    }
     // What a message says is no key, wherever it stands.
     if MESSAGE_CALLS.contains(&last.as_str()) || lower.ends_with("regex::new") || last.ends_with("error") || last.ends_with("exception") {
         return Callee { message: true, ..Callee::default() };
@@ -2394,15 +2710,18 @@ fn callee(callee: &str, before: &str, base: &str) -> Callee {
         _ => Named::No,
     };
     // What is copied into a password is one, as what is compared with it.
+    let asserts = matches!(last.as_str(), "assert_eq" | "assert_ne");
+    let writes = ["sprintf", "snprintf"].iter().any(|w| last.ends_with(w));
     let compares = ["cmp", "compare", "equal", "verify", "cpy", "memmove", "strcat"].iter().any(|c| last.contains(c))
         || last == "eq"
-        || (last.ends_with("_eq") && !last.starts_with("assert"));
+        || last.ends_with("_eq")
+        || asserts;
     let names = last.ends_with("name");
     // `import { sign } from "jsonwebtoken"`: the name alone, called.
     let defines = ["def", "function", "func", "fn", "fun"].contains(&before.trim());
     let later = if matches!(callee, "sign" | "verify") && !defines { Named::Key } else { Named::No };
     let token = ["sign", "verify", "encode", "decode", "token", "jwt"].iter().any(|c| last.contains(c));
-    Callee { mark, selects, looks_up, compares, names, message: false, later, token }
+    Callee { mark, selects, looks_up, compares, asserts, writes, names, message: false, later, token }
 }
 
 /// What a name that was read says of its value.
@@ -2496,6 +2815,23 @@ struct Frame {
     annotation: bool,
     /// The body of a function that gives a secret: what its `return` says.
     returns: Named,
+    /// The same for one that gives what its last expression is, as in Rust:
+    /// `fn password() -> String { "x".into() }`.
+    tail: Named,
+    /// The block after a secret name, which can hold a getter:
+    /// `Password { get { return "x"; } }`.
+    property: Named,
+    /// `named` is what a function gives, and not from a name before an operator.
+    given: bool,
+    /// `named` holds up to the end of the next bracket: `password in ("x",)`.
+    one_bracket: bool,
+    /// What the call or the index that was closed last looked up or tests:
+    /// `r.FormValue("password") == "x"`, `expect(password).toBe("x")`.
+    asked: Named,
+    /// How many arguments came before this one.
+    arguments: usize,
+    /// A name that [`is_sure`] is in this argument.
+    sure: bool,
     /// Literals in the arguments of a call that compares, or that makes a
     /// token, until something says that they are secret.
     held: Vec<Range<usize>>,
@@ -2503,13 +2839,47 @@ struct Frame {
     compared: bool,
 }
 
+/// Calls of tests whose argument is what the chain after them looks at.
+const TESTED_BY: &[&str] = &["expect", "assertThat"];
+/// What it is compared with: `expect(password).toBe("x")`.
+const TESTS: &[&str] = &["toBe", "toEqual", "toStrictEqual", "equal", "equals", "eql", "eq", "isEqualTo"];
+
 /// The most defaults that wait for a name.
 const MAX_DEFAULTS: usize = 64;
 
 impl Frame {
+    /// Whether this argument is the message of an `assert_eq!`.
+    fn is_message(&self) -> bool {
+        self.callee.asserts && self.arguments > 1
+    }
+
+    /// `named` for the value that starts here, as after `password =`.
+    fn gives(&mut self, named: Named, one_literal: bool) {
+        (self.named, self.one_literal, self.one_argument, self.one_bracket) = (named, one_literal, false, false);
+        (self.weak, self.about, self.of_hash, self.of_name, self.direct) = (false, false, false, false, 0);
+        self.given = named != Named::No;
+    }
+
+    /// At the start of a comment: its text is not what a function gives.
+    fn pause(&mut self) -> (Named, bool) {
+        let before = (self.named, self.one_literal);
+        if self.given {
+            self.named = Named::No;
+        }
+        before
+    }
+
+    /// At the end of the comment. What waited for one literal still does.
+    fn resume(&mut self, (named, one_literal): (Named, bool)) {
+        if self.given || one_literal {
+            (self.named, self.one_literal) = (named, one_literal);
+        }
+    }
+
     /// Whether what is open here decides about the text that follows.
     fn says(&self) -> bool {
-        self.mark.max(self.named).max(self.option).max(self.read.named).max(self.default.named).max(self.returns) != Named::No
+        self.mark.max(self.named).max(self.option).max(self.read.named).max(self.default.named).max(self.returns).max(self.property)
+            != Named::No
     }
 }
 
@@ -2805,7 +3175,7 @@ impl<'a> Reader<'a> {
     }
 
     fn hold(&mut self, r: &Range<usize>) {
-        if let Some(f) = self.holder().filter(|f| f.held.len() < MAX_DEFAULTS) {
+        if let Some(f) = self.holder().filter(|f| f.held.len() < MAX_DEFAULTS && !f.is_message()) {
             f.held.push(r.clone());
         }
     }
@@ -2824,7 +3194,7 @@ impl<'a> Reader<'a> {
 
     /// At the end of an argument, or of the call: was a secret in it?
     fn end_of_argument(f: &mut Frame) {
-        f.compared |= f.callee.compares && f.read.named == Named::Secret;
+        f.compared |= f.callee.compares && f.read.named == Named::Secret && (!f.callee.asserts || f.sure && !f.is_message());
     }
 
     /// Sets what the text in the innermost bracket has read, and returns what
@@ -2849,11 +3219,15 @@ impl<'a> Reader<'a> {
             std::mem::take(&mut f.held).into_iter().for_each(|r| self.mask(r));
         }
         let own = last_name(&self.s[f.own.clone()]);
+        let mut asked = if TESTED_BY.contains(&own) { f.read.named } else { Named::No };
         let mut read = f.read;
         if f.open == b'(' && !f.callee.message {
             // `getenv("DB_PASSWORD")`, `Arg::new("password")`.
             let setting = own.is_empty() || is_setting_call(own) || takes_default(own) || gives_default(own);
             read = read.max(Known { named: f.option, itself: true });
+            if setting && !own.is_empty() {
+                asked = asked.max(if f.sure { f.option } else { Named::No });
+            }
             read.itself &= setting || CONVERSIONS.contains(&own.to_ascii_lowercase().as_str());
         } else if f.index {
             read = Known { named: f.option.max(f.read.named), itself: f.option != Named::No };
@@ -2869,6 +3243,8 @@ impl<'a> Reader<'a> {
             self.annotated.append(&mut f.defaults);
         }
         let top = self.top();
+        top.asked = asked;
+        top.sure |= f.sure;
         if !f.callee.message {
             top.read = top.read.max(read);
         }
@@ -2900,6 +3276,9 @@ impl<'a> Reader<'a> {
                 let plain = own.len() <= 64 && own.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b':'));
                 if f.returns != Named::No {
                     before.push_str(if f.returns == Named::Key { "getSigningKey()" } else { "getPassword()" });
+                    before.push_str(if f.tail != Named::No { "->T" } else { "" });
+                } else if f.property != Named::No {
+                    before.push_str(if f.property == Named::Key { "byte[] SigningKey" } else { "string Password" });
                 } else if f.block && !f.gives {
                     before.push_str("x=>");
                 } else if f.mark > around {
@@ -2919,7 +3298,8 @@ impl<'a> Reader<'a> {
                 }
                 around = f.mark;
             }
-            if f.named > around {
+            // Of a `tail` the function says it already.
+            if f.named > around && f.named != f.tail {
                 before.push_str(name(f.named));
             }
             let read = f.read.max(f.default);
@@ -2987,6 +3367,7 @@ impl<'a> Reader<'a> {
         // What the code around the comment has read: a sentence in between
         // says nothing of it.
         let mut outside = (Known::default(), Known::default(), Named::No);
+        let mut resumes = (Named::No, false);
         let mut line_start = 0;
         // Where the text of the line starts, once looked up: a line of white
         // space before many comment marks must not be read again for each.
@@ -3017,6 +3398,7 @@ impl<'a> Reader<'a> {
                         self.truncate(floor);
                         floor = 0;
                         self.known(outside);
+                        self.top().resume(resumes);
                     }
                     self.line += 1;
                     i += 1;
@@ -3061,6 +3443,7 @@ impl<'a> Reader<'a> {
                 {
                     floor = self.stack.len();
                     outside = self.known((Known::default(), Known::default(), Named::No));
+                    resumes = self.top().pause();
                     i += 2;
                     name = i;
                     continue;
@@ -3079,6 +3462,7 @@ impl<'a> Reader<'a> {
                 b'/' if b.get(i + 1) == Some(&b'*') && floor == 0 => {
                     (floor, block_comment) = (self.stack.len(), true);
                     outside = self.known((Known::default(), Known::default(), Named::No));
+                    resumes = self.top().pause();
                     i += 2;
                     name = i;
                     continue;
@@ -3087,6 +3471,7 @@ impl<'a> Reader<'a> {
                     self.truncate(floor);
                     (floor, block_comment) = (0, false);
                     self.known(outside);
+                    self.top().resume(resumes);
                     i += 2;
                     name = i;
                     continue;
@@ -3094,6 +3479,7 @@ impl<'a> Reader<'a> {
                 b'#' if floor == 0 && matches!(b.get(i + 1), Some(b' ')) && first_text(b, line_start, &mut indent) >= i => {
                     floor = self.stack.len();
                     outside = self.known((Known::default(), Known::default(), Named::No));
+                    resumes = self.top().pause();
                 }
                 b'"' | b'\'' | b'`' | b'#' => {
                     // A quote after a backslash is inside a literal that was
@@ -3213,9 +3599,18 @@ impl<'a> Reader<'a> {
                         let end = name + s[name..i].trim_end().len();
                         let own = clip(&s[name..end]);
                         // `the secret (a label ...`: a sentence.
-                        let text = end < i && !matches!(b.get(i + 1), Some(b'"' | b'\'')) && !own.contains(['.', ':', '_']);
+                        // `function getPassword () {` is none.
+                        let of_code = own.contains(['.', ':', '_'])
+                            || (named_secret(own) != Named::No && own.chars().skip(1).any(char::is_uppercase));
+                        let text = end < i && !matches!(b.get(i + 1), Some(b'"' | b'\'' | b')')) && !of_code;
                         if !text {
                             f.callee = callee(own, clip(&s[word_before(b, name)]), &s[base.clone()]);
+                            // `return "", errors.New("...")` of Go gives a message too.
+                            f.callee.message |= own == "errors.New" && self.top().given;
+                        }
+                        let tested = !text && TESTED_BY.contains(&&s[base.clone()]) && self.top().asked == Named::Secret;
+                        if tested && TESTS.contains(&last_name(own)) {
+                            f.callee.mark = Named::Secret;
                         }
                         f.own = if text { i..i } else { end - own.len()..end };
                         // `"x".equals(password)`.
@@ -3302,10 +3697,26 @@ impl<'a> Reader<'a> {
                     if c == b'{' {
                         // `String getPassword() {`, `fn password() -> &str {`,
                         // and what is in such a block: `if (x) { return "y"; }`.
-                        let own = getter.take().filter(|g| is_result_type(&b[g.1..i])).map(|g| g.0);
-                        f.returns = own.or_else(|| self.stack.last().map(|f| f.returns)).unwrap_or_default();
+                        let own = getter.take().filter(|g| is_result_type(&b[g.1..i]));
+                        let last_counts = own.is_some_and(|g| b[g.1..i].windows(2).any(|w| w == b"->"));
+                        // `Password { get { return "x"; } }` of C#.
+                        let gap = &b[word.end.min(i)..i];
+                        let after = before == b'a' && gap.len() <= 64 && gap.iter().all(u8::is_ascii_whitespace);
+                        let property = self.stack.last().map_or(Named::No, |f| f.property);
+                        let own = own.map(|g| g.0).or((after && property != Named::No && &s[word.clone()] == "get").then_some(property));
+                        f.property = if after { named_region(clip(&s[word.clone()])) } else { Named::No };
+                        let around = self.stack.last().map_or((Named::No, Named::No), |f| (f.returns, f.tail));
+                        f.returns = own.unwrap_or(around.0);
+                        f.tail = match own {
+                            Some(n) if last_counts => n,
+                            None if f.block => around.1,
+                            _ => Named::No,
+                        };
+                        if f.tail != Named::No {
+                            f.gives(f.tail, false);
+                        }
                         let next = i + 1 + b[i + 1..].iter().take(64).take_while(|c| c.is_ascii_whitespace()).count();
-                        if own.is_some() && literal_at(b, next).is_some() {
+                        if own.is_some() && f.tail == Named::No && literal_at(b, next).is_some() {
                             (f.named, f.one_literal) = (f.returns, true);
                         }
                     }
@@ -3324,6 +3735,10 @@ impl<'a> Reader<'a> {
                     let mut closed = self.pop(c, floor);
                     if let Some(f) = &mut closed {
                         self.closed(f);
+                        let top = self.top();
+                        if std::mem::take(&mut top.one_bracket) {
+                            top.named = Named::No;
+                        }
                     }
                     i += 1;
                     // `const [user, password] = ["a", "x"]`.
@@ -3339,7 +3754,7 @@ impl<'a> Reader<'a> {
                     // `new SecretKey() {` opens the body of a class. A name can
                     // stand after any number of spaces: few of them are read.
                     let made = |f: &Frame| s[clip_at(s, f.name.start, 16)..f.name.start].trim_end().ends_with("new");
-                    getter = match &closed {
+                    let own = match &closed {
                         Some(f) if c == b')' && !made(f) => {
                             let own = last_name(&s[f.own.clone()]);
                             // `val password: String get() = "x"` of Kotlin.
@@ -3348,11 +3763,15 @@ impl<'a> Reader<'a> {
                         }
                         _ => None,
                     };
+                    // `getPassword: function() {`, and what closes here can be
+                    // part of the type of the result: `getPassword() (string, error) {`.
+                    let function = || arrow.filter(|a| is_function(&b[a.1..i])).map(|a| (a.0, i));
+                    getter = own.or_else(function).or_else(|| getter.filter(|g| starts_result_type(&b[g.1..i]).is_some()));
                     base = 0..0;
                     match closed {
                         Some(f) if c == b')' => base = f.name,
-                        // `cfg["secret"] =`.
-                        Some(f) if f.index && last_literal => {}
+                        // `cfg["secret"] =`, `cfg[:secret] =`.
+                        Some(f) if f.index && (last_literal || last.as_ref().is_some_and(|r| s[..r.start].ends_with("[:"))) => {}
                         _ => last = None,
                     }
                     if c != b']' {
@@ -3370,7 +3789,8 @@ impl<'a> Reader<'a> {
                         }
                     }
                     let f = self.top();
-                    (f.named, f.next, f.listed, f.conditions) = (Named::No, Named::No, Named::No, 0);
+                    f.gives(f.tail, false);
+                    (f.next, f.listed, f.conditions) = (Named::No, Named::No, 0);
                     (f.read, f.default, f.keyed, f.of_default) = (Known::default(), Known::default(), false, false);
                     if f.open == 0 {
                         f.option = Named::No;
@@ -3385,6 +3805,11 @@ impl<'a> Reader<'a> {
                     let (constant, sure) = (secret && is_secret_constant(own), secret && is_sure(own));
                     let f = self.top();
                     Self::end_of_argument(f);
+                    f.arguments += 1;
+                    f.sure = false;
+                    if f.first && secret && f.callee.writes {
+                        f.mark = Named::Secret;
+                    }
                     // `sign(key, "a message")` has its key already.
                     if f.first && f.read.named == Named::No {
                         f.mark = f.mark.max(f.callee.later);
@@ -3405,7 +3830,7 @@ impl<'a> Reader<'a> {
                     };
                     if named == Named::Secret && list {
                         f.listed = named;
-                    } else if named == Named::Secret && (f.callee.compares || constant) {
+                    } else if named == Named::Secret && (f.callee.compares && !f.is_message() || constant) {
                         (f.named, f.one_argument) = (named, true);
                     }
                     f.about = f.of_hash && f.open == b'[';
@@ -3495,6 +3920,7 @@ impl<'a> Reader<'a> {
                         };
                         let own = getter.filter(|g| is_result_type(&b[g.1..i])).map(|g| g.0);
                         let gives = match &b[i..i + op] {
+                            b"=>" if of == "get" && self.top().property != Named::No => Some(self.top().property),
                             b"=>" if of_type() => Some(named_region(of)),
                             b"=>" => own.or_else(|| arrow.take().filter(|a| is_parameters(&b[a.1..i])).map(|a| a.0)),
                             b"=" => own,
@@ -3503,16 +3929,18 @@ impl<'a> Reader<'a> {
                         if let Some(n) = gives.filter(|n| *n != Named::No) {
                             if body {
                                 getter = Some((n, next));
-                            } else if literal_at(b, next).is_some() {
+                            } else {
                                 typed = Some((i, n));
                             }
                         }
-                        if op == 1 && (b.get(next) == Some(&b'(') || b[next..].starts_with(b"async")) {
+                        let function = [&b"("[..], b"async", b"function", b"func"].iter().any(|w| b[next..].starts_with(w));
+                        if op == 1 && function {
                             arrow = Some((named_getter(of), i + 1)).filter(|a| a.0 != Named::No);
                         }
                     }
                     self.operator(i, &b[i..i + op], last.take(), last_literal, typed);
-                    if !matches!(&b[i..i + op], b"==" | b"===" | b"!=" | b"!==") {
+                    // `"x" == params[:password]`.
+                    if !matches!(&b[i..i + op], b"==" | b"===" | b"!=" | b"!==") && before != b'[' {
                         compared = None;
                     }
                     // The type of `=>` needs to know what stood before it.
@@ -3577,9 +4005,15 @@ impl<'a> Reader<'a> {
                         "raise" | "throw" | "die" | "abort" | "return" | "echo" | "puts" | "print" | "fail" | "warn" | "exit" => {
                             let f = self.top();
                             f.default = Known::default();
-                            if text == "return" && f.returns != Named::No && literal_at(b, skip_spaces(b, i)).is_some() {
-                                (f.named, f.one_literal) = (f.returns, true);
+                            // As the right side of `password =`.
+                            if text == "return" && f.returns != Named::No {
+                                f.gives(f.returns, false);
                             }
+                        }
+                        "in" if matches!(b.get(skip_spaces(b, i)), Some(b'(' | b'[' | b'{')) && is_asked(s, start) => {
+                            let f = self.top();
+                            f.gives(Named::Secret, false);
+                            f.one_bracket = true;
                         }
                         _ => {}
                     }
@@ -3591,6 +4025,7 @@ impl<'a> Reader<'a> {
                             }
                             let f = self.top();
                             f.read = if defines { f.read } else { f.read.max(Known::of(named)) };
+                            f.sure |= is_sure(text);
                         } else if member
                             && name_words(text).last().is_some_and(|w| ABOUT_WORDS.contains(&w.as_str()))
                             && !["getBytes", "GetBytes", "as_bytes", "to_bytes", "into_bytes"].contains(&text)
@@ -3639,16 +4074,19 @@ impl<'a> Reader<'a> {
     /// statement over?
     fn end_of_line(&mut self, at: usize, last: u8, word: &str) {
         let b = self.s.as_bytes();
+        let given = self.top().given;
         let next = b.get(skip_spaces(b, at)).copied().unwrap_or(b'\n');
         let goes_on = matches!(last, b'=' | b'(' | b'+' | b'\\' | b',' | b'|' | b'&' | b'?' | b'.' | b'[' | b'{' | b'<')
             || matches!(next, b'+' | b'.' | b'|' | b'&' | b'?' | b'"' | b'\'' | b'`')
             || (last == b':' && next == b'-')
+            || (last == b'>' && given && self.s[clip_at(self.s, at, 64)..at].trim_end().ends_with("=>"))
             || matches!(word, "or" | "and" | "if" | "else" | "unless" | "do")
             || ["or ", "do "].iter().any(|w| self.s[skip_spaces(b, at)..].starts_with(w));
         let line = self.line;
         let f = self.top();
         if f.open != b'(' && f.open != b'[' && !goes_on {
-            (f.named, f.listed, f.next, f.one_argument, f.one_literal) = (Named::No, Named::No, Named::No, false, false);
+            f.gives(f.tail, false);
+            (f.listed, f.next) = (Named::No, Named::No);
             (f.read, f.default, f.keyed, f.of_default) = (Known::default(), Known::default(), false, false);
             if f.open == 0 {
                 f.option = Named::No;
@@ -3720,12 +4158,18 @@ impl<'a> Reader<'a> {
         let read = std::mem::take(&mut f.read);
         f.default = Known::default();
         let compares = op.len() > 1 && op.ends_with(b"=") && op != b":=";
+        // `r.FormValue("password") == "x"`.
+        let asked = s.as_bytes()[..at].iter().rev().take(8).find(|c| **c != b' ').is_some_and(|c| *c == b')');
+        if compares && named == Named::No && asked && f.asked == Named::Secret {
+            named = Named::Secret;
+        }
         if compares && named == Named::No {
             // `f.kind == "..."`: what it is compared with is no key either.
             f.other = true;
             return;
         }
-        (f.named, f.one_literal, f.one_argument, f.next) = (named, compares, false, Named::No);
+        (f.named, f.one_literal, f.one_argument, f.one_bracket, f.next) = (named, compares, false, false, Named::No);
+        f.given = op == b"=>" && typed.is_some_and(|t| t.0 == at && t.1 != Named::No);
         f.conditions = 0;
         f.direct = if named != Named::No && op == b":" && f.open == 0 { at + 1 } else { 0 };
         f.of_name = matches!(name.to_ascii_lowercase().as_str(), "key" | "name" | "id" | "variable");
@@ -3814,6 +4258,7 @@ impl<'a> Reader<'a> {
             || (is_pair(b, after, f.open) && b[l.end - 1] != b'`');
         if f.index {
             f.option = f.option.max(named_secret(last_name(text)));
+            f.sure |= is_sure(text);
         }
         if property || f.index {
             return;
@@ -3872,6 +4317,7 @@ impl<'a> Reader<'a> {
         let words = if flag { text.split([' ', '=', ',']).rfind(|w| w.starts_with("--")).unwrap_or(text) } else { text };
         if !f.keyed && !f.block && f.open != 0 && words.len() <= 64 && !words.contains(char::is_whitespace) && !words.contains('/') {
             f.option = f.option.max(named_secret(last_name(words.trim_start_matches('-'))));
+            f.sure |= is_sure(words);
             // `.option("--password <text>", "what it is", "x")`.
             if words.len() < text.len() && call {
                 f.mark = f.mark.max(f.option);
@@ -3889,6 +4335,15 @@ impl<'a> Reader<'a> {
             f.next = Some(if flag { named_secret(text.trim_start_matches('-')) } else { named_secret(name) })
                 .filter(|n| setter || (*n == Named::Secret && is_sure(name)) || is_setting_call(own))
                 .unwrap_or_default();
+        } else if first
+            && !call
+            && f.open != 0
+            && is_sure(text)
+            && named_secret(last_name(text)) == Named::Secret
+            && is_paired(s, text, l.end)
+        {
+            // `{ "password", "x" }`, `("password", "x")`.
+            f.next = Named::Secret;
         } else if rest.first() == Some(&b',') && call && text.len() == 1 && f.one_argument {
             // `StringP("password", "p", "x", ...)`: the short name.
             f.next = f.named;
@@ -3946,6 +4401,32 @@ fn is_pair(b: &[u8], at: usize, open: u8) -> bool {
     literal_at(b, value).is_some() || (open == b'(' && name > 0 && b.get(value + name) == Some(&b'('))
 }
 
+/// Whether the literal `name`, which ends before `at`, is the first of two in a bracket,
+/// and the second one can be its value: no name, and no type.
+fn is_paired(s: &str, name: &str, at: usize) -> bool {
+    let b = s.as_bytes();
+    // `["/etc/passwd", "/dev/null"]` is a list of files.
+    if b.get(skip_spaces(b, at)) != Some(&b',') || name.contains('/') {
+        return false;
+    }
+    let Some(value) = next_argument(s, at) else { return false };
+    let end = b[value.end + 1..].iter().take(16).find(|c| !c.is_ascii_whitespace());
+    let text = &s[value];
+    matches!(end, Some(b')' | b']' | b'}')) && named_secret(text) == Named::No && !is_type_word(text)
+}
+
+/// Whether the word `in` at `at` asks if a secret is one of a list:
+/// `password in ("x",)`, but not `for password in`.
+fn is_asked(s: &str, at: usize) -> bool {
+    let b = s.as_bytes();
+    let mut name = word_before(b, at);
+    if &s[name.clone()] == "not" {
+        name = word_before(b, name.start);
+    }
+    let own = last_name(&s[name.clone()]);
+    is_sure(own) && named_secret(own) == Named::Secret && !["for", "each", "foreach"].contains(&last_name(&s[word_before(b, name.start)]))
+}
+
 /// Whether `text`, from the quotation mark that ends a literal up to a name,
 /// compares the two: `"x" == password`, `'x' === req.body.password`.
 fn is_comparison(text: &[u8]) -> bool {
@@ -3977,16 +4458,60 @@ fn is_receiver(gap: &[u8], callee: &str) -> bool {
 }
 
 /// Whether `text`, between the parameters of a function and its body, is a
-/// type or nothing: `: string `, ` -> &str `, ` throws E `.
+/// type or nothing: `: string `, ` -> &str `, ` throws E, F `, and with brackets
+/// ` (string, error) `, ` -> Result<String, E> `.
 fn is_result_type(text: &[u8]) -> bool {
-    let of_type = |c: &u8| {
+    starts_result_type(text) == Some(true)
+}
+
+/// [`is_result_type`] for the text up to a bracket that closes in it: whether it
+/// can be the start of such a type, and whether it is a whole one.
+fn starts_result_type(text: &[u8]) -> Option<bool> {
+    if text.len() > 96 {
+        return None;
+    }
+    let of_type = |c: u8| {
         c.is_ascii_alphanumeric()
             || c.is_ascii_whitespace()
             || matches!(c, b'_' | b':' | b'-' | b'>' | b'<' | b'&' | b'*' | b'?' | b'[' | b']' | b'.' | b'\'' | b'|' | b'!')
     };
-    // The brace can stand alone on the next line; `getPassword()` and then
-    // `if ready {` are two statements.
-    text.len() <= 96 && text.iter().all(of_type) && !text.trim_ascii_end().contains(&b'\n')
+    let text = text.trim_ascii_end();
+    let (mut depth, mut before, mut listed) = (0usize, 0u8, false);
+    for &c in text {
+        match c {
+            b'(' => {
+                // `getPassword().isEmpty()` goes on with a call.
+                if before.is_ascii_alphanumeric() || matches!(before, b'_' | b')' | b']') {
+                    return None;
+                }
+                (depth, listed) = (depth + 1, true);
+            }
+            b'[' | b'<' => depth += 1,
+            // One that nothing opened is that of what is around: `if (getPassword()) {`.
+            b')' if depth == 0 => return None,
+            b')' | b']' => depth = depth.saturating_sub(1),
+            b'>' if !matches!(before, b'-' | b'=') => depth = depth.saturating_sub(1),
+            b',' if depth > 0 || text.trim_ascii_start().starts_with(b"throws") => listed = true,
+            // The brace can stand alone on the next line; `getPassword()` and
+            // then `if ready {` are two statements.
+            b'\n' if depth == 0 => return None,
+            c if of_type(c) => {}
+            _ => return None,
+        }
+        before = if c.is_ascii_whitespace() { before } else { c };
+    }
+    let asks = listed && text.windows(2).any(|w| matches!(w, b"&&" | b"||"));
+    (!asks).then_some(!listed || depth == 0)
+}
+
+/// Whether `text` is a function without its body: `async function f(a, b)`.
+fn is_function(text: &[u8]) -> bool {
+    if text.len() > 96 {
+        return false;
+    }
+    let text = text.trim_ascii_start();
+    let text = text.strip_prefix(b"async").unwrap_or(text).trim_ascii_start();
+    text.starts_with(b"func") && !text.iter().any(|c| matches!(c, b';' | b'{' | b'}' | b'='))
 }
 
 /// Whether `text` is only the parameters of a function: `(a, b): string `.

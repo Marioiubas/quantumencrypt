@@ -80,7 +80,8 @@ pub(crate) enum Algo {
     GroupList,
     /// An OpenSSL list of TLS cipher suites in the `list` capture group.
     CipherList,
-    /// Like `Capture`, but a bare hash means "signature chosen by the key".
+    /// Like `Capture`, but a bare hash means "signature chosen by the key", and
+    /// the hash itself if it is weak.
     KeyDependentSignature,
 }
 
@@ -1234,7 +1235,9 @@ fn named_algorithms(c: &Compiled, lang: Lang, text: &str, caps: &regex::Captures
             if v.iter().any(|a| a.primitive == Primitive::Signature || a.primitive == Primitive::Pke) {
                 v.into_iter().map(|a| (a, false)).collect()
             } else {
-                vec![(alg::key_dependent_signature(), false)]
+                // What signs is not known, but the digest is: a weak one is said.
+                let weak = v.into_iter().filter(|a| a.primitive == Primitive::Hash && is_weak(a));
+                weak.map(|a| (a, false)).chain([(alg::key_dependent_signature(), false)]).collect()
             }
         }
         Algo::CipherList => {
@@ -1419,6 +1422,10 @@ struct Segment<'a> {
     excerpt: Option<&'a dyn Fn(usize) -> usize>,
     /// The byte of the file that the evidence starts at.
     from: usize,
+    /// For lines read as one, the evidence for a match at an offset of `text`:
+    /// the text to cut it from, the byte of the file that this starts at, and
+    /// where in it the evidence starts.
+    part: Option<&'a dyn Fn(usize) -> (&'a str, usize, usize)>,
     /// A value in the text is not certain: only what is weak is reported.
     doubt: bool,
 }
@@ -1485,7 +1492,13 @@ fn scan_segment(
     context: &Context,
     out: &mut Vec<Finding>,
 ) {
-    let start = |at: usize| seg.excerpt.map_or(0, |place| excerpt_start(place(at)));
+    let shown = |f: Finding, at: usize| match seg.part {
+        Some(part) => {
+            let (text, from, start) = part(at);
+            f.with_evidence_in(context, text, from, start)
+        }
+        None => f.with_evidence_in(context, seg.evidence, seg.from, seg.excerpt.map_or(0, |place| excerpt_start(place(at)))),
+    };
     // The rules read each call in one piece; places are those of `seg.text`.
     let tight = lexical::tight(lang, seg.text);
     let masked = Masked::new(lang, &tight.text);
@@ -1496,7 +1509,7 @@ fn scan_segment(
         let line = (seg.line)(r.start);
         if accept(r.clone(), false) && states.lines.entry(line).or_default().names.insert(version.into()) {
             f.location.line = Some(line + 1);
-            out.push(f.with_evidence_in(context, seg.evidence, seg.from, start(r.start)));
+            out.push(shown(f, r.start));
         }
     }
     for c in LangRules::of(lang).matching(&masked) {
@@ -1550,7 +1563,7 @@ fn scan_segment(
             if seg.doubt {
                 f = f.with_note(DOUBT);
             }
-            f = f.with_evidence_in(context, seg.evidence, seg.from, start(at));
+            f = shown(f, at);
             f.fallback = fallback;
             if unrecognised {
                 f = f.with_note(UNRECOGNISED);
@@ -1606,8 +1619,8 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
         starts.extend(text.bytes().enumerate().filter(|(_, b)| *b == b'\n').map(|(i, _)| i + 1));
     }
     let mut comments = lexical::Comments::default();
-    // The last line of the call wrapped at the dot that was read last.
-    let mut chain_end = 0;
+    // The line from which lines are joined again, and the brackets open there.
+    let (mut chain_end, mut open) = (0, 0);
     let imports = imports::Imports::read(lang, text, syntax);
     let context = Context::new(text);
     for (idx, raw) in text.split_inclusive('\n').enumerate() {
@@ -1641,6 +1654,7 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
                     evidence: &evidence,
                     excerpt: None,
                     from: call.origin(0).unwrap_or(line_start),
+                    part: None,
                     doubt: call.doubt,
                 };
                 let before = out.len();
@@ -1656,6 +1670,7 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
                         evidence: &evidence,
                         excerpt: None,
                         from: seg.from,
+                        part: None,
                         doubt: call.doubt,
                     };
                     let accept = |r: Range<usize>, _: bool| place(r.start).is_some_and(|o| call.accepts(o));
@@ -1704,8 +1719,17 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
             for (ws, w) in windows(&tight.text) {
                 let place = |s: usize| tight.origin(ws + s);
                 let excerpt: Option<&dyn Fn(usize) -> usize> = Some(&place);
-                let seg =
-                    Segment { text: w, line: &here, origin: None, note: None, evidence: line, excerpt, from: line_start, doubt: false };
+                let seg = Segment {
+                    text: w,
+                    line: &here,
+                    origin: None,
+                    note: None,
+                    evidence: line,
+                    excerpt,
+                    from: line_start,
+                    part: None,
+                    doubt: false,
+                };
                 let accept = |r: Range<usize>, literal: bool| live(place(r.start), literal);
                 scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
             }
@@ -1716,7 +1740,17 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
                     // Only a match with a place is accepted.
                     let place = |s: usize| q.place(ws + s).unwrap_or(0);
                     let excerpt: Option<&dyn Fn(usize) -> usize> = Some(&place);
-                    let seg = Segment { text: w, line: &here, origin: None, note, evidence: line, excerpt, from: line_start, doubt: false };
+                    let seg = Segment {
+                        text: w,
+                        line: &here,
+                        origin: None,
+                        note,
+                        evidence: line,
+                        excerpt,
+                        from: line_start,
+                        part: None,
+                        doubt: false,
+                    };
                     let accept = |r: Range<usize>, literal: bool| q.place(ws + r.start).is_some_and(|o| live(o, literal));
                     scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
                 }
@@ -1724,7 +1758,17 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
             continue;
         }
         let from = line_start;
-        let seg = Segment { text: &matched, line: &here, origin: None, note: None, evidence: line, excerpt: None, from, doubt: false };
+        let seg = Segment {
+            text: &matched,
+            line: &here,
+            origin: None,
+            note: None,
+            evidence: line,
+            excerpt: None,
+            from,
+            part: None,
+            doubt: false,
+        };
         // A line whose first token is an option-bag key that a rendered
         // logical line was matched at instead belongs to that bag: what the
         // bag already reported is not reported again from its lines.
@@ -1736,20 +1780,48 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
             }
         }
         scan_segment(lang, rel_path, &seg, &|r, literal| live(r.start, literal), &mut states, &context, &mut out);
-        // Names wrapped at the dot: the lines are read as one, once, and
-        // what lies on more than one of them counts.
-        if let Some(j) = (idx >= chain_end).then(|| lexical::joined(lang, &code, raw.len(), &text[offset..], syntax.is_none())).flatten() {
-            chain_end = idx + j.last();
+        // Names wrapped at the dot, and calls whose arguments are on later
+        // lines: the lines are read as one, and what lies on more than one of
+        // them counts.
+        let middle = idx > 0 && idx == chain_end;
+        let brackets = if middle { open } else { 0 };
+        let read = (idx >= chain_end).then(|| lexical::joined(lang, &code, raw.len(), &text[offset..], syntax.is_none(), Some(brackets)));
+        if let Some(j) = read.flatten() {
+            (chain_end, open) = (idx + j.next, j.open);
             let matched = lexical::normalise(lang, &j.text);
             let at = |s: usize| idx + j.origin(s).1;
-            let seg = Segment { text: &matched, line: &at, origin: None, note: None, evidence: &j.text, excerpt: None, from, doubt: false };
+            let part = |s: usize| {
+                let (text, from, start) = j.excerpt(s, middle);
+                (text, line_start + from, start)
+            };
+            let seg = Segment {
+                text: &matched,
+                line: &at,
+                origin: None,
+                note: None,
+                evidence: &j.text,
+                excerpt: None,
+                from,
+                part: Some(&part),
+                doubt: false,
+            };
             let accept = |r: Range<usize>, literal: bool| j.spans(&r) && live(j.origin(r.start).0, literal);
             scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
             for q in imports.qualify_call(&j.text) {
                 let matched = lexical::normalise(lang, &q.text);
                 let at = |s: usize| q.place(s).map_or(idx, at);
                 let note = Some(q.note.clone());
-                let seg = Segment { text: &matched, line: &at, origin: None, note, evidence: &j.text, excerpt: None, from, doubt: false };
+                let seg = Segment {
+                    text: &matched,
+                    line: &at,
+                    origin: None,
+                    note,
+                    evidence: &j.text,
+                    excerpt: None,
+                    from,
+                    part: Some(&|s| part(q.place(s).unwrap_or(0))),
+                    doubt: false,
+                };
                 let accept = |r: Range<usize>, literal: bool| {
                     q.place(r.start)
                         .map(|o| j.origin(o))
@@ -1772,6 +1844,7 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
                 evidence: line,
                 excerpt: None,
                 from,
+                part: None,
                 doubt: false,
             };
             let accept = |r: Range<usize>, literal: bool| q.place(r.start).is_some_and(|o| live(o, literal));
@@ -2014,6 +2087,148 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// U2A-1: lines are read as one with a space between them where a line
+    /// break ends a word, and with nothing where a call is wrapped.
+    #[test]
+    fn a_line_break_ends_a_word_in_an_open_bracket() {
+        let mut wrong = Vec::new();
+        for (ext, head, open, call, want) in [
+            ("kt", "", "submit(Runnable {", "DigestUtils\n  .md5Hex(body)", "MD5"),
+            ("kt", "", "submit(Runnable {", "KeyFactory.getInstance(\n  \"DSA\")", "DSA"),
+            ("kt", "import java.security.MessageDigest as M\n", "submit(Runnable {", "M\n  .getInstance(\"MD5\")", "MD5"),
+            ("kt", "import java.security.MessageDigest as M\n", "submit(Runnable {", "M.getInstance(\n  \"MD5\")", "MD5"),
+            ("kt", "import java.security.MessageDigest as \u{fc}m\n", "submit(Runnable {", "\u{fc}m.getInstance(\n  \"MD5\")", "MD5"),
+            ("scala", "", "f(x => {", "new SecretKeySpec(k,\n  \"DES\")", "DES"),
+            ("rb", "", "foo(lambda do", "OpenSSL::PKey.generate_key(\n  \"DSA\")", "DSA"),
+            ("rb", "", "foo(lambda do", "OpenSSL::Digest\n  .new(\"MD5\")", "MD5"),
+            ("php", "<?php\n", "f(function () {", "md5(\n  $x)", "MD5"),
+            ("c", "", "foo(", "EVP_get_digestbyname(\n  \"MD5\")", "MD5"),
+        ] {
+            // What ends the line before the call.
+            for before in
+                ["val a = b", "val a = \u{e9}", "val a = b // it's", "val a = b /* c */", "a = \"b\"", "a = b()", "", "\u{3000}b\u{a0}"]
+            {
+                // Not in C and Ruby, where that is no comment or no word.
+                if (ext == "c" || ext == "rb") && (before.contains("//") || before.contains("/*"))
+                    || (ext == "c" && before.starts_with("val"))
+                {
+                    continue;
+                }
+                for line_end in ["\n", "\r\n", "\u{3000}\n"] {
+                    let src = format!("{head}{open}\n  {before}\n  {call}\n)\n").replace('\n', line_end);
+                    let start = format!("  {}", call.split(['\n', '(']).next().unwrap_or(call));
+                    let want_line = src[..src.rfind(&start).unwrap_or(0) + 1].lines().count();
+                    let found = scan_source(Lang::from_extension(ext).unwrap(), "x", &src);
+                    let named = |f: &Finding| f.algorithm.as_ref().is_some_and(|a| a.name.starts_with(want));
+                    if !found.iter().any(|f| named(f) && f.location.line.is_some_and(|l| (want_line..=want_line + 1).contains(&l))) {
+                        wrong.push(format!("{ext} {src:?}: {found:?}"));
+                    }
+                }
+            }
+        }
+        // C joins the two lines into one word, a string goes on without a space.
+        for (lang, src, want) in [
+            (Lang::C, "f(EVP_\\\nmd5());", "MD5"),
+            (Lang::Js, "f(crypto.createHash('md\\\n5'))", "MD5"),
+            (Lang::C, "f(MessageDigest,\nEVP_md5\n());", "MD5"),
+        ] {
+            if !names(lang, src).iter().any(|n| n == want) {
+                wrong.push(format!("{lang:?} {src:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// U2A-2: a call in a long bracket is found on whatever line it starts, as
+    /// long as its arguments are not further away than one call is read.
+    #[test]
+    fn a_call_is_found_on_every_line_of_a_long_bracket() {
+        let mut silent = Vec::new();
+        for (ext, open, filler, call, want) in [
+            ("php", "$app->post(\"/x\", function ($r) {", "  $a = 1;", "openssl_encrypt(\n$x,\n\"des-ecb\",\n$k)", "DES"),
+            ("php", "$app->post(\"/x\", function ($r) {", "  $a = 1;", "openssl_sign(\n$x,\n$sig,\n$k,\n\"md5\")", "MD5"),
+            ("php", "f(", "  g(", "openssl_sign(\n$x,\n\n\n// a\n\n$sig,\n// b\n\n\n$k,\n\n\n\"md5\")", "MD5"),
+            ("c", "foo(x,", "1,", "EVP_MD_fetch(\nNULL,\n\"MD5\",\nNULL)", "MD5"),
+            ("kt", "f(Runnable {", "val a = b", "MessageDigest\n.getInstance(\n\"MD5\")", "MD5"),
+            ("scala", "f(x => {", "val a = b", "new SecretKeySpec(\nk,\n\"DES\")", "DES"),
+            ("rb", "foo(lambda do", "a = b", "OpenSSL::HMAC\n.new(\nk,\n\"MD5\")", "MD5"),
+            // Not a bracket, but as long.
+            ("kt", "a", ".b()", ".unwrap(\nk,\n\"DES\",\nCipher.SECRET_KEY)", "DES"),
+        ] {
+            let open = if ext == "php" { format!("<?php\n{open}") } else { open.to_string() };
+            // Lines so long that their bytes decide, and not their number.
+            for pad in [0, 180, 700] {
+                for lines in 0..=40 {
+                    let filler = format!("{filler}{}\n", " ".repeat(if filler.ends_with("()") { 0 } else { pad }));
+                    let pad = "x".repeat(pad);
+                    let filler = filler.replace("a = ", &format!("a{pad} = "));
+                    let src = format!("{open}\n{}{call}\n)\n", filler.repeat(lines));
+                    let found = names(Lang::from_extension(ext).unwrap(), &src);
+                    if !found.iter().any(|n| n.contains(want)) {
+                        silent.push(format!("{ext} {call:?} after {lines} lines of {}: {found:?}", filler.len()));
+                    }
+                }
+            }
+        }
+        assert!(silent.is_empty(), "{}", silent.join("\n"));
+    }
+
+    /// The evidence of a call far from the start of a bracket shows the call, and
+    /// what the lines before it say about its literals counts.
+    #[test]
+    fn a_call_deep_in_a_bracket_is_in_its_evidence() {
+        for (ext, call, want) in [
+            ("kt", "MessageDigest\n.getInstance(\n\"MD5\")", "MessageDigest.getInstance("),
+            ("php", "hash_hmac(\n\"md5\",\n$x,\n\"tiger-lily\")", "hash_hmac("),
+            ("rb", "OpenSSL::HMAC\n.hexdigest(\n\"md5\",\n\"tiger-lily\", d)", "OpenSSL::HMAC.hexdigest("),
+        ] {
+            for lines in 0..40 {
+                let src =
+                    format!("{}f({{\n{}{call}\n}})\n", if ext == "php" { "<?php\n" } else { "" }, "  g(aaaaaaaa, 1),\n".repeat(lines));
+                let found = scan_source(Lang::from_extension(ext).unwrap(), "x", &src);
+                let shown: Vec<&str> = found.iter().map(|f| f.evidence.as_str()).collect();
+                assert!(!shown.is_empty() && !shown.iter().any(|e| e.contains("tiger-lily")), "{src}: {shown:?}");
+                assert!(shown.iter().any(|e| e.contains(want)), "{lines} {src}: {shown:?}");
+            }
+        }
+    }
+
+    /// Lines joined again start in the middle of an expression. Its literals are
+    /// not in the evidence of the next call: what they belong to is not known.
+    #[test]
+    fn the_end_of_the_expression_before_is_not_in_the_evidence() {
+        for lines in 0..40 {
+            let src = format!(
+                "f({}if params[:password]\n==\n\"tiger-lily\"then x end,\nk =\nOpenSSL::PKey::RSA\n.new(1024),\nOpenSSL::HMAC\n.hexdigest(\"md5\",\n\"tiger-lily\",d))\n",
+                "g(aaaaaaaa, 1),\n".repeat(lines)
+            );
+            let found = scan_source(Lang::Ruby, "x", &src);
+            assert!(found.len() >= 2 && !found.iter().any(|f| f.evidence.contains("tiger-lily")), "{lines}: {found:?}");
+        }
+    }
+
+    /// X1-6: a signature with a weak digest says so.
+    #[test]
+    fn a_signature_names_its_weak_digest() {
+        const KEY: &str = "Signature (key-dependent)";
+        for (lang, src, want) in [
+            (Lang::Php, "<?php openssl_sign($d, $s, $k, OPENSSL_ALGO_MD5);", &["MD5", KEY][..]),
+            (Lang::Php, "<?php openssl_sign($d, $s, $k, 'sha1');", &["SHA-1", KEY]),
+            (Lang::Php, "<?php openssl_verify(\n$d,\n$s,\n$k,\nOPENSSL_ALGO_SHA1);", &["SHA-1", KEY]),
+            (Lang::Php, "<?php openssl_sign($d, $s, $k, OPENSSL_ALGO_SHA256);", &[KEY]),
+            (Lang::Js, "crypto.createSign(\"md5\")", &["MD5", KEY]),
+            (Lang::Js, "crypto.createVerify('sha1')", &["SHA-1", KEY]),
+            (Lang::Js, "crypto.createSign('sha512')", &[KEY]),
+            (Lang::Js, "crypto.createSign('RSA-SHA256')", &["RSA"]),
+        ] {
+            let mut got = names(lang, src);
+            got.sort();
+            let mut want = want.to_vec();
+            want.sort();
+            assert_eq!(got, want, "{src}");
+        }
     }
 
     /// A literal in every selection API, in every place that Python lets it
