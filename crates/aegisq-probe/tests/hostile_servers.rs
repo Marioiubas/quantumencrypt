@@ -813,11 +813,14 @@ fn a_password_of_digits_does_not_come_back_as_a_key_size() {
             + &format!("port = {port}\nusername_env = \"AEGISQ_HOSTILE_DIGITS_USER\"\npassword_env = \"AEGISQ_HOSTILE_DIGITS_PASS\"\n");
         probe(&targets(&list), &ProbeOptions::default())
     };
-    let r = ssh("31415926", "rsa31415926");
-    let shown = format!("{:?}", r.findings);
-    assert!(!shown.contains("31415926"), "{shown}");
-    let a = r.findings.iter().filter_map(|f| f.algorithm.as_ref()).find(|a| a.name.starts_with("RSA")).unwrap();
-    assert_eq!((a.name.as_str(), a.status), ("RSA-[REDACTED]", aegisq_core::QuantumStatus::QuantumVulnerable));
+    // Above 65,536 bits a number is no size of a key, and the name has none.
+    for (pass, name) in [("31415", "RSA-[REDACTED]"), ("31415926", "RSA")] {
+        let r = ssh(pass, &format!("rsa{pass}"));
+        let shown = format!("{:?}", r.findings);
+        assert!(!shown.contains(pass), "{shown}");
+        let a = r.findings.iter().filter_map(|f| f.algorithm.as_ref()).find(|a| a.name.starts_with("RSA")).unwrap();
+        assert_eq!((a.name.as_str(), a.status), (name, aegisq_core::QuantumStatus::QuantumVulnerable));
+    }
     // A usual size stays: a rule about RSA-1024 must find it.
     let r = ssh("1024", "rsa1024");
     assert!(r.findings.iter().any(|f| f.algorithm.as_ref().is_some_and(|a| a.name == "RSA-1024")), "{:?}", r.findings);
