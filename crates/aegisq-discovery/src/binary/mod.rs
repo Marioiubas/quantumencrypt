@@ -84,13 +84,16 @@ impl ArtefactKind {
 }
 
 /// How many leading bytes [`sniff`] looks at, but for the header of a PE file:
-/// that is looked for where the file says.
+/// that is looked for where the file says. Of a file over the size limit for
+/// text only these bytes are looked at, so one with that header behind them is
+/// counted as too large.
 pub const SNIFF_BYTES: usize = 4096;
 
-/// Recognise an artefact from its leading bytes ([`SNIFF_BYTES`]). Text rarely matches: the zip, ELF and gzip magics start with a byte
-/// that is not printable text, a PE needs its header structure, and a tar
-/// needs `ustar` at offset 257 or the checksum of a header. A module still checks its format before it
-/// handles the bytes, and answers `None` otherwise.
+/// Recognise an artefact from its leading bytes ([`SNIFF_BYTES`]). Text rarely
+/// matches: the zip, ELF and gzip magics start with a byte that is not
+/// printable text, a PE needs its header structure, and a tar needs `ustar` at
+/// offset 257 or the checksum of a header. A module still checks its format
+/// before it handles the bytes, and answers `None` otherwise.
 pub fn sniff(bytes: &[u8]) -> Option<ArtefactKind> {
     let head = &bytes[..bytes.len().min(SNIFF_BYTES)];
     if head.starts_with(b"PK\x03\x04") {
