@@ -20,7 +20,8 @@ const TOO_SHORT_TO_TELL: Duration = Duration::from_millis(40);
 ///
 /// Choose `size` so that a quadratic run at four times the size takes a second
 /// or more: a run that ends within 40 ms passes without a comparison. The best of
-/// a few attempts counts, because other work on the machine only adds time.
+/// up to sixteen attempts counts, because other work on the machine only adds
+/// time, and can last for several attempts. Quadratic code fails all of them.
 #[allow(dead_code)] // Not every crate that includes this file has such a test yet.
 pub fn assert_linear<I>(what: &str, size: usize, make: impl Fn(usize) -> I, run: impl Fn(&I)) {
     let (small, large) = (make(size), make(4 * size));
@@ -30,7 +31,7 @@ pub fn assert_linear<I>(what: &str, size: usize, make: impl Fn(usize) -> I, run:
         start.elapsed()
     };
     let (mut short, mut long) = (Duration::MAX, Duration::MAX);
-    for _ in 0..4 {
+    for _ in 0..16 {
         short = short.min(time(&small));
         long = long.min(time(&large));
         if long <= TOO_SHORT_TO_TELL || long <= short * 8 {
