@@ -1,0 +1,137 @@
+# Proposed ledger entries from the AI review of 2026-12-26 of commit 7691e3b.
+# PROPOSED ONLY: the owner decides. Each is an AI review, not a human one, and
+# holds for the exact SHA-256. Paths with changes requested have no entry.
+# The 40 unchanged paths that were approved earlier have theirs in the ledger
+# or in the ledger-entries.toml of the earlier reviews; they are not repeated.
+# WITHDRAWN: the entry that ../2026-12-26-328392d/ledger-entries.toml proposes
+# for crates/aegisq-discovery/src/kms/terraform/values.rs (V-1, high).
+
+[[review]]
+path = "crates/aegisq-discovery/src/binary/elf_pe.rs"
+sha256 = "3338f7b6720f778ce0890029b82ebd64237da2262e6c1a8f8b42d257dba0af86"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-7691e3b)"
+date = 2026-12-26
+scope = "The changes of this file since commit 328392d, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-7691e3b/U3-archives-images.md. Reviewers: RA, RB; adversary XR; V. Open there: RB-1 low; RA-3, XR-4 info. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/binary/archive.rs"
+sha256 = "c12fad3b26d2929a04252e27dc0868a4ee7fe1fe93fb28699dffbafa0224d1fd"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-7691e3b)"
+date = 2026-12-26
+scope = "The changes of this file since commit 328392d, which are comments only; the rest was not read again and rests on the review of 328392d. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-7691e3b/U3-archives-images.md. Reviewers: RA, RB; adversary XR; V. Open there: RB-4 info. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/binary/names.rs"
+sha256 = "fac6f4a8e3b469b2e68e843b9f9d95672b991f5da26e381d9d861504b7149d2e"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-7691e3b)"
+date = 2026-12-26
+scope = "The changes of this file since commit 328392d, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-7691e3b/U3-archives-images.md. Reviewers: RA, RB; adversary XR. Open there: none. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/binary/oci.rs"
+sha256 = "f90dcde705cb3c5c0726ea5ad796f11df03086cbab2d974b1e873f0e39e61a6b"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-7691e3b)"
+date = 2026-12-26
+scope = "The changes of this file since commit 328392d, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-7691e3b/U3-archives-images.md. Reviewers: RA, RB; adversary XR; V. Open there: RA-1 = XR-3 low; RB-2, RB-3 = RA-2 info. Dissent: RA requests a change (RA-1). Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "vendor/hcl-edit/src/parser/expr.rs"
+sha256 = "aa48382c5328769134792725c77829efc7de8b491b12266792540f3f713829f5"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-7691e3b)"
+date = 2026-12-26
+scope = "The changes of this file since commit 328392d, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-7691e3b/U4-terraform-kms.md. Reviewers: HA, HB; adversary XS. Open there: none. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "vendor/hcl-edit/src/parser/template.rs"
+sha256 = "0ee11ae71f23145416e7c4117a5c00c29e901354f7733e8c11eee5951e416eb6"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-7691e3b)"
+date = 2026-12-26
+scope = "The changes of this file since commit 328392d, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-7691e3b/U4-terraform-kms.md. Reviewers: HA, HB; adversary XS. Open there: HA-4 = HB-3 info. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "vendor/hcl-edit/src/parser/nesting.rs"
+sha256 = "86ebd837866cc264c0161e58cfd3c939d8a1dd726f305f2ac1226186efee96ce"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-7691e3b)"
+date = 2026-12-26
+scope = "The changes of this file since commit 328392d, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-7691e3b/U4-terraform-kms.md. Reviewers: HA, HB; adversary XS. Open there: HB-1 = HA-1 = XS-4 low. Dissent: HB requests a change (HB-1). Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/ai/callsite.rs"
+sha256 = "3964487a8b67e4059d9ad436ec43b13234d2c261add149cc1285c20fc17c6de2"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-7691e3b)"
+date = 2026-12-26
+scope = "The changes of this file since commit 328392d, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-7691e3b/U5-ai-discovery.md. Reviewers: SA; adversary XS; V. Open there: SA-3 low. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-probe/src/lib.rs"
+sha256 = "294f40fc406fa6e2ccf8e96d2a3cf0f2fdaa34421f72a3801bcdab50cfc761ca"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-7691e3b)"
+date = 2026-12-26
+scope = "The changes of this file since commit 328392d, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-7691e3b/U6-probe.md. Reviewers: HA, HB; adversary XP; V. Open there: XP-1 info. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-probe/src/tls.rs"
+sha256 = "ff6f21cac66f9d6db685167eb059518191652e369f92867f2e7d051f232e2606"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-7691e3b)"
+date = 2026-12-26
+scope = "The changes of this file since commit 328392d, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-7691e3b/U6-probe.md. Reviewers: HA, HB; adversary XP; V in part. Open there: HB-2 = HA-2 low. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-probe/src/legacy.rs"
+sha256 = "6c0a764280566750a21c019909db9f51702b7f94b4bed4ecede7ae510bf21819"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-7691e3b)"
+date = 2026-12-26
+scope = "The changes of this file since commit 328392d, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-7691e3b/U6-probe.md. Reviewers: HA, HB; adversary XP; V. Open there: HB-2 = HA-2 low. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-report/src/attest.rs"
+sha256 = "23bc865529323aa8e353a50013c425ceff74e89122a3580902d27d5b06e794c5"
+gate = "G-CRYPTO"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-7691e3b)"
+date = 2026-12-26
+scope = "The changes of this file since commit 328392d, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-7691e3b/C2-attest.md. Reviewers: PB; adversary XG; V. Open there: CA-4 of the last review low (V-7: a text to correct). Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-policy/src/beside.rs"
+sha256 = "034b32160465486e68016c34397ea9ff03262022fb73c88075e958b652e5d65a"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-7691e3b)"
+date = 2026-12-26
+scope = "The changes of this file since commit 328392d, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-7691e3b/U9-policy-rules.md. Reviewers: PB; adversary XG; V. Open there: PB-5, XG-6, V-4 low. Reviewers and author are AI models, possibly of the same family."
