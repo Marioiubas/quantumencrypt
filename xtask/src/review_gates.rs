@@ -135,6 +135,16 @@ pub const GATED: &[Gated] = &[
     },
     Gated {
         gate: "G-SEC",
+        path: "vendor/hcl-edit/src/parser/template.rs",
+        why: "HCL template and heredoc parser of untrusted .tf files, changed from upstream (vendor/README.md)",
+    },
+    Gated {
+        gate: "G-SEC",
+        path: "vendor/hcl-edit/src/parser/nesting.rs",
+        why: "nesting and work limits of the HCL parser, changed from upstream (vendor/README.md)",
+    },
+    Gated {
+        gate: "G-SEC",
         path: "crates/aegisq-discovery/src/kms/cli_json.rs",
         why: "cloud CLI KMS exports: field allow-list, typed visitors, bounds",
     },

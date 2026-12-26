@@ -24,6 +24,13 @@ pub(super) const MAX_NESTING_DEPTH: usize = 64;
 /// tree that overflows the stack when traversed.
 pub(super) const MAX_OPERATOR_DEPTH: usize = 128;
 
+/// AegisQ patch: the maximum work spent on comparing object keys in one input.
+///
+/// The keys of an object are kept in a list and each new key is compared with all of them, so the
+/// time grows with the square of their number. An object with 5,000 short keys stays below the
+/// limit. Input exceeding it is rejected with a parse error.
+pub(super) const MAX_KEY_COMPARISONS: usize = 1 << 25;
+
 /// Nesting state of the parser, tracked as part of the parser input state.
 #[derive(Debug, Default, Clone, Copy)]
 pub(super) struct NestingState {
@@ -32,6 +39,8 @@ pub(super) struct NestingState {
     /// The maximum operator depth of the expressions parsed within the current operator depth
     /// scope.
     operator_depth: usize,
+    /// AegisQ patch: the work spent on comparing object keys so far, in the whole input.
+    key_comparisons: usize,
 }
 
 /// Runs `parser` one nesting level deeper within its own operator depth scope (see
@@ -120,4 +129,34 @@ pub(super) fn check_operator_depth<'i>(
 /// within the current operator depth scope.
 pub(super) fn add_operator_depth(input: &mut Input, operators: usize) {
     input.state.operator_depth += operators;
+}
+
+/// AegisQ patch: charges the comparison of an object key of `key_len` bytes with the `keys` before
+/// it, once to look for a duplicate and once to insert it.
+///
+/// # Errors
+///
+/// Returns a cut error at `key_start` if the maximum is exceeded.
+pub(super) fn check_object_key<'i>(
+    input: &mut Input<'i>,
+    keys: usize,
+    key_len: usize,
+    key_start: &<Input<'i> as Stream>::Checkpoint,
+) -> ModalResult<()> {
+    // Long keys take longer to compare when they are alike.
+    let work = keys.saturating_mul(2).saturating_mul(1 + key_len / 32);
+    input.state.key_comparisons = input.state.key_comparisons.saturating_add(work);
+
+    if input.state.key_comparisons > MAX_KEY_COMPARISONS {
+        input.reset(key_start);
+
+        return cut_err(fail)
+            .context(StrContext::Label("object item"))
+            .context(StrContext::Expected(StrContextValue::Description(
+                "fewer object keys",
+            )))
+            .parse_next(input);
+    }
+
+    Ok(())
 }

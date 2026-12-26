@@ -378,7 +378,14 @@ fn vendored_crates_differ_from_upstream_only_where_the_readme_says() {
     differs.sort();
     assert_eq!(
         differs,
-        ["added README.md", "added UPSTREAM.sha256", "added hcl-edit/rustfmt.toml", "changed hcl-edit/src/parser/expr.rs"],
+        [
+            "added README.md",
+            "added UPSTREAM.sha256",
+            "added hcl-edit/rustfmt.toml",
+            "changed hcl-edit/src/parser/expr.rs",
+            "changed hcl-edit/src/parser/nesting.rs",
+            "changed hcl-edit/src/parser/template.rs"
+        ],
         "vendor/ must be the published crate and the changes vendor/README.md names"
     );
     // The fuzz targets are built from the same copy.

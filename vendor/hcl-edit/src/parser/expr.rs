@@ -1,11 +1,11 @@
 use super::prelude::*;
 
-use super::nesting::{self, nested, operator_scope};
+use super::nesting::{self, check_object_key, nested, operator_scope};
 use super::number::number as num;
 use super::repr::{decorated, prefix_decorated, spanned, suffix_decorated};
 use super::state::ExprParseState;
 use super::string::{cut_char, cut_ident, cut_tag, ident, raw_string, str_ident, string};
-use super::template::{heredoc_template, string_template};
+use super::template::{heredoc_end_rest, heredoc_space, heredoc_template, string_template};
 use super::trivia::{line_comment, sp, ws};
 
 use crate::expr::{
@@ -16,9 +16,9 @@ use crate::expr::{
 use crate::template::HeredocTemplate;
 use crate::{Decorate, Decorated, Formatted, Ident, RawString, SetSpan, Spanned};
 
-use hcl_primitives::ident::{is_id_continue, is_id_start};
+use hcl_primitives::ident::is_id_start;
 use std::cell::RefCell;
-use winnow::ascii::{crlf, dec_uint, line_ending, newline, space0};
+use winnow::ascii::{crlf, dec_uint, line_ending, newline};
 use winnow::combinator::{
     alt, cut_err, delimited, empty, fail, not, opt, peek, preceded, repeat, separated,
     separated_pair, terminated,
@@ -607,7 +607,12 @@ fn object_items<'i>(
             }
 
             let checkpoint = input.checkpoint();
+            let key_start = input.current_token_start();
             let mut key = object_key(input)?;
+            let key_len = input.current_token_start() - key_start;
+
+            // AegisQ patch: every key is compared with all keys before it.
+            check_object_key(input, object.len(), key_len, &checkpoint)?;
 
             if object.contains_key(&key) {
                 input.reset(&checkpoint);
@@ -792,8 +797,8 @@ fn heredoc<'i>(
         let (template, trailing) = (
             spanned(heredoc_template(delim)),
             terminated(
-                raw_string(space0),
-                cut_err(terminated(delim, not(one_of(is_id_continue)))).context(
+                raw_string(heredoc_space),
+                cut_err(terminated(delim, heredoc_end_rest)).context(
                     StrContext::Expected(StrContextValue::Description("heredoc end delimiter")),
                 ),
             ),

@@ -1790,6 +1790,54 @@ module "kms" {
     }
 
     #[test]
+    fn nested_heredocs_parse_in_time_proportional_to_their_depth() {
+        for open in ["<<A\nA+\"${", "<<A\nA\n+\"${", "(<<A\nA\n+\"${", "<<-A\n  A\n+\"${", "<<A\nx\nA+\"${"] {
+            for end in ["", "\n", "}\n"] {
+                let started = std::time::Instant::now();
+                let mut s = session();
+                assert!(scan("deep.tf", "deep.tf", &format!("n = {}{end}", open.repeat(40)), &mut s).scanned.is_none(), "{open:?}");
+                assert_eq!(s.warnings.len(), 1, "{open:?}");
+                assert!(started.elapsed() < std::time::Duration::from_secs(10), "{open:?} {end:?}: {:?}", started.elapsed());
+            }
+        }
+    }
+
+    #[test]
+    fn an_object_with_very_many_keys_is_refused_in_time() {
+        let object = |n: usize| format!("locals {{\n  m = {{\n{}  }}\n}}\n", (0..n).map(|i| format!("    k{i} = 1\n")).collect::<String>());
+        let mut s = session();
+        assert!(scan("a.tf", "a.tf", &object(5_000), &mut s).scanned.is_some());
+        assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+        let started = std::time::Instant::now();
+        assert!(scan("a.tf", "a.tf", &object(60_000), &mut s).scanned.is_none());
+        assert_eq!(s.warnings.len(), 1);
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "{:?}", started.elapsed());
+    }
+
+    /// The delimiter ends a heredoc only when it is alone on its line, as in Terraform. Otherwise
+    /// a file could hold a key that Terraform creates and the scan takes for text.
+    #[test]
+    fn a_heredoc_ends_only_at_a_line_with_nothing_but_its_delimiter() {
+        let key = "resource \"tls_private_key\" \"k\" {\n  algorithm = \"RSA\"\n}\n";
+        for line in ["A # x", "A // x", "A /* x */", "A, x", "A)", "A.b", "A \u{a0}x", "xA", "A-"] {
+            // The first heredoc ends at the line `A`, so the key is live. Ended at `line`, it would
+            // let a second heredoc start and swallow the key up to the line `B`.
+            let (f, w) =
+                tf(&format!("locals {{\n  a = <<A\ntext\n{line}\n  b = <<B\nA\n}}\n{key}locals {{\n  c = <<C\nB\n  x = <<C\nC\n}}\n"));
+            assert_eq!((f.len(), w.len()), (1, 0), "{line:?}: {w:?}");
+        }
+        for line in ["A", "  A", "A  ", "\tA\t"] {
+            for body in ["", "text\n", "${1}\n"] {
+                let (f, w) = tf(&format!("locals {{\n  a = <<A\n{body}{line}\n}}\n{key}"));
+                assert_eq!((f.len(), w.len()), (1, 0), "{line:?} {body:?}: {w:?}");
+            }
+        }
+        // An empty heredoc ends at its first line, whatever follows.
+        let (f, _) = tf(&format!("locals {{\n  a = <<A\nA\n}}\n{key}locals {{\n  b = <<A\nA\n}}\n"));
+        assert_eq!(f.len(), 1);
+    }
+
+    #[test]
     fn many_resources_are_capped_and_located_in_one_pass() {
         let text = "resource \"tls_private_key\" \"k\" {\n  algorithm = \"ED25519\"\n}\n".repeat(MAX_RESOURCES + 5);
         let started = std::time::Instant::now();

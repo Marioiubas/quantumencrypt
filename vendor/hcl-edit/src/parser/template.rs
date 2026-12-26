@@ -7,7 +7,7 @@ use super::string::{
     build_string, cut_char, cut_ident, cut_tag, quoted_string_fragment, raw_string,
     template_string_fragment,
 };
-use super::trivia::ws;
+use super::trivia::{void, ws};
 
 use crate::template::{
     Directive, Element, ElseTemplateExpr, EndforTemplateExpr, EndifTemplateExpr, ForDirective,
@@ -16,11 +16,11 @@ use crate::template::{
 use crate::{SetSpan, Span, Spanned};
 
 use std::borrow::Cow;
-use winnow::ascii::{line_ending, space0};
-use winnow::combinator::{alt, delimited, not, opt, preceded, repeat, separated_pair, terminated};
-use winnow::token::one_of;
-
-use hcl_primitives::ident::is_id_continue;
+use winnow::ascii::line_ending;
+use winnow::combinator::{
+    alt, delimited, eof, not, opt, peek, preceded, repeat, separated_pair, terminated,
+};
+use winnow::token::any;
 
 pub(super) fn string_template(input: &mut Input) -> ModalResult<StringTemplate> {
     delimited('"', elements(build_string(quoted_string_fragment)), '"')
@@ -48,11 +48,20 @@ pub(super) fn heredoc_template<'a>(
         //
         // Handling this case via parser combinators is quite tricky and thus we'll manually add
         // the line ending to the last template element below.
-        let heredoc_end = (line_ending, space0, delim, not(one_of(is_id_continue))).take();
+        // AegisQ patch: the delimiter ends the heredoc only when it is alone on its line, as
+        // HashiCorp's parser has it.
+        let heredoc_end = (line_ending, heredoc_end_line(delim)).take();
         let literal_end = alt(("${", "%{", heredoc_end));
         let literal = template_literal(literal_end);
 
-        // Use `opt` to handle an empty template.
+        // AegisQ patch: an empty heredoc is recognised before its body is parsed. Trying it after
+        // the body had failed to parse read the same input again as what follows the heredoc, which
+        // doubled the time with every nesting level.
+        if peek(heredoc_end_line(delim)).parse_next(input).is_ok() {
+            return Ok(Template::default());
+        }
+
+        // Use `opt` to leave the error to the parser of the end delimiter.
         opt((elements(literal), line_ending.with_span()).map(
             |(mut elements, (line_ending, line_ending_span))| {
                 // If there is a trailing literal, update its span and append the line ending to
@@ -73,6 +82,29 @@ pub(super) fn heredoc_template<'a>(
         .map(Option::unwrap_or_default)
         .parse_next(input)
     }
+}
+
+/// AegisQ patch: the last line of a heredoc, up to its end. HashiCorp's scanner removes white space
+/// on both sides of the line and compares the rest with the delimiter.
+fn heredoc_end_line<'a>(delim: &'a str) -> impl ModalParser<Input<'a>, (), ContextError> {
+    (heredoc_space, delim, heredoc_end_rest).void()
+}
+
+/// AegisQ patch: nothing but white space follows the delimiter on its line.
+pub(super) fn heredoc_end_rest(input: &mut Input) -> ModalResult<()> {
+    peek((heredoc_space, alt((line_ending.void(), eof.void()))))
+        .void()
+        .parse_next(input)
+}
+
+pub(super) fn heredoc_space<'a>(input: &mut Input<'a>) -> ModalResult<&'a str> {
+    // A carriage return is part of the line ending when a newline follows.
+    void(repeat(
+        0..,
+        preceded(not(line_ending), any.verify(|c: &char| c.is_whitespace())),
+    ))
+    .take()
+    .parse_next(input)
 }
 
 #[inline]
