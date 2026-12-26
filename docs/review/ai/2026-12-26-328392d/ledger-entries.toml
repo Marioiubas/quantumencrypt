@@ -1,0 +1,286 @@
+# Proposed ledger entries from the AI review of 2026-12-26 of commit 328392d.
+# PROPOSED ONLY: the owner decides. Each is an AI review, not a human one, and
+# holds for the exact SHA-256. Paths with changes requested have no entry.
+# The 20 unchanged paths that were approved earlier have theirs in
+# ../2026-12-25/ledger-entries.toml and ../2026-12-25-cfbac69/ledger-entries.toml
+# or in the ledger; those are not repeated here.
+
+[[review]]
+path = "crates/aegisq-core/tests/snapshots/classification.txt"
+sha256 = "a51a108bf968b5895adda05c6907284d072759e9605bbda062a463cf2f16b151"
+gate = "G-CRYPTO"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/C1-classification.md. Reviewers: CA, CB; adversary X4. Open there: CA-3 low; CB-5 info. CA-2 and X4-2 have their cause in algorithm/names.rs. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-core/tests/snapshots/spellings.txt"
+sha256 = "0b5a41c9d0afbaf1b2490427b8cd63b3aa7fc6cda804f03cd20a57f0b425aebf"
+gate = "G-CRYPTO"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/C1-classification.md. Reviewers: CA, CB; adversary X4. Open there: CB-5 info. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-core/src/recognised.rs"
+sha256 = "09a9bac2c8bd41c9f8ed4d7b8194bc4b2d5506f65a220d68470b550ead65a1fa"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U1-material.md. Reviewers: U1A, U89A, U9B. Open there: U1A-7 info. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/material.rs"
+sha256 = "f78597efed241b0a81d6e8dd5cd3c52fe54076841a6c0609059f61bdebc78fd0"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U1-material.md. Reviewers: U1A; adversary X1. Open there: none. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/material/shapes.rs"
+sha256 = "522e4ca86796ab20e0e544b2016d305ae013575aa27a0150ffac58d8073d4154"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U1-material.md. Reviewers: U1A; adversary X1. Open there: U1A-5, X1-11 low; U1A-6 info. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/ast/mod.rs"
+sha256 = "76648ccd3a96fd1c7b11a9e9b16b17b49df858e89a539d105c81a2ca6b4f1416"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U2-syntax-analysis.md. Reviewers: U2A; adversary X1. Open there: none. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/ast/process.rs"
+sha256 = "2947d0f7107269c0782c41c6a089586deacb4acddceebcc3a237bb29652d1abf"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U2-syntax-analysis.md. Reviewers: U1B, U2A; adversary X1. Open there: none new; PB-6, PB-8 known. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/ast/typescript.rs"
+sha256 = "fad70cd34821262edac53e69d67ea7d8ceb13bc1bf1960c480efd270812a1f60"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U2-syntax-analysis.md. Reviewers: U2A; adversary X1. Open there: none. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/ast/wrappers.rs"
+sha256 = "c8088f99dcc46ae1357fa176a25be6355a067ef7dfe679587102275676775ef8"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U2-syntax-analysis.md. Reviewers: U2A; adversary X1. Open there: none. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/binary/archive.rs"
+sha256 = "a938f3fb68729929fd4b45e607682e4ff8e12ade86ef48a19d5a484ab865ac9b"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U3-archives-images.md. Reviewers: U3A, U3B; adversary X2. Open there: U3B-4 low. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/binary/jar.rs"
+sha256 = "3f750004ae8c6d393af3126443f7627e90c785838081c4ad9e285d138b0b9194"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U3-archives-images.md. Reviewers: U3A, U3B; adversary X2. Open there: none. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/binary/names.rs"
+sha256 = "aad6fa9e09bcbbeedd377e140a4c472a6dfbddbc34d2fd8fe1054591956977d5"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U3-archives-images.md. Reviewers: U3A, U3B; adversary X2. Open there: U3B-2 = U3A-5, U3B-5 low. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/kms/terraform.rs"
+sha256 = "2a43e9c3f4c7c979527c534c483505ea496667932407aa348a8e3d7ba76f54c5"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U4-terraform-kms.md. Reviewers: U45A; adversary X3. Open there: X3-3, X3-4 low. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/kms/terraform/values.rs"
+sha256 = "ebf3955abf8c859ebdc2952fddd0afd5161e1c80482096b1de420b8e6273d897"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U4-terraform-kms.md. Reviewers: U45A; adversary X3. Open there: U45A-5, X3-2 low. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/kms/cli_json.rs"
+sha256 = "652a252eb073a72f13a66f28e37b67de66959cfead17f05663d1ca2aa7a9b651"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U4-terraform-kms.md. Reviewers: U45A; adversary X3. Open there: none. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-probe/src/lib.rs"
+sha256 = "ded4a986280432806c024bc9704a413621dcbbaef50b3d19d94ee66eef95ca56"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U6-probe.md. Reviewers: U6A (no adversary). Open there: none. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-probe/src/tls.rs"
+sha256 = "4007d3e3a67cc6346994ac08745743f4862f4a5ce2dfe5dc4e6e4fec41546a97"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U6-probe.md. Reviewers: U6A, CB (no adversary). Open there: U6A-1 = CB-3, U6A-2 low, new; CB-4 info. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-probe/src/ssh.rs"
+sha256 = "8bf57ef2bcf4e44a57a5792a840e82350cc9db14baaa3271e4af46fa4ed790f4"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U6-probe.md. Reviewers: U6A (no adversary). Open there: none. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-probe/src/legacy.rs"
+sha256 = "31e4aa3dbb79b74bb1a6dabc2e6d175cce429f40bcbfc2e085358b9126461c94"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U6-probe.md. Reviewers: U6A, CB (no adversary). Open there: none. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-probe/src/tls12.rs"
+sha256 = "e0115714d9b402308f1e52ae0b33ad96dab14365aaec00b95051c9636a055e7b"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U6-probe.md. Reviewers: U6A, CB (no adversary). Open there: none. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-policy/src/rules.rs"
+sha256 = "681f15b9226be041a2028ec2a770fdcdc759c92ec0b5a77dbfc521697c81650e"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U9-policy-rules.md. Reviewers: U89A, U9B; adversary X4. Open there: U89A-4 low; U9B-4 info. U9B-1 to -3 show here, their cause is in beside.rs. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-policy/src/evidence.rs"
+sha256 = "bb7121de5bb5b306857c2100124e385fb0556d55179a5f42b7c55babc1596757"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U9-policy-rules.md. Reviewers: U89A, U9B, CB; adversary X4. Open there: CB-2 low. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-policy/src/document.rs"
+sha256 = "4994776634d7a424366900b54a8555fa70bbd0729ef72903d6c2f74e46a9edfe"
+gate = "G-CRYPTO"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U9-policy-rules.md. Reviewers: U89A, CA, CB; adversary X4. Open there: none. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-policy/src/data/format.rs"
+sha256 = "b9dcdb21e1a1b007d9d660554da639f22e2602564ba83309ef8d4ac568ba5665"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U10-data-policy.md. Reviewers: U6A, U9B (no adversary). Open there: U6A-4 info. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-policy/src/data/engine.rs"
+sha256 = "b79e916f03c89eca68ed111731cc4911831a8a0e0e798468cea7e03bef3fc3fb"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U10-data-policy.md. Reviewers: U6A, U9B (no adversary). Open there: none. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-policy/src/data/replay.rs"
+sha256 = "e5dfcd5595a43c22eb93ffd2e66b51e9a11a85f3963ff5b84ccabece57cd67ea"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/U10-data-policy.md. Reviewers: U6A, U9B (no adversary). Open there: U6A-5 info. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-report/src/attest.rs"
+sha256 = "a10258f0ce8e977c44b645438e4c6d7605e8228624a77eea2ab375c26c47e97d"
+gate = "G-CRYPTO"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/C2-attest.md. Reviewers: CA, CB; adversary X4. Open there: CA-1 = X4-1 low, new; CA-4 = X4-8 low. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-cli/src/cmd/attest.rs"
+sha256 = "8fdec676b5636364886494a29b07b3e1820b5403443bc5dd7ec56d3d607fb764"
+gate = "G-CRYPTO"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-26 (branch claude/ai-review-328392d)"
+date = 2026-12-26
+scope = "The changes of this file since commit cfbac69, and the rest as far as the report says. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-26-328392d/C2-attest.md. Reviewers: CA, CB; adversary X4. Open there: none. Reviewers and author are AI models, possibly of the same family."
