@@ -51,6 +51,14 @@ fn updating() -> bool {
     std::env::var_os(UPDATE_VAR).is_some_and(|v| v == "1")
 }
 
+/// Puts a new file in the place of the old one in one step. Other tests read
+/// these documents at the same time and must not see half a file.
+fn replace(path: &Path, text: &str) {
+    let new = path.with_extension("md.new");
+    std::fs::write(&new, text).unwrap();
+    std::fs::rename(&new, path).unwrap();
+}
+
 // ---------------------------------------------------------------------------
 // docs/CLI.md
 
@@ -329,7 +337,7 @@ fn cli_md_matches_the_pinned_help() {
     let want = cli_md();
     let path = repo().join("docs/CLI.md");
     if updating() {
-        std::fs::write(&path, &want).unwrap();
+        replace(&path, &want);
         return;
     }
     let got = std::fs::read_to_string(&path).unwrap_or_default();
@@ -598,7 +606,7 @@ fn packet_fuzz_hours_match_the_status() {
     let want = format!("\n{}\n", fuzz_block());
     if updating() {
         let new = format!("{}{}{}", &packet[..body_start], want, &packet[end..]);
-        std::fs::write(repo().join(PACKET), new).unwrap();
+        replace(&repo().join(PACKET), &new);
         return;
     }
     assert!(

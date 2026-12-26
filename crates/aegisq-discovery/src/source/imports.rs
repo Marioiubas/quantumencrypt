@@ -226,6 +226,48 @@ fn in_name(c: char) -> bool {
     }
 }
 
+/// Where the name that starts at `from` ends, `from` itself if none does. It is
+/// asked for every name of every line, so ASCII is read byte by byte.
+fn name_end(line: &str, from: usize) -> usize {
+    let b = line.as_bytes();
+    let mut i = from;
+    while i < b.len() {
+        if b[i].is_ascii() {
+            if !is_ident(b[i]) {
+                break;
+            }
+            i += 1;
+        } else {
+            match line[i..].chars().next() {
+                Some(c) if in_name(c) => i += c.len_utf8(),
+                _ => break,
+            }
+        }
+    }
+    i
+}
+
+/// Where the next name at or after `from` starts, the end of the line if there
+/// is none.
+fn name_start(line: &str, from: usize) -> usize {
+    let b = line.as_bytes();
+    let mut i = from;
+    while i < b.len() {
+        if b[i].is_ascii() {
+            if is_ident(b[i]) {
+                break;
+            }
+            i += 1;
+        } else {
+            match line[i..].chars().next() {
+                Some(c) if !in_name(c) => i += c.len_utf8(),
+                _ => break,
+            }
+        }
+    }
+    i
+}
+
 /// Whether `s` is a plain identifier.
 fn identifier(s: &str) -> bool {
     !s.is_empty() && s.len() <= MAX_IDENTIFIER && !s.starts_with(|c: char| c.is_ascii_digit()) && s.chars().all(in_name)
@@ -870,6 +912,9 @@ impl Imports {
 
     fn readings(&self, line: &str, statements: &[Range<usize>]) -> Vec<Qualified> {
         let mut out: Vec<Qualified> = Vec::new();
+        if !self.may_name(line) {
+            return out;
+        }
         let mut most = 1;
         for nth in 0.. {
             if nth >= most {
@@ -879,6 +924,22 @@ impl Imports {
             out.push(q);
         }
         out
+    }
+
+    /// Whether a word of `line` is one that [`Imports::render`] replaces, wherever
+    /// it stands. Most lines have none and need not be read further. The text
+    /// that is read there has no other words: [`lexical::tight`] joins no two.
+    fn may_name(&self, line: &str) -> bool {
+        let mut i = 0;
+        while i < line.len() {
+            let start = name_start(line, i);
+            i = name_end(line, start);
+            let word = &line[start..i];
+            if self.aliases.contains_key(word) || self.names.contains_key(word) || (word == "new" && self.lang == Lang::CSharp) {
+                return true;
+            }
+        }
+        false
     }
 
     /// The rendering of `line` with reading `nth` of each name, the last
@@ -898,14 +959,10 @@ impl Imports {
         let mut noted: HashSet<&str> = HashSet::new();
         let (mut i, mut copied) = (0, 0);
         while i < b.len() {
-            let start = i;
-            i += line[i..].chars().take_while(|c| in_name(*c)).map(char::len_utf8).sum::<usize>();
+            let start = name_start(line, i);
+            i = name_end(line, start);
             let word = &line[start..i];
-            if word.is_empty() {
-                i += line[i..].chars().next().map_or(1, char::len_utf8);
-                continue;
-            }
-            if b[start].is_ascii_digit() {
+            if word.is_empty() || b[start].is_ascii_digit() {
                 continue;
             }
             // Already qualified (`x.ECDSA`, `a::B`): leave it.
@@ -1080,6 +1137,108 @@ mod tests {
                 assert!(scanned.incomplete || !scanned.findings.is_empty(), "{lang:?} {len}");
             }
         }
+    }
+
+    /// The ways of [`name_end`] and [`name_start`] through ASCII end where the
+    /// plain ones do.
+    #[test]
+    fn names_start_and_end_where_their_characters_do() {
+        let parts = [
+            "a",
+            "Z9",
+            "_",
+            "$",
+            "7",
+            " ",
+            ".",
+            "(",
+            "\u{fc}",
+            "\u{6697}",
+            "\u{308}",
+            "\u{661}",
+            "\u{2764}",
+            "\u{3000}",
+            "\u{1d41d}",
+            "\0",
+            "\u{7f}",
+        ];
+        for a in parts {
+            for b in parts {
+                for c in parts {
+                    let line = format!("{a}{b}{c}");
+                    for from in (0..=line.len()).filter(|i| line.is_char_boundary(*i)) {
+                        let plain: usize = line[from..].chars().take_while(|c| in_name(*c)).map(char::len_utf8).sum();
+                        assert_eq!(name_end(&line, from), from + plain, "{line:?} from {from}");
+                        let plain: usize = line[from..].chars().take_while(|c| !in_name(*c)).map(char::len_utf8).sum();
+                        assert_eq!(name_start(&line, from), from + plain, "{line:?} from {from}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A line that [`Imports::may_name`] rules out has nothing to replace: the
+    /// text without gaps and comments has no word that the line has not.
+    #[test]
+    fn a_line_without_a_known_word_is_not_read_for_nothing() {
+        let files = [
+            (Lang::Python, "from hashlib import md5 as h\nimport hashlib as hl\n"),
+            (Lang::Js, "import { createHash as h } from 'crypto';\nimport * as hl from 'crypto';\n"),
+            (Lang::Go, "import hl \"crypto/md5\"\n"),
+            (Lang::Jvm, "import java.security.MessageDigest as h\n"),
+            (Lang::Rust, "use openssl::rsa::Rsa as h;\nuse openssl::hash as hl;\n"),
+            (Lang::CSharp, "using h = System.Security.Cryptography.MD5;\n"),
+            (Lang::CSharp, "int a;\n"),
+        ];
+        let parts = [
+            "h",
+            "hl",
+            "new",
+            "x",
+            "7",
+            "ne",
+            "w",
+            ".",
+            "::",
+            "->",
+            "?.",
+            "!",
+            "(",
+            ")",
+            ",",
+            "=",
+            " ",
+            "\n",
+            "/* c */",
+            "/*",
+            "// h\n",
+            "\"h\"",
+            "\"",
+            "System.Security.Cryptography.",
+            "global::",
+            "MD5 d = ",
+            "\u{fc}",
+        ];
+        let (mut named, mut ruled_out) = (0, 0);
+        for (lang, src) in files {
+            let imports = read(lang, src);
+            for n in 0..parts.len().pow(4) {
+                // Every line of up to three parts, and a share of those of four.
+                if n >= parts.len().pow(3) && n % 11 != 0 {
+                    continue;
+                }
+                let (mut line, mut rest) = (String::new(), n);
+                while rest > 0 {
+                    line.push_str(parts[rest % parts.len()]);
+                    rest /= parts.len();
+                }
+                let full = imports.render(&line, &[], 0, &mut 1).is_some();
+                assert!(imports.may_name(&line) || !full, "{lang:?} {line:?}");
+                named += usize::from(full);
+                ruled_out += usize::from(!imports.may_name(&line));
+            }
+        }
+        assert!(named > 1000 && ruled_out > 1000, "{named} {ruled_out}");
     }
 
     /// U2A-3: a name with letters outside ASCII is followed as any other. It
