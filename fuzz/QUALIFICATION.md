@@ -42,6 +42,18 @@ The record must show exactly one job `Fuzz <target>` of that run and attempt, at
 - **Hours measure effort.** They do not show that the code has no bugs.
 - **The nightly compiler and the harnesses are not part of the implementation digest.** The commit in each ledger names the harnesses; the compiler is in the job's log.
 
+## Short runs on 2026-12-26
+
+They count for nothing here, and their hours are not recorded. The first run of the ninth candidate on GitHub, 900 s a target ([run 51881838469](https://github.com/Marioiubas/quantumencrypt/actions/runs/51881838469) at `856d383`), stopped three of 40 targets. The AI review of the same day found the first of them by reading as well ([its summary](../docs/review/ai/2026-12-26-328392d/SUMMARY.md)).
+
+| Target | What it found | Fix | Regression test |
+|---|---|---|---|
+| `elf_pe` | In an executable whose tables lie at the end of the address space, a sum of offsets overflows. The build for fuzzing checks this and stops; the released build does not check it | The sums stop at the largest number | `a_table_at_the_end_of_the_address_space_is_empty`; corpus input |
+| `redact` | An excerpt shows a space for an invisible character, and what follows it was then masked by other rules than in the file | What follows such a character is also read alone | a test in `untrusted/tests.rs`; corpus input |
+| `hcl` | An input took longer than the target allows. It is not known which: inputs of this target are not uploaded. The review found three shapes that are slow in the third-party parser, and the author a fourth | Three more changes of the parser in `vendor/`, and a limit on the names of one object ([vendor/README.md](../vendor/README.md)) | `nested_heredocs_parse_in_time_proportional_to_their_depth`, `an_object_with_very_many_keys_is_refused_in_time` |
+
+**That these changes fix what the `hcl` target met is likely, not shown.** On the author's machine the target ran with them for 40 minutes and 2.56 million inputs without a slow one.
+
 ## Short runs on 2026-12-25
 
 They count for nothing here, and their hours are not recorded. Before the seventh candidate, `e2684ad`, was pinned, all 38 targets ran on the author's machine for 90 s each without a crash. The first run of it on GitHub, 900 s a target ([run 51790082886](https://github.com/Marioiubas/quantumencrypt/actions/runs/51790082886)), stopped two of 38 targets:
