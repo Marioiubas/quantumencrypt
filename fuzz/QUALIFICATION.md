@@ -51,6 +51,8 @@ They count for nothing here, and their hours are not recorded. Before the sevent
 
 Both are fixed in the eighth. To look for others of the kind, 10,558 texts from the tests were read again with such a character at every place, 4.8 million cases in the masking rules, the names of algorithms and the source analysis, 4.1 million in the readers of settings, Terraform, AI servers and rule files, and 40,000 files through `scan --ai`. There were no others. `tests/characters.rs` in `aegisq-core` and in `aegisq-discovery` keep a small part of this.
 
+The two targets that are new since then were tried on the code of the eighth, which has the faults that the review found. `redact` found the panic in the masking rules (U1B-1) by itself after about 2,900 inputs. `scan_file` found nothing in 600 seconds and 22,360 inputs, but fails on the inputs of U1B-1 and PB-1 when it is given them. On the fixed code all 40 targets ran for 90 seconds each and twelve of them for another 600, on the author's machine, without a crash or an input that took too long. `redact` (83,874 inputs) and `scan_file` (66,707) then ran for 600 seconds more on exactly the ninth candidate, also clean. These runs count no hours.
+
 Two limits of the targets: those that parse source code try only about 5 to 20 inputs a second, so an hour of theirs tests much less than an hour of the others; and no target read the call sites of AI libraries (`ai/callsite.rs`) until the ninth candidate; `scan_file` does now.
 
 ## State on 2026-12-24
@@ -63,7 +65,7 @@ Short runs then tested the third candidate before the hours were spent: locally 
 - **A small fault of the product**: in Python that does not parse, a string could be missed after an empty part of another. Input: `corpus/ast_python/regression-empty-string-part`.
 - **Four checks that were out of date**, where the output was right: any 24 letters with a digit counted as a secret (14 of the 16 targets that stopped on GitHub), DER keys in PEM blocks of executables, and masked parts in the label of a key. Inputs: `corpus/*/regression-long-word-with-a-digit`, `corpus/elf_pe/regression-der-key-in-a-pem-block`, `corpus/jar/regression-masked-word-in-a-label` and `corpus/jar/regression-header-inside-a-label`.
 
-All are fixed since the fourth candidate, `00ebf5f`, an interim one; the 16 inputs from GitHub pass on it. The fifth was `fac40d1`; the sixth, `98982a7`, differs from it in two characters, and no hour was recorded for it. The eighth, `cfbac69`, of 2026-12-25, is the one now; no hour is recorded for it yet either. The campaign waits for its review.
+All are fixed since the fourth candidate, `00ebf5f`, an interim one; the 16 inputs from GitHub pass on it. The fifth was `fac40d1`; the sixth, `98982a7`, differs from it in two characters, and no hour was recorded for it. The eighth, `cfbac69`, of 2026-12-25, was replaced after its review without an hour recorded. The ninth, `328392d`, of the same day, is the one now; no hour is recorded for it yet either. The campaign waits for its review.
 
 Before it was pinned, all 37 targets ran on the author's machine for 120 s each, which counts for nothing here. `kms_json` found one fault: `--kms-export` lost keys behind a NUL byte that a plain scan reported (both said that the scan was incomplete). Input: `corpus/kms_json/regression-nul-between-keys`. With the fix, all 37 ran without a crash (41.7 million inputs), and the six that later changes touch ran again for 90 s.
 
