@@ -498,6 +498,24 @@ fn a_policy_check_can_ask_for_a_recent_report_of_one_subject() {
     }
 }
 
+/// CB-2: the summary counts the suppressed findings beside the others, so a
+/// report with some is whole, and one that lost another finding is not.
+#[test]
+fn a_suppressed_finding_hides_no_finding_that_was_taken_out() {
+    let d = Dir::new(&[SHA256, ("b.py", "import hashlib\nh = hashlib.md5(b'x')  # aegisq:ignore\nh = hashlib.sha1(b'x')\n")]);
+    d.write("rules.toml", RULES);
+    let rules = d.path("rules.toml");
+    let (json, cbom) = d.scan("r", &[]);
+    let says = |name: &str| run(&["policy", "check", name, "--policy", s(&rules)]).1;
+    for name in [&json, &cbom] {
+        assert!(!says(name).contains("summary counts"), "{}", says(name));
+    }
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&json).unwrap()).unwrap();
+    v["findings"].as_array_mut().unwrap().retain(|f| f["algorithm"]["name"] != "SHA-1");
+    d.write("cut.json", &v.to_string());
+    assert!(says(s(&d.path("cut.json"))).contains("may have been taken out"), "{}", says(s(&d.path("cut.json"))));
+}
+
 /// V8-6: a count that is too small, as one that is too large.
 #[test]
 fn a_summary_that_counts_too_few_findings_is_named() {

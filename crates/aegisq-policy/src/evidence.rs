@@ -496,9 +496,9 @@ impl Claims {
     }
 
     /// A summary that counts another number of findings than the report
-    /// holds, the suppressed ones included: it was changed after the scan (V8-6). A CBOM of AegisQ gives
-    /// every finding an occurrence, so there a component without one, which
-    /// is a finding as well, was added too.
+    /// holds, the suppressed ones included: it was changed after the scan
+    /// (V8-6). A CBOM of AegisQ gives every finding an occurrence, so there a
+    /// component without one, which is a finding as well, was added too.
     fn counted(&mut self, total: Option<u64>, findings: usize) {
         let what = match total.map(|n| n.cmp(&(findings as u64))) {
             Some(std::cmp::Ordering::Greater) => "findings may have been taken out of it",
