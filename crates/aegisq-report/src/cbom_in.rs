@@ -60,14 +60,13 @@
 use crate::cbom::{OccurrenceIdentity, ASSUMPTIONS_PROPERTY, OCCURRENCE_PROPERTY, POLICY_ORIGIN_PROPERTY, WEAK_VERSIONS_PROPERTY};
 use crate::diff::{FromCbom, InputFormat, OfComponent, Snapshot};
 use crate::json_in::{json_error, Obj};
-use aegisq_core::algorithm::{dh, rsa};
 use aegisq_core::recognised::{named, oid_algorithms, recognised};
 use aegisq_core::untrusted::{is_unsafe_char, safe_name, MAX_NAME};
 use aegisq_core::{
     fingerprint, identify_all, Algorithm, AssetKind, CertificateInfo, Confidence, Family, Finding, KeyMaterialKind, LibraryInfo, Location,
     Primitive, ProtocolInfo, QuantumStatus, Usage,
 };
-use aegisq_policy::beside::{beside, says};
+use aegisq_policy::beside::{as_in_a_name, beside, says, sized, sized_by, without_group};
 use aegisq_policy::{assess, worst_status, AssessedFinding, Assessment, DeclaredScope, EvidenceCoverage, Policy, PolicyOrigin, Priority};
 use serde::de::{IgnoredAny, IntoDeserializer};
 use serde::Deserialize;
@@ -628,15 +627,25 @@ struct Stated {
     unclear: bool,
 }
 
-fn stated(name: &str, named: &[Algorithm], props: &AlgorithmProperties) -> Stated {
+fn stated(name: &str, named: &[Algorithm], by_oid: &[Algorithm], props: &AlgorithmProperties) -> Stated {
     let mut out = Stated::default();
+    // What the fields belong to is in the OID when the name says nothing (X4-5).
+    let (name, named) = match by_oid.first() {
+        Some(o) if named.is_empty() => (o.name.as_str(), by_oid),
+        _ => (name, named),
+    };
     let lead = named.first();
     let mut add = |text: &str, joined: &str, own: Option<&str>| {
-        let text: String = text.trim().chars().take(MAX_CLASSIFIED_CHARS).collect();
+        let text: String = as_in_a_name(text).chars().take(MAX_CLASSIFIED_CHARS).collect();
         if text.is_empty() || own.is_some_and(|o| o.eq_ignore_ascii_case(&text)) || says(name, &text) {
             return;
         }
-        let found = identify_all(&format!("{name}{joined}{text}"));
+        let mut found = identify_all(&format!("{name}{joined}{text}"));
+        // A number beside RSA is its size, however RSA is spelled and whatever
+        // the size is (X4-2).
+        found.extend(sized_by(&text, named, &found));
+        // `ML-KEM-512` beside `ML-KEM` is a whole name.
+        found.extend(identify_all(&text).into_iter().filter(|a| lead.is_some_and(|l| l.family == a.family)));
         let fits = lead.is_none_or(|l| found.iter().any(|a| a.family == l.family));
         // Another value than the name's, or one that changes nothing.
         out.unclear |= own.is_some_and(|o| !o.is_empty()) || !fits || found == named;
@@ -646,9 +655,8 @@ fn stated(name: &str, named: &[Algorithm], props: &AlgorithmProperties) -> State
     };
     let set = lead.and_then(|a| a.parameter_set.as_deref());
     add(props.parameter_set.as_deref().unwrap_or_default(), "-", set);
-    // `nist/P-256`: the group a curve is from is no part of its name.
     let curve = props.curve.as_deref().unwrap_or_default();
-    add(curve.rsplit('/').next().unwrap_or_default(), " ", lead.and_then(|a| a.curve.as_deref()));
+    add(without_group(curve), " ", lead.and_then(|a| a.curve.as_deref()));
     let mode = props.mode.as_deref().unwrap_or_default();
     if !matches!(mode, "other" | "unknown") {
         add(mode, "-", lead.and_then(|a| a.mode.as_deref()).filter(|m| *m != "other"));
@@ -678,7 +686,7 @@ fn algorithm_of(c: &Component) -> Algorithm {
     let unknown_oid = matches!(by_oid, Some(None));
     let by_oid = by_oid.flatten().unwrap_or_default();
     let primitive = props.and_then(|p| p.primitive.as_deref()).map(parse_primitive).unwrap_or(Primitive::Unknown);
-    let Stated { algorithms: mut by_property, unclear } = props.map(|p| stated(&head, &named, p)).unwrap_or_default();
+    let Stated { algorithms: mut by_property, unclear } = props.map(|p| stated(&head, &named, &by_oid, p)).unwrap_or_default();
 
     let candidates = || named.iter().chain(&by_oid);
     // RSA of 80 bits is RSA-1024, whatever else the component says.
@@ -750,35 +758,40 @@ fn algorithm_of(c: &Component) -> Algorithm {
     }
 }
 
-/// `a` with a key of `size` bits. A name that says no size gets it
-/// (`RSA` is `RSA-1024`), and so does one that says a larger one; in every
-/// case a key below 112 bits of security makes the status "broken".
+/// `a` with a key of `size` bits, which the family decides and not the name.
+/// The size stands in the parameter set, where the rules and `diff` look, also
+/// when the status stays the same (U89A-1); `RSA`, `DH` and `DSA` get it in the
+/// name (`RSA-1024`). Where `a` says a size of its own, the smaller one counts.
+/// A key below 112 bits of security makes the status "broken" in every case.
 fn with_size(a: &Algorithm, size: u32) -> Algorithm {
-    let sized = match a.family {
-        Family::Rsa => rsa(Some(size)),
-        Family::Dh => dh(Some(size)),
-        Family::Dsa => Algorithm { name: format!("DSA-{size}"), parameter_set: Some(size.to_string()), ..dh(Some(size)) },
-        // Half the size of the field, to within a bit.
-        Family::Ecdsa | Family::Ecdh | Family::EdDsa | Family::Xdh => {
-            let status = if size < 224 { QuantumStatus::ClassicallyBroken } else { a.status };
-            Algorithm { name: String::new(), status, classical_bits: u16::try_from(size / 2).ok(), ..a.clone() }
-        }
-        // The size of a key says nothing about the parameters of ML-KEM.
-        _ => return a.clone(),
+    let found = recognised(a);
+    let mut known: Vec<Algorithm> = found.by_name.into_iter().chain(found.by_oid).collect();
+    let families = [a.family].into_iter().chain(known.iter().map(|k| k.family));
+    let Some(sized) = families.into_iter().find_map(|f| sized(f, size)) else {
+        // The size of a key says nothing about the parameters of ML-KEM. Of an
+        // algorithm that is not known it is kept, so that `diff` sees it fall.
+        let set = a.parameter_set.clone().or_else(|| (a.family == Family::Other).then(|| size.to_string()));
+        return Algorithm { parameter_set: set, ..a.clone() };
     };
     let status = worst_status([a.status, sized.status]);
-    if sized.status != QuantumStatus::ClassicallyBroken && a.parameter_set.is_some()
-        || a.classical_bits.zip(sized.classical_bits).is_some_and(|(a, by_size)| a <= by_size)
-        || sized.name.is_empty() && status == a.status
-    {
+    known.extend(beside(a).map(|b| b.algorithms).unwrap_or_default());
+    let smaller = known.iter().filter(|k| k.family == sized.family).any(|k| match k.family {
+        Family::Rsa | Family::Dh | Family::Dsa => {
+            k.parameter_set.as_deref().and_then(|p| p.parse::<u32>().ok()).is_some_and(|own| own <= size)
+        }
+        _ => k.classical_bits.zip(sized.classical_bits).is_some_and(|(own, by_size)| own <= by_size),
+    });
+    if smaller {
         return Algorithm { status, ..a.clone() };
     }
     // `RSA`, `DH` or `RSA-2048`, and not `SHA1withRSA`.
     let base = a.name.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '-' | '_' | ' '));
-    let plain = !sized.name.is_empty() && ["rsa", "dh", "ffdh", "dsa"].contains(&base.to_ascii_lowercase().as_str());
+    let plain = ["rsa", "dh", "ffdh", "dsa"].contains(&base.to_ascii_lowercase().as_str());
+    // What the parameter set says beside a size is kept: the digest of PSS.
+    let set = a.parameter_set.as_deref().filter(|s| !plain && s.contains(char::is_alphabetic));
     Algorithm {
+        parameter_set: Some(set.map_or_else(|| size.to_string(), |s| format!("{size} {s}"))),
         name: if plain { sized.name } else { a.name.clone() },
-        parameter_set: if plain { sized.parameter_set } else { a.parameter_set.clone() },
         classical_bits: sized.classical_bits,
         status,
         ..a.clone()
@@ -915,18 +928,20 @@ fn references(c: &Component) -> Vec<&str> {
 /// The protocols CycloneDX 1.6 names, and SSL.
 const PROTOCOLS: [&str; 9] = ["tls", "ssh", "ipsec", "ike", "sstp", "wpa", "other", "unknown", "ssl"];
 
-/// What the text of a protocol version says: whether one of the versions in
-/// it is deprecated (SSL, TLS 1.0 and 1.1 by RFC 7568 and RFC 8996, and SSH
-/// 1), and whether all of it is understood. The text can be a list or a
-/// range (`1.0, 1.3`, `TLSv1.0-1.2`); `<= 1.2` is not understood.
-#[derive(Debug, PartialEq, Clone, Copy)]
+/// What the text of a protocol version says: which of the versions in it are
+/// deprecated (SSL, TLS 1.0 and 1.1 by RFC 7568 and RFC 8996, and SSH 1), and
+/// whether all of it is understood. The text can be a list or a range (`1.0,
+/// 1.3`, `TLSv1.0-1.2`); `<= 1.2` is not understood.
+#[derive(Debug, PartialEq, Clone)]
 struct Versions {
-    weak: bool,
+    /// The deprecated ones, each once, as [`ProtocolInfo::weak_versions`] has
+    /// them.
+    weak: Vec<&'static str>,
     understood: bool,
 }
 
 fn versions(protocol: &str, text: &str) -> Versions {
-    let mut out = Versions { weak: false, understood: true };
+    let mut out = Versions { weak: Vec::new(), understood: true };
     if !matches!(protocol, "tls" | "ssl" | "ssh") {
         return out;
     }
@@ -936,22 +951,43 @@ fn versions(protocol: &str, text: &str) -> Versions {
     let digit = |i: Option<usize>| i.and_then(|i| text.get(i)).is_some_and(char::is_ascii_digit);
     let numeric = |i: Option<usize>| i.and_then(|i| text.get(i)).is_some_and(|c| c.is_ascii_digit() || *c == '.');
     let joins = |i: usize| digit(i.checked_sub(1)) && digit(Some(i + 1)) && !numeric(i.checked_sub(2)) && !numeric(Some(i + 2));
-    let mut words = vec![String::new()];
+    // Each word, and whether a dash stands before it.
+    let mut words = vec![(String::new(), false)];
+    let end_word = |words: &mut Vec<(String, bool)>| {
+        if words.last().is_some_and(|(w, _)| !w.is_empty()) {
+            words.push((String::new(), false));
+        }
+    };
     for (i, c) in text.iter().enumerate() {
         match c {
-            '-' | '_' if joins(i) => words.last_mut().expect("never empty").push('.'),
-            c if c.is_ascii_alphanumeric() || *c == '.' => words.last_mut().expect("never empty").push(*c),
+            '-' | '_' if joins(i) => words.last_mut().expect("never empty").0.push('.'),
+            c if c.is_ascii_alphanumeric() || *c == '.' => words.last_mut().expect("never empty").0.push(*c),
             c if c.is_whitespace() || matches!(c, ',' | ';' | '/' | '|' | '&' | '-' | '_' | '+' | '\u{2013}' | '\u{2014}') => {
-                words.push(String::new())
+                end_word(&mut words);
+                words.last_mut().expect("never empty").1 |= matches!(c, '-' | '\u{2013}' | '\u{2014}');
             }
             _ => {
                 out.understood = false;
-                words.push(String::new());
+                end_word(&mut words);
             }
         }
     }
-    for word in words.iter().filter(|w| !w.is_empty()) {
-        out.weak |= word.starts_with("ssl");
+    // By age, so that a range has what is between its ends as well.
+    const BY_AGE: [&str; 4] = ["SSLv2", "SSLv3", "TLSv1.0", "TLSv1.1"];
+    let mut weak = |v: &'static str| {
+        if !out.weak.contains(&v) {
+            out.weak.push(v);
+        }
+    };
+    let mut ssl = false;
+    // The version just read, and the one that a range starts with.
+    let (mut before, mut from) = (None, None);
+    for (word, dash) in words.iter().filter(|(w, _)| !w.is_empty()) {
+        ssl |= word.starts_with("ssl");
+        let last: Option<usize> = before.take();
+        if *dash || word == "to" {
+            from = last.or(from);
+        }
         let number = word.trim_start_matches(|c: char| c.is_ascii_alphabetic());
         let prefix = &word[..word.len() - number.len()];
         out.understood &= match number.is_empty() {
@@ -969,17 +1005,45 @@ fn versions(protocol: &str, text: &str) -> Versions {
             continue;
         };
         let rest_is_zero = parts.iter().skip(2).all(|p| *p == 0);
-        match (protocol, parts[0], parts.get(1).copied()) {
-            ("ssh", 1, _) => out.weak = true,
-            ("ssh", 2, None | Some(0)) => {}
-            ("ssh", ..) => out.understood = false,
-            (_, 1, None | Some(0 | 1)) | (_, 10 | 11, None) | (_, 2 | 3, None | Some(0)) => out.weak = true,
-            (_, 1, Some(2 | 3)) if rest_is_zero => {}
-            (_, 12 | 13, None) => {}
-            _ => out.understood = false,
-        }
+        let age = match (protocol, parts[0], parts.get(1).copied()) {
+            ("ssh", 1, _) => {
+                weak("SSHv1");
+                continue;
+            }
+            ("ssh", 2, None | Some(0)) => continue,
+            ("ssh", ..) => None,
+            (_, 2, None | Some(0)) => Some(0),
+            (_, 3, None | Some(0)) => Some(1),
+            (_, 1, None | Some(0)) | (_, 10, None) => Some(2),
+            (_, 1, Some(1)) | (_, 11, None) => Some(3),
+            (_, 1, Some(2)) if rest_is_zero => Some(4),
+            (_, 1, Some(3)) if rest_is_zero => Some(5),
+            (_, 12, None) => Some(4),
+            (_, 13, None) => Some(5),
+            _ => None,
+        };
+        let Some(age) = age else {
+            out.understood = false;
+            continue;
+        };
+        let start = from.take().unwrap_or(age);
+        (start.min(age)..=start.max(age)).filter_map(|a| BY_AGE.get(a)).for_each(|v| weak(v));
+        before = Some(age);
+    }
+    // `SSL` without a version.
+    if ssl && !out.weak.iter().any(|w| w.starts_with("SSLv")) {
+        out.weak.push("SSL");
     }
     out
+}
+
+/// The deprecated versions in one entry of [`ProtocolInfo::weak_versions`], in
+/// one spelling: `TLSv1.0` for `TLSv1`. Empty when it is no version, such as
+/// the name of a broken algorithm.
+pub(crate) fn weak_versions_of(entry: &str) -> Vec<&'static str> {
+    let lower = entry.trim_start().to_ascii_lowercase();
+    let protocol = ["tls", "ssl", "ssh"].into_iter().find(|p| lower.starts_with(p));
+    protocol.map(|p| versions(p, entry).weak).unwrap_or_default()
 }
 
 /// The versions of SSL, TLS or SSH that a name gives (`TLSv1.0 listener`):
@@ -1051,9 +1115,7 @@ impl Offer {
 
     fn version(&mut self, protocol: &str, text: &str) {
         let v = versions(protocol, text);
-        if v.weak {
-            self.weak(format!("{} {}", protocol.to_uppercase(), clean(text)));
-        }
+        v.weak.iter().for_each(|w| self.weak((*w).to_string()));
         self.unclear |= !v.understood;
     }
 }
@@ -1079,7 +1141,7 @@ fn protocol_of(c: &Component, index: &Index) -> ProtocolInfo {
     };
     let name = clean(&c.name);
     for (of, text) in versions_in(&name) {
-        if versions(of, &text).weak {
+        if !versions(of, &text).weak.is_empty() {
             offer.version(of, &text);
         }
     }
@@ -1812,6 +1874,26 @@ pub fn read(bytes: &[u8]) -> Result<Snapshot, CbomError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// U89A-2: a list and a range are the same versions.
+    #[test]
+    fn the_versions_of_a_range_are_named() {
+        for (text, weak, understood) in [
+            ("1.0-1.2", &["TLSv1.0", "TLSv1.1"][..], true),
+            ("1.2-1.0", &["TLSv1.0", "TLSv1.1"], true),
+            ("SSLv2 \u{2013} TLSv1.3", &["SSLv2", "SSLv3", "TLSv1.0", "TLSv1.1"], true),
+            ("1.0\u{a0}-\u{3000}1.2", &["TLSv1.0", "TLSv1.1"], true),
+            ("1-0, 1-2", &["TLSv1.0"], true),
+            ("1.0, 1.2", &["TLSv1.0"], true),
+            ("ssl", &["SSL"], true),
+            ("<= 1.2", &[], false),
+        ] {
+            let v = versions("tls", text);
+            assert_eq!((v.weak.as_slice(), v.understood), (weak, understood), "{text}");
+        }
+        assert_eq!(weak_versions_of("SSH 1.99"), ["SSHv1"]);
+        assert!(weak_versions_of("3DES").is_empty());
+    }
 
     #[cfg(feature = "signing")]
     /// Every field that is read stands in [`FIELDS`], or a signed CBOM could

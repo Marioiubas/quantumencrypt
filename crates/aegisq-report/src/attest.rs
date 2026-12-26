@@ -38,7 +38,9 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use ssh_key::public::{EcdsaPublicKey, KeyData};
 use ssh_key::{Algorithm, EcdsaCurve, HashAlg, PublicKey, SshSig};
+use std::collections::BTreeSet;
 use std::fmt;
+use std::sync::LazyLock;
 
 /// The SSHSIG namespace of a signature over an AegisQ report or statement.
 /// A signature made for anything else (a commit, a file) does not verify.
@@ -357,8 +359,10 @@ pub fn check_signed_report(report: &[u8]) -> Result<(), NoReading> {
     }
     // Also when the kind cannot be told, as with a repeated `bomFormat`: the
     // reading below finds out why.
-    let names = crate::schema::report_fields();
-    one_reading::check_any_case(report, names.iter().map(String::as_str).chain(["bomFormat"]))
+    // Once for all the lines of a file: the schemas take longer to build than
+    // a line takes to read (CA-1).
+    static NAMES: LazyLock<BTreeSet<String>> = LazyLock::new(crate::schema::report_fields);
+    one_reading::check_any_case(report, NAMES.iter().map(String::as_str).chain(["bomFormat"]))
 }
 
 /// The same for any file that somebody signed, which nothing here reads: a
@@ -1216,6 +1220,28 @@ mod tests {
             assert!(check(&doc).is_err());
         }
         assert!(check(&good.replacen('{', "{\"subjects\": 1, \"types\": {\"a\": 1, \"b\": 2},", 1)).is_ok());
+    }
+
+    /// CA-1: the names of the fields come from the schemas once, and not for
+    /// each line of a file. The time of one build is the measure.
+    #[test]
+    fn many_lines_build_the_schemas_once() {
+        use std::time::{Duration, Instant};
+        let time = |run: &dyn Fn()| {
+            let start = Instant::now();
+            run();
+            start.elapsed()
+        };
+        let lines = "{}\n".repeat(400);
+        let (mut one, mut all) = (Duration::MAX, Duration::MAX);
+        for _ in 0..8 {
+            one = one.min(time(&|| drop(crate::schema::report_fields())));
+            all = all.min(time(&|| check_signed_file(lines.as_bytes()).unwrap()));
+            if all < one * 100 {
+                return;
+            }
+        }
+        panic!("400 lines take {all:?}, one build of the schemas {one:?}");
     }
 
     /// C2b-9, C2b-10: the head of a report is read from an object, and a

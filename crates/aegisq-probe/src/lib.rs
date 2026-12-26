@@ -666,7 +666,7 @@ fn probe_one(
                         Protocol::Tls => legacy::probe(&t.host, &mut || path.open(t.port, timeout, &clock)),
                         _ => legacy::LegacyObservation::default(),
                     };
-                    tls::other_key(&t.host, &mut || open_tls(t, &path, timeout, &clock, &mut None), &mut obs);
+                    tls::other_key(&t.host, &mut || open_tls(t, &path, timeout, &clock, &mut None), &mut obs, &old);
                     for (v, chain) in &old.certificates {
                         obs.read_in_the_clear(v.label(), chain.clone());
                     }
@@ -1267,7 +1267,8 @@ pub fn legacy_findings(t: &Target, obs: &tls::TlsObservation, old: &legacy::Lega
     if accepted {
         f = f.with_note(
             "observed live: the server answered a fixed TLS 1.0/1.1 ClientHello with a ServerHello for that version; \
-             the probe read only its version and cipher suite and closed the connection without completing the handshake",
+             the probe read only its version, its cipher suite and the certificates after it, and closed the connection without \
+             completing the handshake",
         );
     }
     if !unasked.is_empty() {

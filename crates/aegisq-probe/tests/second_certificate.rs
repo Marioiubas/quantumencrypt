@@ -135,6 +135,29 @@ fn both_certificates_of_a_server_are_reported() {
     }
 }
 
+/// U6A-1: a server that takes only TLS 1.0 or 1.1 is asked in these.
+#[test]
+fn both_certificates_of_an_old_server_are_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(()) = two_certificates(dir.path()) else { return };
+    let any = ["-cipher", "ALL:@SECLEVEL=0"];
+    let both_old = ["-no_tls1_2", "-no_tls1_3"];
+    for version in [&["-tls1"][..], &["-tls1_1"], &both_old] {
+        for (first, second) in [(&EC, &SECOND_RSA), (&RSA, &SECOND_EC)] {
+            let s = s_server(dir.path(), &[&first[..], second, version, &any].concat());
+            let r = run("tls", s.port);
+            assert_eq!(keys(&r), ["ECDSA-P256", "RSA-1024"], "{version:?} {first:?}: {:?}", r.gaps);
+            assert!(certificate_gaps(&r).is_empty(), "{version:?} {first:?}: {:?}", r.gaps);
+        }
+        for (only, key) in [(&EC, "ECDSA-P256"), (&RSA, "RSA-1024")] {
+            let s = s_server(dir.path(), &[&only[..], version, &any].concat());
+            let r = run("tls", s.port);
+            assert_eq!(keys(&r), [key], "{version:?}");
+            assert!(certificate_gaps(&r).is_empty(), "{key} {version:?}: {:?}", r.gaps);
+        }
+    }
+}
+
 /// One certificate is no gap, whichever kind it is.
 #[test]
 fn a_server_with_one_certificate_has_no_other() {
@@ -267,6 +290,9 @@ fn a_certificate_that_is_not_read_is_a_gap() {
         ("nothing fits", NOTHING_FITS.to_vec(), 0),
         ("closed", vec![], 1),
         ("internal_error", vec![21, 3, 3, 0, 2, 2, 80], 1),
+        // U6A-2: it took this version a moment before.
+        ("protocol_version", vec![21, 3, 3, 0, 2, 2, 70], 1),
+        ("an older version", handshake_record(&message(2, &[&[3, 1][..], &[7; 32], &[0, 0xc0, 0x14, 0]].concat())), 1),
         ("no certificate", rsa_hello, 1),
     ];
     for (what, bytes, gaps) in second {

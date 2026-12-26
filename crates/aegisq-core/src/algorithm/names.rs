@@ -655,6 +655,20 @@ pub(super) fn canonical_curve(raw: &str) -> Option<&'static Curve> {
     curve_in(&words(&normalise(raw)))
 }
 
+/// The display name of the curve that `text` names when it names nothing else:
+/// `P-256`, `secp256r1`, `NIST P-256` or the OID, and not `P-256 and P-384`.
+pub fn curve_alone(text: &str) -> Option<&'static str> {
+    let text = text.trim();
+    if let Some(c) = CURVES.iter().find(|c| !c.oid.is_empty() && c.oid == text) {
+        return Some(c.display);
+    }
+    // What `normalise` cuts off would not be seen.
+    let words = Some(text).filter(|t| !t.contains('@')).map(|t| words(&normalise(t)))?;
+    let mut named = words.iter().filter(|w| **w != Filler("nist"));
+    let (one, more) = (named.next()?, named.next());
+    curves_in(&[*one]).next().filter(|_| more.is_none()).map(|c| c.display)
+}
+
 fn curves_in(words: &[Word]) -> impl Iterator<Item = &'static Curve> + '_ {
     words.iter().filter_map(|w| match w {
         Known(k) => CURVES.iter().find(|c| c.spellings.contains(k)),
@@ -867,9 +881,13 @@ impl Name<'_> {
     }
 }
 
-/// Moduli that are read as a key size wherever they stand in a name. Other
-/// numbers are digest sizes, such as the 512 of `RSA-OAEP-512` (DA-5).
+/// Moduli that are read as a key size wherever they stand in a name. Of the
+/// other numbers, 512 is a digest's there, as in `RSA-OAEP-512` (DA-5), and
+/// one in [`YEARS`] a date's.
 const MODULI: &[u32] = &[1024, 1536, 2048, 3072, 4096, 6144, 7680, 8192, 15360, 16384];
+
+/// `rsa-signing-key-2023`.
+const YEARS: std::ops::RangeInclusive<u32> = 1990..=2039;
 
 /// Words with a key size of their own: a number after one of them is not the
 /// size of another key in the name.
@@ -879,11 +897,22 @@ const SIZED: &[&str] = &["rsa", "dh", "ffdhe", "modp", "dsa", "group"];
 /// the smallest, when it has several.
 fn modulus(name: &Name, word: &str) -> Option<u32> {
     let before = |i: usize| i.checked_sub(1).and_then(|i| name.words.get(i));
+    // Behind `word` with nothing between that has a number of its own:
+    // `rsaEncryption-768`, `RSA-PSS-768`, `RSASSA-PKCS1-v1_5-768` (X4-2). It
+    // stops at the last long number, so that a long name is read once.
+    let behind = |i: usize| {
+        let between = |w: &&Word| matches!(w, Filler(_) | Known("rsapad") | Number(0..=99));
+        name.words[..i].iter().rev().find(|w| !between(w)).is_some_and(|w| w.is(word))
+    };
     let size = |(i, w): (usize, &Word)| {
         let Number(n) = *w else { return None };
         let after = |words: &[&str]| matches!(before(i), Some(Known(k)) if words.contains(k));
         let bits = matches!(name.words.get(i + 1), Some(Filler("bit" | "bits"))) && !after(&["sha"]);
-        let is = if after(&[word]) || bits { n >= 512 } else { MODULI.contains(&n) && !after(SIZED) };
+        let is = if after(&[word]) || bits {
+            n >= 512
+        } else {
+            !after(SIZED) && (MODULI.contains(&n) || (513..=16384).contains(&n) && !YEARS.contains(&n) && behind(i))
+        };
         is.then_some(n)
     };
     name.words.iter().enumerate().filter_map(size).min()
@@ -1669,8 +1698,10 @@ fn digests_beside(name: &Name) -> Vec<Algorithm> {
     let words = name.words;
     let size = |i: usize| match words.get(i) {
         Some(Filler("128s" | "128f" | "192s" | "192f" | "256s" | "256f")) => true,
+        // A bare number is one behind the scheme alone: before it, it is the
+        // length of a digest of its own (CA-2).
         Some(Number(128 | 192 | 256)) => {
-            i < 3 || matches!(words[i - 2], Known("slhdsa" | "hashslhdsa")) || matches!(words[i - 3], Known("slhdsa" | "hashslhdsa"))
+            [2, 3].iter().filter_map(|back| i.checked_sub(*back)).any(|at| matches!(words[at], Known("slhdsa" | "hashslhdsa" | "sphincs")))
         }
         _ => false,
     };
@@ -1879,6 +1910,8 @@ fn hybrid_of(set: Option<u16>, draft: bool, name: &Name, classical: &[Algorithm]
 /// its `s` or `f`: the 256 of `sphincs+-sha256` is the digest.
 fn slh_param(s: &str) -> Option<String> {
     let flat: String = s.chars().filter(char::is_ascii_alphanumeric).collect();
+    // `SHAKE128-SLH-DSA-SHAKE-256f`: the `s` behind 128 is that of the name.
+    let flat = flat.replace("slhdsa", "|").replace("sphincs", "|");
     for (spelling, hash) in [("sha2", "SHA2"), ("sha256", "SHA2"), ("shake256", "SHAKE"), ("shake", "SHAKE")] {
         for size in ["128", "192", "256"] {
             for variant in ["s", "f"] {
