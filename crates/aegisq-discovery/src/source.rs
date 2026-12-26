@@ -12,7 +12,8 @@ use aegisq_core::untrusted::Context;
 use aegisq_core::{AssetKind, Confidence, Finding, Location, Usage};
 use regex::{Regex, RegexSet};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::{LazyLock, OnceLock};
 
@@ -1492,12 +1493,16 @@ fn scan_segment(
     context: &Context,
     out: &mut Vec<Finding>,
 ) {
-    let shown = |f: Finding, at: usize| match seg.part {
-        Some(part) => {
-            let (text, from, start) = part(at);
-            f.with_evidence_in(context, text, from, start)
-        }
-        None => f.with_evidence_in(context, seg.evidence, seg.from, seg.excerpt.map_or(0, |place| excerpt_start(place(at)))),
+    // The findings of a line mostly have the same excerpt: it is made once.
+    let excerpts: RefCell<HashMap<_, String>> = RefCell::default();
+    let shown = |mut f: Finding, at: usize| {
+        let (text, from, start) = match seg.part {
+            Some(part) => part(at),
+            None => (seg.evidence, seg.from, seg.excerpt.map_or(0, |place| excerpt_start(place(at)))),
+        };
+        let mut made = excerpts.borrow_mut();
+        f.evidence = made.entry((from, start, text.len())).or_insert_with(|| context.redact(text, from, start)).clone();
+        f
     };
     // The rules read each call in one piece; places are those of `seg.text`.
     let tight = lexical::tight(lang, seg.text);
@@ -1624,6 +1629,7 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
     let imports = imports::Imports::read(lang, text, syntax);
     let context = Context::new(text);
     for (idx, raw) in text.split_inclusive('\n').enumerate() {
+        aegisq_core::clock::tick();
         let line_start = offset;
         offset += raw.len();
         let line = raw.trim_end_matches(['\n', '\r']);

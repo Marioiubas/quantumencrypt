@@ -439,6 +439,7 @@ pub fn scan(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::
     let mut offset = 0;
     let mut comments = lexical::Comments::default();
     for (idx, raw) in text.split_inclusive('\n').enumerate() {
+        aegisq_core::clock::tick();
         let line_start = offset;
         starts.push(line_start);
         offset += raw.len();

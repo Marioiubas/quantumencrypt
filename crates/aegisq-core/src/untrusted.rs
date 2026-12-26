@@ -246,6 +246,7 @@ impl<'a> Context<'a> {
     /// file from byte `origin` on. Masks all that [`redact_from`] does, and
     /// the literals that what stands before `origin` marks as secret.
     pub fn redact(&self, shown: &str, origin: usize, start: usize) -> String {
+        crate::clock::tick();
         // The rules read the text from here on.
         let from = clip_at(shown, start.min(shown.len()), CONTEXT);
         let before = self.before(origin + from);
@@ -2645,6 +2646,13 @@ fn last_name(callee: &str) -> &str {
     callee.rsplit(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$'))).find(|w| !w.is_empty()).unwrap_or_default()
 }
 
+/// Whether one of [`KEYED_CALLS`] is in `lower`. Names are short and the list is
+/// long: one pass over the name, not one for each entry.
+fn has_keyed_call(lower: &str) -> bool {
+    let b = lower.as_bytes();
+    (0..b.len()).any(|i| KEYED_CALLS.iter().any(|k| k.as_bytes().first() == Some(&b[i]) && b[i..].starts_with(k.as_bytes())))
+}
+
 /// What the call `callee` does with its literals. `before` is the word before
 /// it (`new`, or a type in `HMAC<SHA256> h("...")`), `base` the first call of
 /// the chain that it goes on.
@@ -2654,7 +2662,7 @@ fn callee(callee: &str, before: &str, base: &str) -> Callee {
     let last = name.to_ascii_lowercase();
     let part = |text: &str| {
         let lower = text.to_ascii_lowercase();
-        KEYED_CALLS.iter().any(|k| lower.contains(k))
+        has_keyed_call(&lower)
             || name_words(text).iter().any(|w| KEYED_WORDS.contains(&w.as_str()))
             || KEYED_CAPITALS.iter().any(|k| text.contains(k))
     };
@@ -2678,7 +2686,7 @@ fn callee(callee: &str, before: &str, base: &str) -> Callee {
     // `HMAC<SHA1> h("...")`: a type, and not a word of a sentence.
     let type_before = before.contains(|c: char| c.is_ascii_uppercase()) && {
         let lower = before.to_ascii_lowercase();
-        KEYED_CALLS.iter().any(|k| lower.contains(k))
+        has_keyed_call(&lower)
     };
     // `new SignJWT(claims).setProtectedHeader(...).sign("...")`.
     let signs = matches!(last.as_str(), "sign" | "verify");
@@ -3401,6 +3409,7 @@ impl<'a> Reader<'a> {
                         self.top().resume(resumes);
                     }
                     self.line += 1;
+                    crate::clock::tick();
                     i += 1;
                     line_start = i;
                     indent = None;
