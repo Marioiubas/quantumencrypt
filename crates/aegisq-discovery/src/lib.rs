@@ -50,7 +50,7 @@ mod walk;
 #[path = "../../../testing/growth.rs"]
 mod growth;
 
-use aegisq_core::{AssetKind, Finding};
+use aegisq_core::{clock, AssetKind, Finding};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -874,8 +874,24 @@ impl Before {
 /// the words "a fault in AegisQ".
 pub(crate) const FAULT: &str = "the analysis failed (a fault in AegisQ): what is in it is not reported, or not in full";
 
+/// The same when the time of the file was up ([`FILE_SECONDS`]).
+const TOO_LONG: &str = "the analysis took too long and was stopped: what is in it is not reported, or not in full";
+
+/// How long the rules may read one file, or one file in an archive. A file of
+/// the largest size takes a few seconds; only crafted ones come near this.
+const FILE_SECONDS: u64 = 120;
+
+fn file_time() -> std::time::Duration {
+    #[cfg(test)]
+    if let Some(limit) = faults::time() {
+        return limit;
+    }
+    std::time::Duration::from_secs(FILE_SECONDS)
+}
+
 /// Run `f`, a step in the analysis of the file `rel_path`. If it panics, that
-/// is a fault in AegisQ, and one file must not end the scan of all others:
+/// is a fault in AegisQ, and one file must not end the scan of all others, nor
+/// hold it for longer than [`FILE_SECONDS`]:
 /// the counts go back to what they were, the file is counted as not read,
 /// which makes the scan incomplete, a warning names it, and the result is
 /// `None`.
@@ -890,12 +906,12 @@ pub(crate) fn guarded_file<T>(
 ) -> Option<T> {
     let before = Before::new(stats, session);
     let result = guarded_quietly(|| f(stats, session));
-    if result.is_none() {
+    if let Err(why) = result {
         before.restore(stats, session);
         stats.skipped_unreadable += 1;
-        session.warn(rel_path, FAULT);
+        session.warn(rel_path, if why == Fault::Time { TOO_LONG } else { FAULT });
     }
-    result
+    result.ok()
 }
 
 /// Where a test makes the analysis of a file panic.
@@ -912,7 +928,23 @@ pub(crate) mod faults {
 
     pub(crate) fn at(place: &str, file: &str) {
         let hit = FAULT.with(|f| f.borrow().as_ref().is_some_and(|(p, name)| *p == place && file.ends_with(name.as_str())));
+        while hit && time().is_some() {
+            aegisq_core::clock::tick();
+        }
         assert!(!hit, "SECRET-CONTENT of {file}");
+    }
+
+    thread_local! {
+        static TIME: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// Give each file this time, and let the fault be a loop without an end.
+    pub(crate) fn set_time(limit: Option<std::time::Duration>) {
+        TIME.set(limit);
+    }
+
+    pub(crate) fn time() -> Option<std::time::Duration> {
+        TIME.get()
     }
 }
 
@@ -1226,13 +1258,13 @@ fn scan_bytes_xref(
         let (ai_lang, ai_analysis) = if nb.is_some() { (None, None) } else { (lang, analysis.as_ref()) };
         // One file's text must never end the scan of all the others (U5-F1).
         match guarded_quietly(|| ai::scan_text(file_name, rel_path, &text, ai_lang, ai_analysis, &mut w)) {
-            Some(found) => session.ai_assets.extend(found),
-            None => w.push(format!("{rel_path}: the AI rules failed on this file (a fault in AegisQ); no AI asset of it is reported")),
+            Ok(found) => session.ai_assets.extend(found),
+            Err(why) => w.push(format!("{rel_path}: the AI rules failed on this file ({why}); no AI asset of it is reported")),
         }
         if let (Some(n), Some(l)) = (&nb, lang) {
             match guarded_quietly(|| ai::scan_notebook(rel_path, l, code, analysis.as_ref(), &n.lines, &mut w)) {
-                Some(found) => session.ai_assets.extend(found),
-                None => w.push(format!("{rel_path}: the AI rules failed on this notebook's code (a fault in AegisQ)")),
+                Ok(found) => session.ai_assets.extend(found),
+                Err(why) => w.push(format!("{rel_path}: the AI rules failed on this notebook's code ({why})")),
             }
         }
         // Every warning of the AI rules says that something was not read.
@@ -1348,8 +1380,8 @@ pub fn scan_with_ai(root: &Path, opts: &ScanOptions) -> Result<(ScanResult, Vec<
     if let Some(home) = &opts.ai_user_home {
         let mut w = Vec::new();
         match guarded_quietly(|| ai::user_configs::scan(home, ai::user_configs::Os::current(), &user_configs_read, &mut w)) {
-            Some(found) => assets.extend(found),
-            None => w.push("the per-user MCP configurations could not be read (a fault in AegisQ)".into()),
+            Ok(found) => assets.extend(found),
+            Err(why) => w.push(format!("the per-user MCP configurations could not be read ({why})")),
         }
         // Each is a file that was not read, or not in full.
         result.stats.skipped_unreadable += w.len();
@@ -1533,7 +1565,7 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<Scanned, Scan
     let across = guarded_file("helpers called across files", &mut stats, &mut session, |_, _| {
         #[cfg(test)]
         faults::at("follow", "");
-        xref.follow(&findings, opts.honor_suppressions)
+        clock::unlimited(|| xref.follow(&findings, opts.honor_suppressions))
     })
     .unwrap_or_default();
     stats.suppressed += across.iter().filter(|f| f.suppressed.is_some()).count();
@@ -1708,7 +1740,7 @@ fn analyze(session: &mut binary::Session, g: ast::Grammar, code: &str) -> Option
 /// cannot catch an abort inside tree-sitter's C code: for that `aegisq` parses
 /// in a process of its own ([`ast::process`], THREAT_MODEL T5b).
 fn analyze_guarded(f: impl FnOnce() -> Option<ast::Analysis>) -> Option<ast::Analysis> {
-    guarded_quietly(f).flatten()
+    guarded_quietly(f).ok().flatten()
 }
 
 thread_local! {
@@ -1727,14 +1759,31 @@ pub(crate) fn with_panics<T>(f: impl FnOnce() -> T) -> T {
     result
 }
 
-/// The result of `f`, or `None` when it panicked. A panic message can quote
+/// Why [`guarded_quietly`] has no result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fault {
+    Panic,
+    /// The time of the file was up.
+    Time,
+}
+
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Fault::Panic => "a fault in AegisQ",
+            Fault::Time => "it took too long",
+        })
+    }
+}
+
+/// The result of `f`, if it neither panicked nor took too long. A panic message can quote
 /// the text that was read (a string cut inside a character does), and the AI
 /// rules read keys and prompts, so the message is not printed either: the
 /// caller reports the failure in its own words. Panics anywhere else keep the
 /// hook the program had.
-fn guarded_quietly<T>(f: impl FnOnce() -> T) -> Option<T> {
+fn guarded_quietly<T>(f: impl FnOnce() -> T) -> Result<T, Fault> {
     if THROUGH.with(std::cell::Cell::get) {
-        return Some(f());
+        return Ok(f());
     }
     static HOOK: std::sync::Once = std::sync::Once::new();
     HOOK.call_once(|| {
@@ -1747,7 +1796,7 @@ fn guarded_quietly<T>(f: impl FnOnce() -> T) -> Option<T> {
     });
     // One guard can be inside another.
     let quiet = QUIET.with(|q| q.replace(true));
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok();
+    let result = clock::limited(file_time(), f).map_err(|why| if why.is::<clock::TimeUp>() { Fault::Time } else { Fault::Panic });
     QUIET.with(|q| q.set(quiet));
     result
 }
@@ -1759,11 +1808,11 @@ mod tests {
     /// U5-F1: a fault in the AI rules costs one file, and is counted.
     #[test]
     fn u5_f1_a_panic_is_caught_and_the_next_call_works() {
-        assert_eq!(guarded_quietly(|| 1), Some(1));
+        assert_eq!(guarded_quietly(|| 1), Ok(1));
         let text = String::from("k\u{e9}y");
-        assert_eq!(guarded_quietly(|| text[..2].len()), None);
+        assert_eq!(guarded_quietly(|| text[..2].len()), Err(Fault::Panic));
         assert!(!QUIET.with(std::cell::Cell::get));
-        assert_eq!(guarded_quietly(|| 2), Some(2));
+        assert_eq!(guarded_quietly(|| 2), Ok(2));
     }
 
     /// One file of a scan of `a.py`, `b.py`, `c.zip` (with `m.py` and `n.py`)
@@ -1826,6 +1875,24 @@ mod tests {
         assert_eq!((r.findings.len(), r.stats.skipped_unreadable), (8, 1));
     }
 
+    /// A reader that does not end costs one file as well, and the archive
+    /// around it goes on.
+    #[test]
+    fn a_file_that_takes_too_long_is_given_up_and_counted() {
+        faults::set_time(Some(std::time::Duration::from_secs(3)));
+        let of = |r: &ScanResult, path: &str| r.findings.iter().filter(|f| f.location.path == path).count();
+        for (place, file) in [("source", "a.py"), ("source", "c.zip!m.py")] {
+            let r = scan_with_fault(place, file);
+            for path in ["a.py", "b.py", "c.zip!m.py", "c.zip!n.py"] {
+                assert_eq!(of(&r, path), if path == file { 0 } else { 2 }, "{place} {file}: {path}");
+            }
+            assert_eq!(r.warnings, [format!("{file}: {TOO_LONG}")]);
+            let failures: usize = r.stats.coverage_gaps().iter().filter(|g| g.class == GapClass::Failure).map(|g| g.count).sum();
+            assert_eq!(failures, 1);
+        }
+        faults::set_time(None);
+    }
+
     #[test]
     fn a_fault_in_a_named_export_is_counted_and_the_file_gets_the_other_rules() {
         let dir = tempfile::tempdir().unwrap();
@@ -1845,7 +1912,7 @@ mod tests {
     #[test]
     fn guards_can_be_in_each_other_and_taken_away() {
         guarded_quietly(|| {
-            assert_eq!(guarded_quietly(|| panic!("in")), None::<()>);
+            assert_eq!(guarded_quietly(|| panic!("in")), Err::<(), _>(Fault::Panic));
             assert!(QUIET.with(std::cell::Cell::get));
         })
         .unwrap();

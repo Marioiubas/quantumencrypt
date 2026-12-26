@@ -4,6 +4,7 @@
 //!   experimental and UNREVIEWED).
 //! * [`algorithm`] classifies algorithm names, OIDs, cipher suites and
 //!   protocol identifiers by classical strength and quantum exposure.
+//! * [`clock`] limits the time that the analysis of one file takes.
 //! * [`finding`] is the discovery data model shared by scanners, the risk
 //!   engine and the report writers.
 //! * [`kms_names`] maps cloud KMS key-spec names (AWS, Google Cloud, Azure,
@@ -21,6 +22,7 @@
 
 pub mod ai;
 pub mod algorithm;
+pub mod clock;
 pub mod finding;
 pub mod kms_names;
 pub mod one_reading;
