@@ -1831,6 +1831,9 @@ fn the_fields_belong_to_what_the_oid_names() {
         (with("X", Some("1.2.840.10045.2.1"), None, Some("P-192")), "\"ECD*-P192\""),
         (with("ECDSA", None, None, Some("1.2.840.10045.3.1.1")), "\"ECDSA-P192\""),
         (with("ECDSA", None, Some("1.2.840.10045.3.1.1"), None), "\"ECDSA-P192\""),
+        (with("ECDSA", None, None, Some("urn:oid:1.2.840.10045.3.1.1")), "\"ECDSA-P192\""),
+        (with("ECDSA", None, Some("oid:1.2.840.10045.3.1.1"), None), "\"ECDSA-P192\""),
+        (with("X", Some("1.2.840.10045.2.1"), None, Some("OID.1.2.840.10045.3.1.1")), "\"ECD*-P192\""),
         (with("ECDSA", None, Some("160"), None), "\"ECDSA-160\""),
         (with("EC", None, Some("160"), None), "\"ECDSA-160\""),
         (with("ECDH", None, Some("192"), None), "\"ECDH-192\""),
@@ -1851,6 +1854,47 @@ fn the_fields_belong_to_what_the_oid_names() {
         assert_ne!(change_of(opaque(1024), opaque(4096)), Change::Worsened, "{oid:?}");
     }
     assert_eq!(under_waiver("\"X\", \"X-4096\"", json!(key_of("X", None, 4096))), [rules::State::Waived]);
+}
+
+/// `SHA-3` is read as SHA3-256, and another size beside it is its size.
+#[test]
+fn a_size_beside_a_name_that_leaves_it_open_is_no_contradiction() {
+    use QuantumStatus::*;
+    for (name, set, want) in [
+        ("SHA-3", "512", QuantumResistant),
+        ("SHA3", "SHA3-384", QuantumResistant),
+        ("SHA-3", "256", QuantumResistant),
+        ("SHA-3", "224", ReducedMargin),
+        ("HMAC-SHA3", "512", QuantumResistant),
+        ("HMAC-SHA3", "SHA3-256", QuantumResistant),
+        ("BLAKE2b", "512", QuantumResistant),
+        ("BLAKE2b", "224", ReducedMargin),
+        // These are none.
+        ("SHA3-256", "512", Unknown),
+        ("SHA-3", "300", Unknown),
+        ("SHA-3", "512 draft", Unknown),
+        ("BLAKE2b", "x", Unknown),
+    ] {
+        let c = with_fields("a", name, Some(set), None, None);
+        assert_eq!(foreign(json!([c])).findings[0].assessment.status, want, "{name} {set}");
+    }
+    let sized = |set| json!([with_fields("a", "SHA-3", Some(set), None, None)]);
+    assert!(denied("\"SHA3-512\"", sized("512")));
+    // A waiver names what the report has and the size beside it.
+    assert_eq!(under_waiver("\"SHA-3\", \"SHA3-512\"", sized("512")), [rules::State::Waived]);
+    for waived in ["\"SHA-3\"", "\"SHA3-256\"", "\"SHA-3\", \"SHA3-256\""] {
+        assert_ne!(under_waiver(waived, sized("512")), [rules::State::Waived], "{waived}");
+    }
+}
+
+/// The size of a key is kept beside a name that says less.
+#[test]
+fn a_key_that_falls_beside_a_smaller_name_is_worse() {
+    let key = |size| json!(key_of("RSA-2048", None, size));
+    assert_eq!(change_of(key(4096), key(3072)), Change::Worsened);
+    assert_eq!(change_of(key(3072), key(4096)), Change::Unchanged);
+    assert!(denied("\"RSA-2048\"", key(4096)) && denied("\"RSA-4096\"", key(4096)));
+    assert_eq!(under_waiver("\"RSA-2048\"", key(2048)), [rules::State::Waived]);
 }
 
 /// U9B-1, U9B-2, U9B-3: a waiver covers what it names and nothing else.

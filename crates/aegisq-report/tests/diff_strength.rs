@@ -1,0 +1,343 @@
+//! The direction of a change in `aegisq diff`, over the product of names,
+//! sizes, curves, levels, versions and suites that CBOMs of other tools have.
+//!
+//! Every table here lists values from the weakest to the strongest. Of each
+//! pair of them the weaker one in the later CBOM is "worsened", the stronger
+//! one never is, and the same one is "unchanged". A rule for one spelling or
+//! one family that breaks another shows here.
+
+use aegisq_report::diff::{self, Change, Snapshot};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+/// Assets in two CBOMs: many comparisons in one `diff`.
+#[derive(Default)]
+struct Pairs {
+    before: Vec<Value>,
+    after: Vec<Value>,
+    what: Vec<(String, Want)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Want {
+    Worse,
+    Same,
+    NotWorse,
+}
+
+fn asset(r: &str, name: &str, crypto: Value) -> Value {
+    json!({"type": "cryptographic-asset", "bom-ref": r, "name": name, "cryptoProperties": crypto})
+}
+
+/// An algorithm with the `fields` that are no null.
+fn algorithm(r: &str, name: &str, fields: &Value) -> Value {
+    let given = fields.as_object().unwrap().iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone()));
+    asset(r, name, json!({"assetType": "algorithm", "algorithmProperties": given.collect::<serde_json::Map<_, _>>()}))
+}
+
+fn key(r: &str, name: &str, size: u32) -> Vec<Value> {
+    let m = json!({"type": "public-key", "algorithmRef": format!("{r}-alg"), "size": size});
+    vec![
+        algorithm(&format!("{r}-alg"), name, &json!({})),
+        asset(r, "k", json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": m})),
+    ]
+}
+
+fn protocol(r: &str, version: &str, suites: &[&str]) -> Vec<Value> {
+    let suites: Vec<Value> = suites.iter().map(|s| json!({"name": s})).collect();
+    let p = json!({"type": "tls", "version": version, "cipherSuites": suites});
+    vec![asset(r, "p", json!({"assetType": "protocol", "protocolProperties": p}))]
+}
+
+impl Pairs {
+    fn add(&mut self, what: String, want: Want, before: impl Fn(&str) -> Vec<Value>, after: impl Fn(&str) -> Vec<Value>) {
+        let r = format!("r{}", self.what.len());
+        self.before.extend(before(&r));
+        self.after.extend(after(&r));
+        self.what.push((what, want));
+    }
+
+    /// Every pair of `ladder`, from the weakest to the strongest, both ways.
+    fn ladder<T>(&mut self, what: &str, ladder: &[T], of: impl Fn(&str, &T) -> Vec<Value>, text: impl Fn(&T) -> String) {
+        for (i, before) in ladder.iter().enumerate() {
+            for (j, after) in ladder.iter().enumerate() {
+                let want = match j.cmp(&i) {
+                    std::cmp::Ordering::Less => Want::Worse,
+                    std::cmp::Ordering::Equal => Want::Same,
+                    std::cmp::Ordering::Greater => Want::NotWorse,
+                };
+                self.add(format!("{what}: {} -> {}", text(before), text(after)), want, |r| of(r, before), |r| of(r, after));
+            }
+        }
+    }
+
+    fn check(self) {
+        let read = |c: &[Value]| {
+            let bom = json!({"bomFormat": "CycloneDX", "specVersion": "1.6", "components": c});
+            Snapshot::from_bytes(&serde_json::to_vec(&bom).unwrap()).unwrap()
+        };
+        let mut wrong = Vec::new();
+        let d = diff::diff(&read(&self.before), &read(&self.after), true);
+        let mut found: HashMap<&str, Vec<Change>> = HashMap::new();
+        for e in &d.entries {
+            found.entry(e.location.as_str()).or_default().push(e.change);
+        }
+        for (i, (what, want)) in self.what.iter().enumerate() {
+            let got = found.get(format!("r{i}").as_str()).map(Vec::as_slice).unwrap_or_default();
+            // `RSA` with a key of 1024 bits is called RSA-1024, and one of 2048
+            // bits is a new finding: that fails a build as well.
+            let renamed = got == [Change::New, Change::Resolved];
+            let ok = match want {
+                Want::Worse | Want::NotWorse if renamed => what.starts_with("key of"),
+                Want::Worse => got == [Change::Worsened],
+                Want::Same => got == [Change::Unchanged],
+                Want::NotWorse => got == [Change::Unchanged] || got == [Change::Improved],
+            };
+            if !ok {
+                wrong.push(format!("{what}: {got:?}, not {want:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{} of {}:\n{}", wrong.len(), self.what.len(), wrong[..wrong.len().min(60)].join("\n"));
+    }
+}
+
+const MODULUS: &[&str] = &[
+    "RSA",
+    "rsa",
+    "rsaEncryption",
+    "RSASSA-PSS",
+    "RSAES-OAEP",
+    "RSASSA-PKCS1-v1_5",
+    "SHA256withRSA",
+    "SHA1withRSA",
+    "rsaEncryption (1.2.840.113549.1.1.1)",
+    "RSA 1.2.840.113549.1.1.1",
+    "RSA (RFC 8017)",
+    "RSA-OAEP (RFC 3447)",
+    "rsa-signing-key-2023",
+    "RSA FIPS 186-5",
+    "RSA ANSI X9.31-1998",
+    "RSA (ISO/IEC 18033-2:2006)",
+    "RSA NIST SP 800-56B",
+    "rsa-2023-01-15",
+    "DH",
+    "FFDH",
+    "dhKeyAgreement",
+    "DSA",
+    "dsaWithSHA1",
+];
+const CURVE: &[&str] = &["ECDSA", "ECDH", "EC", "id-ecPublicKey", "SHA256withECDSA", "SHA384withECDSA", "ecdsa-with-SHA1", "ECIES"];
+
+/// The names of one kind and the sizes that they can have.
+const SIZES: &[(&[&str], &[&str])] = &[
+    (MODULUS, &["512", "768", "1024", "1536", "2048", "3072", "4096", "8192"]),
+    (MODULUS, &["1024 bits", "2048 bits", "4096 bits"]),
+    (MODULUS, &["1024 SHA-256", "2048 SHA-256", "4096 SHA-256"]),
+    (CURVE, &["112", "160", "192", "224", "256", "384", "521"]),
+    (CURVE, &["secp112r1", "secp160r1", "P-192", "P-224", "P-256", "P-384", "P-521"]),
+    (&["AES", "aes", "AES-GCM", "AES-CBC", "Camellia", "ARIA", "Rijndael"], &["128", "192", "256"]),
+    (&["AES"], &["AES-128", "AES-192", "AES-256"]),
+    (&["3DES", "TripleDES", "DESede"], &["56", "112", "168"]),
+    (&["RC4", "RC2", "Blowfish", "CAST5"], &["40", "56", "64", "128"]),
+    (&["SHA-2", "SHA2", "SHA-3", "SHA3", "SHA", "HMAC-SHA3", "HMAC-SHA2", "BLAKE2b"], &["224", "256", "384", "512"]),
+    (&["SHA-2", "HMAC", "HKDF", "PBKDF2"], &["SHA-224", "SHA-256", "SHA-384", "SHA-512"]),
+    (&["SHA-2"], &["SHA2-224", "SHA-512/256", "SHA2-384", "SHA2-512"]),
+    (&["SHA-3", "HMAC-SHA3"], &["SHA3-224", "SHA3-256", "SHA3-384", "SHA3-512"]),
+    (&["ML-KEM", "MLKEM", "Kyber"], &["512", "768", "1024"]),
+    (&["ML-KEM"], &["ML-KEM-512", "ML-KEM-768", "ML-KEM-1024"]),
+    (&["ML-DSA"], &["44", "65", "87"]),
+    (&["Dilithium"], &["2", "3", "5"]),
+    (&["SLH-DSA", "SPHINCS+"], &["SHA2-128s", "SHAKE-192f", "SHA2-256s"]),
+    (&["FN-DSA", "Falcon"], &["512", "1024"]),
+    (&["HQC", "Foo"], &["128", "192", "256"]),
+];
+
+#[test]
+fn a_smaller_size_is_worse_in_every_family() {
+    let mut pairs = Pairs::default();
+    for (names, sizes) in SIZES {
+        for name in *names {
+            // The level that the CBOM states stays the same.
+            for level in [None, Some(128), Some(256)] {
+                let of = |r: &str, set: &&str| {
+                    vec![algorithm(r, name, &json!({"parameterSetIdentifier": set, "classicalSecurityLevel": level}))]
+                };
+                pairs.ladder(&format!("{name}, level {level:?}"), sizes, of, |s| s.to_string());
+            }
+        }
+    }
+    pairs.check();
+}
+
+#[test]
+fn a_smaller_key_is_worse_under_every_name() {
+    let mut pairs = Pairs::default();
+    let modulus: &[u32] = &[512, 768, 1000, 1024, 2048, 3072, 4096, 8192];
+    for (names, sizes) in
+        [(MODULUS, modulus), (&["RSA-1024", "RSA-2048", "RSA-2023", "FFDH-2048"], modulus), (CURVE, &[160, 192, 224, 256, 384, 521])]
+    {
+        for name in names {
+            pairs.ladder(&format!("key of {name}"), sizes, |r, size| key(r, name, *size), u32::to_string);
+        }
+    }
+    pairs.check();
+}
+
+/// In every way to write a curve, from one way to another.
+#[test]
+fn a_weaker_curve_is_worse_however_it_is_written() {
+    let mut pairs = Pairs::default();
+    let curves = [
+        ("P-192", "secp192r1", "1.2.840.10045.3.1.1"),
+        ("P-224", "secp224r1", "1.3.132.0.33"),
+        ("P-256", "prime256v1", "1.2.840.10045.3.1.7"),
+        ("P-384", "secp384r1", "1.3.132.0.34"),
+        ("P-521", "secp521r1", "1.3.132.0.35"),
+    ];
+    let forms: [&dyn Fn(usize) -> String; 7] = [
+        &|i| curves[i].0.into(),
+        &|i| format!("nist/{}", curves[i].0),
+        &|i| curves[i].1.into(),
+        &|i| curves[i].2.into(),
+        &|i| format!("urn:oid:{}", curves[i].2),
+        &|i| format!("oid:{}", curves[i].2),
+        &|i| format!("OID.{}", curves[i].2),
+    ];
+    for name in CURVE {
+        for field in ["curve", "parameterSetIdentifier"] {
+            for one in &forms {
+                for other in &forms {
+                    for i in 0..curves.len() {
+                        for j in 0..curves.len() {
+                            let (before, after) = (one(i), other(j));
+                            let want = if j < i { Want::Worse } else { Want::NotWorse };
+                            let of = |r: &str, value: &str| vec![algorithm(r, name, &json!({field: value}))];
+                            pairs.add(format!("{name} {field}: {before} -> {after}"), want, |r| of(r, &before), |r| of(r, &after));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    pairs.check();
+}
+
+#[test]
+fn a_lower_level_is_worse_beside_every_name() {
+    let mut pairs = Pairs::default();
+    for name in
+        ["RSA", "rsaEncryption", "DH", "ECDSA", "ECDH", "AES", "AES-256", "AES-256-GCM", "SHA-512", "SHA-3", "HMAC", "ML-KEM-1024", "Foo"]
+    {
+        let of = |r: &str, level: &u32| vec![algorithm(r, name, &json!({"classicalSecurityLevel": level}))];
+        pairs.ladder(&format!("level of {name}"), &[64, 80, 112, 128, 192, 256], of, u32::to_string);
+    }
+    for (name, set) in [("RSA", "2048"), ("ECDSA", "P-521"), ("AES", "256"), ("SHA-2", "512"), ("SHA-3", "512"), ("ML-KEM", "1024")] {
+        let of = |r: &str, level: &u32| vec![algorithm(r, name, &json!({"parameterSetIdentifier": set, "classicalSecurityLevel": level}))];
+        pairs.ladder(&format!("level of {name} {set}"), &[64, 80, 112, 128, 192, 256], of, u32::to_string);
+    }
+    pairs.check();
+}
+
+const WEAK_SUITES: &[&str] = &[
+    "TLS_RSA_WITH_3DES_EDE_CBC_SHA",
+    "TLS_RSA_WITH_RC4_128_MD5",
+    "TLS_RSA_WITH_NULL_SHA256",
+    "SSL_RSA_WITH_DES_CBC_SHA",
+    "SSL_CK_DES_192_EDE3_CBC_WITH_MD5",
+];
+
+#[test]
+fn a_broken_version_or_suite_more_is_worse() {
+    let mut pairs = Pairs::default();
+    // By the oldest version that is allowed, in more than one spelling each.
+    let versions: [&[&str]; 6] = [
+        &["SSLv2", "SSL 2.0", "SSLv2, SSLv3"],
+        &["SSLv3", "SSL 3.0", "SSLv3, TLSv1.2", "SSLv3, 1.0"],
+        &["TLSv1.0", "1.0", "TLSv1", "TLS 1.0, 1.2"],
+        &["TLSv1.1", "1.1", "TLS 1.1, 1.2"],
+        &["TLSv1.2", "1.2"],
+        &["TLSv1.3", "1.3"],
+    ];
+    let suites: [&[&str]; 4] = [&[], &["TLS_AES_128_GCM_SHA256"], &WEAK_SUITES[..1], &WEAK_SUITES[1..3]];
+    for (i, before) in versions.iter().enumerate() {
+        for (j, after) in versions.iter().enumerate() {
+            for (b, a) in before.iter().flat_map(|b| after.iter().map(move |a| (b, a))) {
+                for s in suites {
+                    // Below TLS 1.2 the oldest one decides.
+                    let want = match (i, j) {
+                        _ if a == b => Want::Same,
+                        _ if j < i && j < 4 => Want::Worse,
+                        _ if i == j && i < 4 => continue,
+                        _ => Want::NotWorse,
+                    };
+                    pairs.add(format!("{b} -> {a} with {s:?}"), want, |r| protocol(r, b, s), |r| protocol(r, a, s));
+                }
+            }
+        }
+    }
+    // One more version, whatever else is there.
+    for (few, more) in [
+        ("SSLv3", "SSLv3, TLSv1.0"),
+        ("1.0", "1.0, 1.1"),
+        ("1.2", "1.1, 1.2"),
+        ("SSLv3, 1.1", "SSLv3, 1.0, 1.1"),
+        ("SSLv3", "SSLv2, SSLv3"),
+    ] {
+        for s in suites {
+            pairs.add(format!("{few} -> {more} with {s:?}"), Want::Worse, |r| protocol(r, few, s), |r| protocol(r, more, s));
+            pairs.add(format!("{more} -> {few} with {s:?}"), Want::NotWorse, |r| protocol(r, more, s), |r| protocol(r, few, s));
+        }
+    }
+    // One of a suite beside each version: 3DES is no SSLv3 (and SSLv3 no 3DES).
+    for version in ["SSLv3", "TLSv1.0", "1.1", "TLSv1.2", "TLSv1.3"] {
+        for suite in WEAK_SUITES {
+            let safe = ["TLS_AES_128_GCM_SHA256"];
+            let both = [safe[0], suite];
+            pairs.add(format!("{version} + {suite}"), Want::Worse, |r| protocol(r, version, &safe), |r| protocol(r, version, &both));
+            pairs.add(format!("{version} - {suite}"), Want::NotWorse, |r| protocol(r, version, &both), |r| protocol(r, version, &safe));
+            pairs.add(format!("{version} = {suite}"), Want::Same, |r| protocol(r, version, &both), |r| protocol(r, version, &both));
+            let older = format!("SSLv2, {version}");
+            pairs.add(format!("{suite} + SSLv2, {version}"), Want::Worse, |r| protocol(r, version, &both), |r| protocol(r, &older, &both));
+            pairs.add(
+                format!("SSLv2 for {suite}, {version}"),
+                Want::Worse,
+                |r| protocol(r, version, &both),
+                |r| protocol(r, &older, &safe),
+            );
+        }
+    }
+    pairs.check();
+}
+
+/// The key and the signature of a certificate can become those of another
+/// family: by the bits of security.
+#[test]
+fn a_certificate_is_worse_by_its_weaker_part() {
+    let certificate = |r: &str, signature: &str, name: &str, size: u32| {
+        let (sig, k) = (format!("{r}-sig"), format!("{r}-key"));
+        let mut out = key(&k, name, size);
+        out.push(algorithm(&sig, signature, &json!({})));
+        out.push(asset(
+            r,
+            "c",
+            json!({"assetType": "certificate", "certificateProperties": {"signatureAlgorithmRef": sig, "subjectPublicKeyRef": k}}),
+        ));
+        out
+    };
+    let mut pairs = Pairs::default();
+    let keys = [("RSA", 1024), ("RSA", 2048), ("EC", 256), ("rsaEncryption (1.2.840.113549.1.1.1)", 4096), ("ECDSA", 384), ("EC", 521)];
+    for signature in ["SHA256withRSA", "SHA1withRSA", "SHA384withECDSA", "Ed25519"] {
+        let of = |r: &str, (name, size): &(&str, u32)| certificate(r, signature, name, *size);
+        pairs.ladder(&format!("key of a certificate, {signature}"), &keys, of, |k| format!("{k:?}"));
+    }
+    for signatures in [
+        ["MD5withRSA", "SHA1withRSA", "SHA256withRSA"],
+        ["SHA1withRSA", "SHA256withECDSA", "SLH-DSA-SHA2-128s"],
+        ["RSA-1024", "RSA-2048", "ML-DSA-65"],
+        ["ECDSA-P192", "ECDSA-P256", "ECDSA-P521"],
+    ] {
+        let of = |r: &str, s: &&str| certificate(r, s, "RSA", 2048);
+        pairs.ladder("signature of a certificate", &signatures, of, |s| s.to_string());
+    }
+    pairs.check();
+}

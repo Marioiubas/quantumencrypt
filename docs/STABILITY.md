@@ -159,7 +159,10 @@ to what an existing command answers. From 1.1 on:
   security or one more broken protocol version is "worsened" (U68A-2, GX-4).
   So is a weaker curve or parameter set, and one that is no longer given.
   Another spelling of a protocol version and an added TLS 1.3 are not
-  (U89A-2, U89A-3).
+  (U89A-2, U89A-3), and neither is a newer broken version in the place of an
+  older one: of the versions that only one of the two CBOMs has, the oldest one
+  counts. A smaller size is "worsened" also where the bits of security stay the
+  same (3DES with 56 for 168), and so is a stated level that falls.
 - A CBOM with a reference that names no component is incomplete, and one with
   a component of a `type` that CycloneDX does not have is refused (exit 2).
 

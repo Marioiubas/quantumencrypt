@@ -6,7 +6,7 @@
 //! none for the size that stands beside it (GX-2).
 
 use aegisq_core::algorithm::{curve_alone, dh, dsa, ecdh, ecdsa, eddsa, rsa, xdh};
-use aegisq_core::recognised::{named, recognised, Recognised};
+use aegisq_core::recognised::{named, oid_algorithms, recognised, Recognised};
 use aegisq_core::untrusted::MAX_NAME;
 use aegisq_core::{Algorithm, Family, QuantumStatus};
 
@@ -67,11 +67,19 @@ pub fn without_group(curve: &str) -> &str {
 }
 
 /// `field` as it stands in a name: a curve that is given by its OID, by its
-/// name (X4-5).
+/// name (X4-5), also with `urn:oid:` before the OID.
 pub fn as_in_a_name(field: &str) -> &str {
     let field = field.trim();
-    let oid = field.contains('.') && field.bytes().all(|b| b.is_ascii_digit() || b == b'.');
-    curve_alone(field).filter(|_| oid).unwrap_or(field)
+    let curve = oid_algorithms(field).and_then(|found| found.iter().find_map(|a| a.curve.as_deref().and_then(curve_alone)));
+    curve.unwrap_or(field)
+}
+
+/// Whether `a`, which `name` was read as, has a size that the name leaves open:
+/// `SHA-3` is read as SHA3-256, the common one, and 512 beside it is its size
+/// and no contradiction.
+pub fn leaves_size_open(name: &str, a: &Algorithm) -> bool {
+    let sha3 = matches!(a.family, Family::Sha3 | Family::Hmac | Family::Kdf) && says(name, "sha3");
+    sha3 && a.parameter_set.as_deref().is_some_and(|size| !name.contains(size))
 }
 
 /// The size, the curve and the mode.
@@ -82,7 +90,7 @@ fn fields_of(a: &Algorithm) -> [Option<&str>; 3] {
 /// The size of a key that `field` is and nothing else: `1024`, `1024 bits`.
 /// Below 256 and above 16384 it is none of a modulus, and outside 100 to 1024
 /// none of an elliptic curve.
-fn key_size(field: &str) -> Option<u32> {
+pub fn key_size(field: &str) -> Option<u32> {
     let field = field.trim();
     let rest = field.trim_start_matches(|c: char| c.is_ascii_digit());
     let unit = rest.trim_start_matches([' ', '-', '_']).to_ascii_lowercase();
@@ -226,7 +234,8 @@ pub fn beside(a: &Algorithm) -> Option<Beside> {
     }
     // Another value than the name has: `RSA-4096` with 1024. The name built
     // from the family says what the fields alone would.
-    let another = (0..3).any(|i| more[i].is_some() && own[i].is_some_and(|o| !o.is_empty() && !(i == 2 && o == "other")));
+    let open = |i: usize| i == 0 && lead.is_some_and(|l| leaves_size_open(&full, l));
+    let another = (0..3).any(|i| more[i].is_some() && !open(i) && own[i].is_some_and(|o| !o.is_empty() && !(i == 2 && o == "other")));
     if let (true, Some(l)) = (another || long, lead) {
         let mut rebuilt = plain_name(l.family).to_string();
         for i in 0..3 {
@@ -368,6 +377,40 @@ mod tests {
         for size in [0, 1, 159, 160, 223, 224, 255, 521, u32::MAX] {
             let broken = sized(Family::Ecdsa, size).unwrap().status == QuantumStatus::ClassicallyBroken;
             assert_eq!(broken, size < 224, "{size}");
+        }
+    }
+
+    /// A curve by its OID, in every way that docs/POLICY.md names.
+    #[test]
+    fn a_curve_is_read_from_its_oid() {
+        for mark in ["", "urn:oid:", "URN:OID:", "oid:", "oid: ", "OID."] {
+            for (oid, want) in [("1.2.840.10045.3.1.1", "ECDSA-P192"), ("1.3.132.0.34", "ECDSA-P384")] {
+                let field = format!(" {mark}{oid} ");
+                for a in [with("ECDSA", None, Some(&field), None), with("ECDSA", Some(&field), None, None)] {
+                    let b = beside(&a).unwrap_or_else(|| panic!("{field}"));
+                    assert!(b.whole && b.understood && b.algorithms.len() == 1 && b.algorithms[0].name == want, "{field}: {b:?}");
+                }
+            }
+        }
+        // The OID of something else, of nothing, and no OID.
+        for field in ["1.2.840.113549.1.1.1", "urn:oid:1.2.3", "urn:oid:P-256x", "oid:", "P-256", "256"] {
+            assert_eq!(as_in_a_name(field), field);
+        }
+    }
+
+    /// `SHA-3` is read as SHA3-256: another size beside it is no contradiction.
+    #[test]
+    fn a_size_that_the_name_leaves_open_is_the_one_beside_it() {
+        for name in ["SHA-3", "SHA3", "sha3"] {
+            for size in ["224", "384", "512", "SHA3-512"] {
+                let b = beside(&with(name, Some(size), None, None)).unwrap_or_else(|| panic!("{name} {size}"));
+                let want = format!("SHA3-{}", size.trim_start_matches("SHA3-"));
+                assert!(b.whole && b.algorithms.len() == 1 && b.algorithms[0].name == want, "{name} {size}: {b:?}");
+            }
+            assert!(beside(&with(name, Some("256"), None, None)).is_none(), "{name}");
+        }
+        for name in ["SHA3-256", "SHA-3-256", "RSA-4096"] {
+            assert!(!beside(&with(name, Some("512"), None, None)).unwrap().whole, "{name}");
         }
     }
 

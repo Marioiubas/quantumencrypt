@@ -1479,6 +1479,65 @@ mod tests {
         crate::growth::assert_linear("numbers without RSA", 5_000, none, |s| drop(identify_all(s)));
     }
 
+    /// OIDs, documents, versions, dates and the exponent have numbers, too.
+    #[test]
+    fn a_number_that_is_no_size_is_not_read_as_one() {
+        for n in [
+            "rsaEncryption (1.2.840.113549.1.1.1)",
+            "RSA 1.2.840.113549.1.1.1",
+            "RSA_1_2_840_113549_1_1_1",
+            "rsaEncryption {1 2 840 113549 1 1 1}",
+            "RSASSA-PKCS1-v1_5 1.2.840.113549.1.1.11",
+            "RSASSA-PKCS1-v1_5-1.2.840.113549.1.1.11",
+            "RSASSA_PKCS1_v1_5_1_2_840_113549_1_1_11",
+            "PKCS1 RSA OID.1.2.840.113549.1.1.1",
+            "rsa oid1.2.840.113549.1.1.1",
+            "RSA key 2.16.840.1.113730.3.4",
+            "RSA key 1.3.6.1.4.1.2048.7",
+            "RSA key 1.2.643.7.1",
+            "RSA (RFC 8017)",
+            "RSA-RFC3447",
+            "RSA RFC-4096",
+            "RSASSA-PSS (RFC 8017, RFC 4055)",
+            "RSA-OAEP NIST 800-56B",
+            "RSA NIST SP 800-56B Rev. 2",
+            "RSA ISO/IEC 9796-2",
+            "RSA IEEE 1363",
+            "RSA BSI TR-03111",
+            "RSA PKCS#1 v2.2",
+            "RSA X9.31",
+            "RSA FIPS 186-5",
+            "rsa-key-2023-01-15",
+            "rsa-2023-01-15",
+            "rsa-key-1999",
+            "RSA-20240115",
+            "RSA-65537",
+            "RSA key id 7711",
+        ] {
+            assert_eq!(names(n)[0], "RSA", "{n}: {:?}", names(n));
+        }
+        assert_eq!(names("dhKeyAgreement (1.2.840.113549.1.3.1)"), ["FFDH"]);
+        assert_eq!(names("DH (RFC 2631)"), ["FFDH"]);
+        // The size beside them counts.
+        for (n, want) in [
+            ("RSA-1024 (1.2.840.113549.1.1.1)", "RSA-1024"),
+            ("rsaEncryption 768 (1.2.840.113549.1.1.1)", "RSA-768"),
+            ("RSA 3072 (RFC 8017)", "RSA-3072"),
+            ("RSA (RFC 8017) 4096", "RSA-4096"),
+            ("RSA-FIPS-1024", "RSA-1024"),
+            ("RSASSA-PKCS1-v1.5-1000", "RSA-1000"),
+            ("RSAES-PKCS1-1_5-1000", "RSA-1000"),
+            ("RSA-2023", "RSA-2023"),
+            ("RSA key 2023 bits", "RSA-2023"),
+            ("RSA-2048-2023-01-15", "RSA-2048"),
+        ] {
+            assert_eq!(names(n)[0], want, "{n}");
+        }
+        for unit in ["1.2.840 ", "1.", "1-2-", "840"] {
+            crate::growth::assert_linear("arcs", 5_000, |n| format!("rsa {}", unit.repeat(n)), |s| drop(identify_all(s)));
+        }
+    }
+
     #[test]
     fn a_curve_alone_is_one_curve() {
         for (text, want) in [

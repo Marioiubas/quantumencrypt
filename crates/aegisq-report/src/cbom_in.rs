@@ -66,7 +66,7 @@ use aegisq_core::{
     fingerprint, identify_all, Algorithm, AssetKind, CertificateInfo, Confidence, Family, Finding, KeyMaterialKind, LibraryInfo, Location,
     Primitive, ProtocolInfo, QuantumStatus, Usage,
 };
-use aegisq_policy::beside::{as_in_a_name, beside, says, sized, sized_by, without_group};
+use aegisq_policy::beside::{as_in_a_name, beside, leaves_size_open, says, sized, sized_by, without_group};
 use aegisq_policy::{assess, worst_status, AssessedFinding, Assessment, DeclaredScope, EvidenceCoverage, Policy, PolicyOrigin, Priority};
 use serde::de::{IgnoredAny, IntoDeserializer};
 use serde::Deserialize;
@@ -635,7 +635,7 @@ fn stated(name: &str, named: &[Algorithm], by_oid: &[Algorithm], props: &Algorit
         _ => (name, named),
     };
     let lead = named.first();
-    let mut add = |text: &str, joined: &str, own: Option<&str>| {
+    let mut add = |text: &str, joined: &str, own: Option<&str>, open: bool| {
         let text: String = as_in_a_name(text).chars().take(MAX_CLASSIFIED_CHARS).collect();
         if text.is_empty() || own.is_some_and(|o| o.eq_ignore_ascii_case(&text)) || says(name, &text) {
             return;
@@ -647,19 +647,24 @@ fn stated(name: &str, named: &[Algorithm], by_oid: &[Algorithm], props: &Algorit
         // `ML-KEM-512` beside `ML-KEM` is a whole name.
         found.extend(identify_all(&text).into_iter().filter(|a| lead.is_some_and(|l| l.family == a.family)));
         let fits = lead.is_none_or(|l| found.iter().any(|a| a.family == l.family));
+        // SHA3-256 beside `HMAC-SHA3` is what that is read as, and from 256 on
+        // the length of a BLAKE2 is no part of its name.
+        let known = open && own.is_some_and(|o| says(&text, o))
+            || lead.is_some_and(|l| l.family == Family::Blake) && matches!(text.as_str(), "256" | "384" | "512");
         // Another value than the name's, or one that changes nothing.
-        out.unclear |= own.is_some_and(|o| !o.is_empty()) || !fits || found == named;
+        out.unclear |= !open && own.is_some_and(|o| !o.is_empty()) || !fits || found == named && !known;
         // Alone it can name something that the name hides.
         out.algorithms.extend(identify_all(&text).into_iter().filter(|a| a.status == QuantumStatus::ClassicallyBroken));
         out.algorithms.extend(found);
     };
     let set = lead.and_then(|a| a.parameter_set.as_deref());
-    add(props.parameter_set.as_deref().unwrap_or_default(), "-", set);
+    let open = lead.is_some_and(|a| leaves_size_open(name, a));
+    add(props.parameter_set.as_deref().unwrap_or_default(), "-", set, open);
     let curve = props.curve.as_deref().unwrap_or_default();
-    add(without_group(curve), " ", lead.and_then(|a| a.curve.as_deref()));
+    add(without_group(curve), " ", lead.and_then(|a| a.curve.as_deref()), false);
     let mode = props.mode.as_deref().unwrap_or_default();
     if !matches!(mode, "other" | "unknown") {
-        add(mode, "-", lead.and_then(|a| a.mode.as_deref()).filter(|m| *m != "other"));
+        add(mode, "-", lead.and_then(|a| a.mode.as_deref()).filter(|m| *m != "other"), false);
     }
     // Below 112 bits (SP 800-131A) and below what the name stands for. For a
     // public-key algorithm that is a key size ([`algorithm_of`]).
@@ -715,6 +720,7 @@ fn algorithm_of(c: &Component) -> Algorithm {
             .chain(property(c, "aegisq:quantumStatus").and_then(parse_status)),
     );
 
+    let bits = props.and_then(|p| p.classical_bits).and_then(|b| u16::try_from(b).ok());
     let id = name.to_ascii_lowercase();
     if let Some(exact) = candidates().find(|a| a.id() == id && a.status == status) {
         // Its own OID and parameters, but for what it says of them itself:
@@ -725,7 +731,12 @@ fn algorithm_of(c: &Component) -> Algorithm {
             parameter_set: said(|p| &p.parameter_set).or(exact.parameter_set.clone()),
             curve: said(|p| &p.curve).or(exact.curve.clone()),
             mode: said(|p| &p.mode).or(exact.mode.clone()),
-            classical_bits: exact.classical_bits.or(props.and_then(|p| p.classical_bits).and_then(|b| u16::try_from(b).ok())),
+            // Fewer bits than the name stands for are a claim to compare later;
+            // of a modulus each table says something else.
+            classical_bits: match exact.family {
+                Family::Rsa | Family::Dh | Family::Dsa => exact.classical_bits.or(bits),
+                _ => exact.classical_bits.into_iter().chain(bits).min(),
+            },
             ..exact.clone()
         };
     }
@@ -738,14 +749,13 @@ fn algorithm_of(c: &Component) -> Algorithm {
     } else {
         named.first()
     });
-    let bits = |b: u64| u16::try_from(b).ok();
     Algorithm {
         family: lead.map(|a| a.family).unwrap_or(Family::Other),
         primitive,
         parameter_set: props.and_then(|p| clean_opt(&p.parameter_set)),
         curve: props.and_then(|p| clean_opt(&p.curve)),
         mode: props.and_then(|p| clean_opt(&p.mode)),
-        classical_bits: props.and_then(|p| p.classical_bits).and_then(bits),
+        classical_bits: bits,
         // A level is a claim of the CBOM's, so it stays only on what is safe.
         nist_quantum_level: props
             .filter(|_| status.is_pq_safe() || status == QuantumStatus::ReducedMargin)
@@ -782,7 +792,14 @@ fn with_size(a: &Algorithm, size: u32) -> Algorithm {
         _ => k.classical_bits.zip(sized.classical_bits).is_some_and(|(own, by_size)| own <= by_size),
     });
     if smaller {
-        return Algorithm { status, ..a.clone() };
+        // The size of the key is kept beside a name that says another one: it
+        // can fall while the name stays.
+        let of_name = |k: &&Algorithm| k.family == sized.family && k.parameter_set.is_some() && k.parameter_set != sized.parameter_set;
+        let modulus = matches!(sized.family, Family::Rsa | Family::Dh | Family::Dsa);
+        let by_name = named(&a.name).iter().find(of_name).and_then(|k| k.parameter_set.clone()).filter(|_| modulus);
+        let beside = by_name.is_some() && (a.parameter_set.is_none() || a.parameter_set == by_name);
+        let parameter_set = if beside { sized.parameter_set } else { a.parameter_set.clone() };
+        return Algorithm { status, parameter_set, ..a.clone() };
     }
     // `RSA`, `DH` or `RSA-2048`, and not `SHA1withRSA`.
     let base = a.name.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '-' | '_' | ' '));
@@ -1037,13 +1054,18 @@ fn versions(protocol: &str, text: &str) -> Versions {
     out
 }
 
-/// The deprecated versions in one entry of [`ProtocolInfo::weak_versions`], in
-/// one spelling: `TLSv1.0` for `TLSv1`. Empty when it is no version, such as
-/// the name of a broken algorithm.
-pub(crate) fn weak_versions_of(entry: &str) -> Vec<&'static str> {
-    let lower = entry.trim_start().to_ascii_lowercase();
-    let protocol = ["tls", "ssl", "ssh"].into_iter().find(|p| lower.starts_with(p));
-    protocol.map(|p| versions(p, entry).weak).unwrap_or_default()
+/// The deprecated versions, the oldest first; `SSL` alone can be both of SSL.
+const DEPRECATED: [&str; 6] = ["SSLv2", "SSL", "SSLv3", "TLSv1.0", "TLSv1.1", "SSHv1"];
+
+/// The deprecated versions in one entry of [`ProtocolInfo::weak_versions`], by
+/// their place in [`DEPRECATED`], whatever their spelling: `TLSv1` is TLSv1.0.
+/// `None` when it is something else: a broken algorithm, or a suite, of which
+/// `TLS_RSA_WITH_3DES_EDE_CBC_SHA` starts like a version and has a 3.
+pub(crate) fn weak_versions_of(entry: &str) -> Option<Vec<usize>> {
+    let start = entry.trim_start();
+    let protocol = ["tls", "ssl", "ssh"].into_iter().find(|p| start.get(..3).is_some_and(|s| s.eq_ignore_ascii_case(p)))?;
+    let v = Some(versions(protocol, entry)).filter(|v| v.understood && !v.weak.is_empty())?;
+    Some(v.weak.iter().filter_map(|w| DEPRECATED.iter().position(|d| d == w)).collect())
 }
 
 /// The versions of SSL, TLS or SSH that a name gives (`TLSv1.0 listener`):
@@ -1891,8 +1913,21 @@ mod tests {
             let v = versions("tls", text);
             assert_eq!((v.weak.as_slice(), v.understood), (weak, understood), "{text}");
         }
-        assert_eq!(weak_versions_of("SSH 1.99"), ["SSHv1"]);
-        assert!(weak_versions_of("3DES").is_empty());
+        for (entry, want) in [
+            ("SSH 1.99", &["SSHv1"][..]),
+            ("TLSv1", &["TLSv1.0"]),
+            ("SSL", &["SSL"]),
+            ("TLS 1.0-1.2", &["TLSv1.0", "TLSv1.1"]),
+            ("3DES", &[]),
+            ("TLSv1.2", &[]),
+            ("TLS_RSA_WITH_3DES_EDE_CBC_SHA", &[]),
+            ("SSL_RSA_WITH_DES_CBC_SHA", &[]),
+            ("SSL_CK_DES_192_EDE3_CBC_WITH_MD5", &[]),
+            ("tls\u{e9} 1.0", &[]),
+        ] {
+            let ages = weak_versions_of(entry).unwrap_or_default();
+            assert_eq!(ages.iter().map(|i| DEPRECATED[*i]).collect::<Vec<_>>(), want, "{entry}");
+        }
     }
 
     #[cfg(feature = "signing")]
