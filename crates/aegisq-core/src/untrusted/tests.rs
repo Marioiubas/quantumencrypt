@@ -325,3 +325,19 @@ fn a_key_deep_in_a_path_or_after_a_backslash_is_masked() {
         assert!(started.elapsed() < std::time::Duration::from_secs(20), "{piece}: {:?}", started.elapsed());
     }
 }
+
+/// An invisible character is left out before the rules read a text, and is a
+/// space in the excerpt: what follows it is masked if either reading asks for
+/// it. Found by fuzzing.
+#[test]
+fn a_run_after_an_invisible_character_is_also_read_alone() {
+    for c in ['\u{feff}', '\u{200b}', '\u{ad}'] {
+        let text = format!("H{c}S256haIDENTIFIED BY");
+        let shown = redact(&text);
+        assert!(!shown.contains("S256haIDENTIFIED"), "{shown:?}");
+        assert_eq!(redact(&shown), shown, "masking the excerpt again changes nothing");
+        // As before, the character does not hide a token in two parts.
+        let token = format!("x ghp_16C7e42F29{c}2c6912E7710c838347Ae178B4a y");
+        assert!(!redact(&token).contains("16C7e42F29"), "{:?}", redact(&token));
+    }
+}

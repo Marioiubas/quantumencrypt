@@ -1191,7 +1191,7 @@ fn elf_sections(b: &[u8], int: &dyn Fn(u64, usize) -> Option<u64>, wide: bool, s
 fn version_steps(int: &dyn Fn(u64, usize) -> Option<u64>, mut at: u64, end: u64) -> usize {
     let mut steps = 0;
     while at < end && steps <= MAX_VERSION_STEPS {
-        let (Some(count), Some(next)) = (int(at + 2, 2), int(at + 12, 4)) else { break };
+        let (Some(count), Some(next)) = (int(at.saturating_add(2), 2), int(at.saturating_add(12), 4)) else { break };
         steps += 1 + usize::try_from(count).unwrap_or(usize::MAX - steps - 1);
         if next == 0 {
             break;
@@ -1219,13 +1219,13 @@ fn dynamic_tags(int: &dyn Fn(u64, usize) -> Option<u64>, word: usize, start: u64
     let (mut tags, mut needed): (BTreeMap<u64, u64>, Vec<u64>) = (BTreeMap::new(), Vec::new());
     let mut at = start;
     // The end of the file ends the loop.
-    while let Some((tag, value)) = int(at, word).filter(|&tag| tag != 0).zip(int(at + word as u64, word)) {
+    while let Some((tag, value)) = int(at, word).filter(|&tag| tag != 0).zip(int(at.saturating_add(word as u64), word)) {
         match tag {
             DT_NEEDED if needed.len() < MAX_IMPORTS => needed.push(value),
             2..=23 | DT_GNU_HASH | DT_VERSYM | DT_VERNEED | DT_MIPS_SYMTABNO => _ = tags.insert(tag, value),
             _ => {}
         }
-        at += 2 * word as u64;
+        at = at.saturating_add(2 * word as u64);
     }
     (tags, needed, at - start)
 }
@@ -1758,6 +1758,15 @@ mod tests {
         let file =
             elf_of(&[(3, b"\0a\0", 0, 0), (11, &symbols(1), 1, 24), (3, &names, 0, 0), (2, &symbols(1), 3, 24), (0xff, &[0; 4], 4, 2)]);
         assert_eq!(elf_tables(&file).unwrap().longest_name, 5000);
+    }
+
+    /// Found by fuzzing: the sums overflowed.
+    #[test]
+    fn a_table_at_the_end_of_the_address_space_is_empty() {
+        for back in [1, 2, 12, 16] {
+            assert_eq!(version_steps(&|at, size| uint(ELF, at, size, false), u64::MAX - back, u64::MAX), 0);
+            assert_eq!(dynamic_tags(&|at, size| uint(ELF, at, size, false), 8, u64::MAX - back).2, 0);
+        }
     }
 
     /// A file of 64 KB took 8 seconds, one of 64 MB hours.

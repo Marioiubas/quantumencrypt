@@ -509,6 +509,14 @@ fn is_run_byte(b: u8) -> bool {
 /// character boundaries. Linear in the length of `s`.
 fn secret_spans(s: &str, keep_digests: bool) -> Vec<Range<usize>> {
     let visible = Visible::of(s);
+    let mut shown = Vec::new();
+    if let Visible::Some(..) = visible {
+        // In the excerpt a space stands for such a character, so what follows
+        // it is read alone too.
+        let runs = runs(s);
+        known_tokens(s, &runs, false, &mut shown);
+        random_runs(s, &runs, keep_digests, &mut shown);
+    }
     let s = visible.text();
     let mut spans = Vec::new();
     // Every rule needs one of these: most names have none and stop here.
@@ -550,7 +558,7 @@ fn secret_spans(s: &str, keep_digests: bool) -> Vec<Range<usize>> {
             r.end -= 1;
         }
     }
-    merged(spans.into_iter().map(|r| visible.whole(r)).collect())
+    merged(spans.into_iter().map(|r| visible.whole(r)).chain(shown).collect())
 }
 
 /// `spans` in order, with those that touch made one.
