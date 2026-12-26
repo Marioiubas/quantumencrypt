@@ -44,9 +44,9 @@
 //! as is a NUL byte in a PAX name, where some of them end the name and others
 //! do not. A long name of GNU tar ends there for all. A PAX `size` record or an
 //! old GNU sparse member stops the walk with a warning (AegisQ would otherwise
-//! read the member's data at a different offset than other tar readers). What
-//! a header holds beside names, and what fills a block up, is searched for PEM
-//! headers only. A byte of a name that is not UTF-8 is kept apart from others
+//! read the member's data at a different offset than other tar readers). The
+//! blocks of the headers, PAX records and what fills a block up are searched for
+//! PEM headers only. A byte of a name that is not UTF-8 is kept apart from others
 //! ([`key`]). Member names are labels only
 //! (`image.tar!sha256:<layer>!etc/ssh/ssh_host_ed25519_key`), with control
 //! characters replaced and their length capped; they are never joined to a
@@ -945,6 +945,7 @@ impl<R: Read> TarReader<R> {
                 });
             }
             self.started = true;
+            self.pem |= has_pem(&block);
             return Ok(Some(tar::Header::from_byte_slice(&block).clone()));
         }
     }
@@ -1276,7 +1277,8 @@ fn read_again(archive: &str, stream: Stream<'_>, layer: bool, again: &Again, ses
             if session.full {
                 break 'entries "the artefact is at its cap on findings".into();
             }
-            if let Err(e) = session.budget.charge_bytes(bytes.len() as u64) {
+            // The name is copied and searched as well, and may be far longer.
+            if let Err(e) = session.budget.charge_bytes((bytes.len() + name.path.len()) as u64) {
                 break 'entries e.to_string();
             }
             left -= 1;
@@ -1347,6 +1349,8 @@ struct TarIndex {
     links: Links,
     /// Symbolic links and what they are to, as it is written.
     symbolic: BTreeMap<String, String>,
+    /// The member that each symbolic link leads to, if it does ([`Self::lead`]).
+    leads: BTreeMap<String, Option<Rc<str>>>,
     /// Devices and FIFOs, and hard links to them or to symbolic links.
     special: usize,
 }
@@ -1363,7 +1367,8 @@ impl TarIndex {
         warnings.finish(session, archive);
     }
 
-    /// At the end of the tar: what is known of the links that came too early.
+    /// At the end of the tar: what is known of the links that came too early,
+    /// and where symbolic links lead.
     fn close(mut self) -> TarIndex {
         self.notes.extend(unread_links(&names::resolve(&mut [("".into(), &mut self.links)])));
         for path in self.links.early() {
@@ -1371,33 +1376,66 @@ impl TarIndex {
                 self.members.entry(path.to_string()).or_insert_with(|| range.clone());
             }
         }
+        self.lead();
         self
     }
 
-    /// The member that `path` is, or that the symbolic link there leads to.
-    fn follow(&self, path: &str) -> Option<String> {
-        const MAX_STEPS: usize = 8;
-        let mut path = path.to_string();
-        for _ in 0..MAX_STEPS {
-            if self.members.contains_key(&path) {
-                return Some(path);
-            }
-            let target = self.symbolic.get(&path)?;
-            let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
-            let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
-            if target.starts_with('/') {
-                return None;
-            }
-            for part in target.split('/').filter(|p| !p.is_empty() && *p != ".") {
-                match part {
-                    ".." => _ = parts.pop()?,
-                    _ => parts.push(part),
+    /// Find the member that each symbolic link leads to. What a link says is
+    /// taken apart once, however many others lead to it: with a target of 60 KB,
+    /// 8,000 links in 50 KB of gzip took 7 seconds.
+    fn lead(&mut self) {
+        /// Links followed one after the other, the first one included.
+        const MAX_STEPS: usize = 7;
+        enum Step {
+            Member(Rc<str>),
+            /// Another link, by its place in the list.
+            Link(usize),
+            Nowhere,
+        }
+        let places: BTreeMap<&str, usize> = self.symbolic.keys().map(String::as_str).zip(0..).collect();
+        let step = |(path, target): (&String, &String)| match beside(path, target) {
+            Some(to) if self.members.contains_key(&to) => Step::Member(to.into()),
+            Some(to) => places.get(to.as_str()).map_or(Step::Nowhere, |&place| Step::Link(place)),
+            None => Step::Nowhere,
+        };
+        let steps: Vec<Step> = self.symbolic.iter().map(step).collect();
+        let end = |mut place: usize| {
+            for _ in 0..MAX_STEPS {
+                match &steps[place] {
+                    Step::Member(path) => return Some(path.clone()),
+                    Step::Link(next) => place = *next,
+                    Step::Nowhere => return None,
                 }
             }
-            path = parts.join("/");
-        }
-        None
+            None
+        };
+        self.leads = self.symbolic.keys().enumerate().map(|(place, path)| (path.clone(), end(place))).collect();
     }
+
+    /// The member that `path` is, or that the symbolic link there leads to.
+    fn follow<'a>(&'a self, path: &'a str) -> Option<&'a str> {
+        match self.members.contains_key(path) {
+            true => Some(path),
+            false => self.leads.get(path)?.as_deref(),
+        }
+    }
+}
+
+/// The path that a symbolic link at `path` to `target` leads to. `None`: out of
+/// the archive.
+fn beside(path: &str, target: &str) -> Option<String> {
+    if target.starts_with('/') {
+        return None;
+    }
+    let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
+    for part in target.split('/').filter(|p| !p.is_empty() && *p != ".") {
+        match part {
+            ".." => _ = parts.pop()?,
+            _ => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
 }
 
 fn index_tar(bytes: &[u8], limits: &Limits) -> Result<TarIndex, String> {
@@ -1501,8 +1539,17 @@ impl<'a> Source<'a> {
     /// there. In a directory none is followed.
     fn follow(&self, path: String) -> String {
         match self {
-            Source::Tar { index, .. } => index.follow(&path).unwrap_or(path),
+            Source::Tar { index, .. } => index.follow(&path).map(str::to_string).unwrap_or(path),
             Source::Dir(_) => path,
+        }
+    }
+
+    /// Where the file at `path` starts in a tarball: the same for all names that
+    /// hard links give it.
+    fn place(&self, path: &str) -> Option<usize> {
+        match self {
+            Source::Tar { index, .. } => index.members.get(path).map(|range| range.start),
+            Source::Dir(_) => None,
         }
     }
 
@@ -1704,7 +1751,7 @@ fn oci_layers(src: &Source, image: &str, session: &mut Session, warnings: &mut W
         };
         // A manifest or index that does not match its digest is still
         // followed, but every layer it names is labelled unverified (AQ-09).
-        let mismatch = digest_mismatch(&descriptor.digest, &bytes);
+        let mismatch = digest_mismatch(&descriptor.digest, |alg| super::digest::hex(alg, &bytes));
         if let Some(why) = &mismatch {
             warnings.skip(session, &label, 1, format!("{why}; manifest followed, the layers it names labelled unverified"));
         }
@@ -1860,7 +1907,7 @@ impl Effect {
 struct ReadLayer {
     label: String,
     /// The members with findings, and where these are.
-    found: Vec<(String, Range<usize>)>,
+    found: Vec<(Rc<str>, Range<usize>)>,
     effects: Vec<Effect>,
     /// Hard links: a name, and the name it is another one of.
     links: Vec<(String, String)>,
@@ -1869,6 +1916,36 @@ struct ReadLayer {
     /// Every entry was read: of one that was not, nothing is known of what it
     /// hides or brings back.
     whole: bool,
+}
+
+/// What is known of a layer's blob. Hard links give one in a tarball any number
+/// of names for the price of their headers, and each may be a layer: what costs
+/// time and is not charged is found out once.
+#[derive(Default)]
+struct Blob {
+    /// Its digests, by algorithm; `None` for one that is not checked.
+    sums: BTreeMap<String, Option<String>>,
+    /// `None`: it was not read yet.
+    content: Option<Content>,
+    /// Whether a zip archive is in it: its directory may be all of the blob.
+    zip: Option<bool>,
+}
+
+enum Content {
+    /// A tar, which is charged each time that it is walked.
+    Tar,
+    /// No bytes, or only zeros: a layer with nothing in it.
+    Empty,
+    /// See [`is_document`].
+    Document,
+    /// Neither: the warning.
+    Unread(String),
+}
+
+impl Blob {
+    fn sum(&mut self, alg: &str, bytes: &[u8]) -> Option<String> {
+        self.sums.entry(alg.to_string()).or_insert_with(|| super::digest::hex(alg, bytes)).clone()
+    }
 }
 
 /// Scan the layers of each image, bottom first, with members at `depth`. A
@@ -1890,6 +1967,7 @@ fn scan_layers(
     let max = session.budget.limits().max_artefact_bytes;
     let (mut effect_bytes, mut link_bytes) = (0usize, 0usize);
     let mut documents: BTreeSet<String> = BTreeSet::new();
+    let mut blobs: BTreeMap<usize, Blob> = BTreeMap::new();
     for layer in images.iter().flatten() {
         if read.contains_key(&layer.path) || documents.contains(&layer.path) {
             continue;
@@ -1913,9 +1991,14 @@ fn scan_layers(
                 continue;
             }
         };
+        let mut own = Blob::default();
+        let known = match src.place(&layer.path) {
+            Some(at) => blobs.entry(at).or_default(),
+            None => &mut own,
+        };
         // The digest is checked against the bytes; a layer that does not
         // match is still scanned, under an `unverified:` label (AQ-09).
-        if let Some((relabel, why)) = check_digest(&layer.label, &blob) {
+        if let Some((relabel, why)) = check_digest(&layer.label, |alg| known.sum(alg, &blob)) {
             warnings.skip(session, &label, 1, why);
             done.label = relabel;
         } else if layer.listed_unverified {
@@ -1924,7 +2007,8 @@ fn scan_layers(
         let label = format!("{image}!{}", done.label);
         let mut seen = HashSet::new();
         let mut unread = false;
-        let walked = walk_layer(&label, &blob, link_bytes, session, &mut |entry, session| {
+        let repeated = known.content.is_some();
+        let mut visit = |entry: TarEntry, session: &mut Session| {
             let TarEntry { path, label, bytes, links, skipped, after_end } = entry;
             stats.skipped_links_and_special += usize::from(skipped);
             // What such an entry hides or brings back depends on the reader.
@@ -1950,28 +2034,46 @@ fn scan_layers(
             jar::scan_member(Member { label, bytes }, depth, stats, session, findings);
             if findings.len() > start {
                 effect_bytes += path.len();
-                done.found.push((path, start..findings.len()));
+                done.found.push((path.into(), start..findings.len()));
             }
-        });
-        match walked {
-            Ok(walk) => {
-                link_bytes = link_bytes.max(walk.links.bytes);
-                (done.whole, done.names) = (walk.whole && !unread, walk.links);
-            }
+        };
+        if known.content.is_none() && blob.iter().all(|&b| b == 0) {
+            known.content = Some(Content::Empty);
+        }
+        if matches!(known.content, None | Some(Content::Tar)) {
+            known.content = Some(match walk_layer(&label, &blob, link_bytes, session, &mut visit) {
+                Ok(walk) => {
+                    link_bytes = link_bytes.max(walk.links.bytes);
+                    (done.whole, done.names) = (walk.whole && !unread, walk.links);
+                    Content::Tar
+                }
+                Err(_) if is_document(&blob, session.budget.limits()) => Content::Document,
+                Err(why) => Content::Unread(why),
+            });
+        }
+        match &known.content {
             // An attestation (`docker buildx`): a JSON document that a
             // manifest lists as a layer, and no reader unpacks.
-            Err(_) if is_document(&blob) => {
+            Some(Content::Document) => {
                 documents.insert(layer.path.clone());
                 continue;
             }
-            Err(why) => warnings.skip(session, &label, 1, format!("skipped a layer: {why}")),
+            Some(Content::Unread(why)) => warnings.skip(session, &label, 1, format!("skipped a layer: {why}")),
+            Some(Content::Empty) => done.whole = true,
+            Some(Content::Tar) | None => {}
         }
-        if archive::holds_zip(&blob) {
-            // For a gzip stream there is no index: it is no tar.
-            let index = index_tar(&blob, session.budget.limits()).ok();
-            let saved_depth = std::mem::replace(&mut session.depth, depth - 1);
-            scan_beside(&label, &blob, index.as_ref(), stats, session, findings);
-            session.depth = saved_depth;
+        if *known.zip.get_or_insert_with(|| archive::holds_zip(&blob)) {
+            // To look at the whole of it once more is charged too.
+            let again = if repeated { blob.len() as u64 } else { 0 };
+            if let Err(e) = session.budget.charge_bytes(again) {
+                warnings.skip(session, &label, 1, e);
+            } else {
+                // For a gzip stream there is no index: it is no tar.
+                let index = index_tar(&blob, session.budget.limits()).ok();
+                let saved_depth = std::mem::replace(&mut session.depth, depth - 1);
+                scan_beside(&label, &blob, index.as_ref(), stats, session, findings);
+                session.depth = saved_depth;
+            }
         }
         read.insert(layer.path.clone(), done);
     }
@@ -2032,17 +2134,19 @@ fn scan_links(
             jar::scan_member(member, depth, stats, session, findings);
             keep_new(findings, start, found.get(&label_of(&own, target)), target);
             if let Some(layer) = read.get_mut(layer).filter(|_| findings.len() > start) {
-                layer.found.push((other.path.to_string(), start..findings.len()));
+                layer.found.push((other.path.clone(), start..findings.len()));
             }
         });
     }
 }
 
-/// Whether a layer's blob is a JSON document, of any size: a list of all the
-/// files in an image has megabytes. It is then scanned as a file, within the
-/// cap on those.
-fn is_document(blob: &[u8]) -> bool {
-    blob.trim_ascii_start().starts_with(b"{") && serde_json::from_slice::<serde::de::IgnoredAny>(blob).is_ok()
+/// Whether a layer's blob is a JSON document. It is then scanned as a file, so
+/// that one over the cap on those is not looked at: it is counted as a layer
+/// that was not read.
+fn is_document(blob: &[u8], limits: &Limits) -> bool {
+    blob.len() as u64 <= limits.max_text_member_bytes
+        && blob.trim_ascii_start().starts_with(b"{")
+        && serde_json::from_slice::<serde::de::IgnoredAny>(blob).is_ok()
 }
 
 /// Note each finding whose file is in the final file system of no image that
@@ -2052,9 +2156,9 @@ fn is_document(blob: &[u8]) -> bool {
 fn note_hidden(images: &[Vec<LayerRef>], read: &mut BTreeMap<String, ReadLayer>, documents: &BTreeSet<String>, findings: &mut [Finding]) {
     // Most entries hide nothing that was found: drop them once, before the
     // layers are applied image by image.
-    let names = read.values().flat_map(|l| l.found.iter().map(|(p, _)| p).chain(l.links.iter().map(|(p, _)| p)));
-    let names: BTreeSet<String> = names.cloned().collect();
-    let names: BTreeMap<&str, ()> = names.iter().map(|p| (p.as_str(), ())).collect();
+    let names = read.values().flat_map(|l| l.found.iter().map(|(p, _)| p.clone()).chain(l.links.iter().map(|(p, _)| p.as_str().into())));
+    let names: BTreeSet<Rc<str>> = names.collect();
+    let names: BTreeMap<&str, ()> = names.iter().map(|p| (&**p, ())).collect();
     for layer in read.values_mut() {
         layer.effects.retain(|e| e.hidden(&names).next().is_some());
     }
@@ -2070,7 +2174,7 @@ fn note_hidden(images: &[Vec<LayerRef>], read: &mut BTreeMap<String, ReadLayer>,
     for (id, layer) in read {
         let own = files_of.entry(id).or_default();
         for (path, range) in &layer.found {
-            let file = *own.entry(path).or_insert_with(|| {
+            let file = *own.entry(&**path).or_insert_with(|| {
                 files.push((layer, Vec::new()));
                 if symbolic.redirects(path) {
                     shown.insert(files.len() - 1);
@@ -2242,25 +2346,25 @@ fn list_layout(dir: &cap_std::fs::Dir, prefix: &str, depth: u32, budget: &mut Bu
 /// Check a layer label that is a digest against the layer's bytes:
 /// `None` when it matches, or when the label is a path (a legacy docker
 /// save layer) and claims no digest; otherwise the label to use instead,
-/// `unverified:<digest>`, and the warning to give (AQ-09).
-fn check_digest(label: &str, blob: &[u8]) -> Option<(String, String)> {
-    let why = digest_mismatch(label, blob)?;
+/// `unverified:<digest>`, and the warning to give (AQ-09). `sum` gives the
+/// bytes' digest by an algorithm.
+fn check_digest(label: &str, sum: impl FnOnce(&str) -> Option<String>) -> Option<(String, String)> {
+    let why = digest_mismatch(label, sum)?;
     Some((format!("unverified:{label}"), format!("{why}; layer labelled unverified")))
 }
 
-/// Why `bytes` cannot be taken as the blob `digest` names (`the blob does
+/// Why bytes, whose digest `sum` gives, cannot be taken as the blob `digest` names (`the blob does
 /// not match its digest`, or an algorithm that is not checked), or `None`
 /// when they match or `digest` is not `algorithm:encoded` at all.
-fn digest_mismatch(digest: &str, bytes: &[u8]) -> Option<String> {
+fn digest_mismatch(digest: &str, sum: impl FnOnce(&str) -> Option<String>) -> Option<String> {
     let (alg, encoded) = digest.split_once(':').filter(|_| blob_path(digest).is_some())?;
-    match super::digest::hex(alg, bytes) {
+    match sum(alg) {
         None => Some(format!("digest algorithm '{alg}' is not checked")),
         Some(hex) => (hex != encoded).then(|| "the blob does not match its digest".to_string()),
     }
 }
 
-/// Walk one layer blob: a gzip-compressed or plain tar ([`walk_tar`]). An empty layer (no
-/// bytes, or only zeros) has nothing in it.
+/// Walk one layer blob: a gzip-compressed or plain tar ([`walk_tar`]).
 fn walk_layer(
     label: &str,
     blob: &[u8],
@@ -2270,9 +2374,6 @@ fn walk_layer(
 ) -> Result<TarWalk, String> {
     if blob.starts_with(&ZSTD_MAGIC) {
         return Err("zstd-compressed layers are not supported".into());
-    }
-    if blob.iter().all(|&b| b == 0) {
-        return Ok(TarWalk { whole: true, links: Links::default() });
     }
     let stream = Stream::of(blob);
     let what = if stream.compressed().is_some() { "gzip-compressed tar" } else { "tar" };
@@ -2911,5 +3012,170 @@ pub(crate) mod tests {
         assert_eq!(whiteout(".wh..wh..opq"), Some(Whiteout::Opaque("")));
         assert_eq!(whiteout("a/.wh."), None);
         assert_eq!(whiteout("a/b.wh.c"), None);
+    }
+
+    /// U3B-1: each link was followed for itself, and what every link on the way
+    /// says was taken apart again.
+    #[test]
+    fn symbolic_links_lead_where_they_did_and_are_taken_apart_once() {
+        let index = |links: &[(String, String)]| {
+            let mut index = TarIndex::default();
+            index.members.insert("a/layer.tar".into(), 0..1);
+            index.members.insert("top.tar".into(), 1..2);
+            index.symbolic.extend(links.iter().cloned());
+            index.lead();
+            index
+        };
+        let link = |path: &str, target: &str| (path.to_string(), target.to_string());
+        // `c1` is one step away from the layer, and `c9` nine.
+        let mut links: Vec<_> = (2..10).map(|i| link(&format!("c{i}"), &format!("c{}", i - 1))).collect();
+        links.push(link("c1", "a/layer.tar"));
+        for (path, target) in [
+            ("b/up", "../a/layer.tar"),
+            ("b/dots", ".././/a/./layer.tar"),
+            ("b/through", "../a/nowhere/../layer.tar"),
+            ("b/top", "../top.tar"),
+            ("b/chain", "../c2"),
+            ("b/out", "../../a/layer.tar"),
+            ("absolute", "/a/layer.tar"),
+            ("loop", "loop"),
+            ("round", "trip"),
+            ("trip", "round"),
+            ("gone", "c/layer.tar"),
+            ("directory", "a"),
+            ("empty", ""),
+        ] {
+            links.push(link(path, target));
+        }
+        let all = index(&links);
+        let layer = Some("a/layer.tar");
+        for (path, want) in [
+            ("a/layer.tar", layer),
+            ("c1", layer),
+            ("c7", layer),
+            ("c8", None),
+            ("c9", None),
+            ("b/up", layer),
+            ("b/dots", layer),
+            ("b/through", layer),
+            ("b/top", Some("top.tar")),
+            ("b/chain", layer),
+            ("b/out", None),
+            ("absolute", None),
+            ("loop", None),
+            ("round", None),
+            ("gone", None),
+            ("directory", None),
+            ("empty", None),
+            ("no such link", None),
+        ] {
+            assert_eq!(all.follow(path), want, "{path}");
+        }
+        let make = |n: usize| {
+            let mut links: Vec<_> = (0..5).map(|i| (format!("z{i}"), format!("{}z{}", "a/../".repeat(n), i + 1))).collect();
+            links.push(("z5".into(), "a/layer.tar".into()));
+            links.extend((0..n).map(|i| (format!("s{i}"), "z0".into())));
+            links
+        };
+        crate::growth::assert_linear("symbolic links", 1000, make, |links| assert_eq!(index(links).follow("s1"), layer));
+    }
+
+    /// A `docker save` whose layers are all one blob, by hard links. `digests`:
+    /// they are named by one, which is not the blob's.
+    fn one_blob(blob: &[u8], layers: usize, digests: bool) -> Vec<u8> {
+        let name = |i: usize| if digests { format!("blobs/sha256/{i:064x}") } else { format!("l{i}/layer.tar") };
+        let names: Vec<String> = (0..layers).map(name).collect();
+        let manifest = json(serde_json::json!([{ "Layers": names }]));
+        let mut entries = vec![("manifest.json", E::File(&manifest)), (names[0].as_str(), E::File(blob))];
+        entries.extend(names[1..].iter().map(|n| (n.as_str(), E::Hardlink(&names[0]))));
+        tar_of(&entries)
+    }
+
+    /// X2-1: a blob was hashed, parsed as JSON and looked at for zeros under each
+    /// of the 1,024 names that hard links gave it.
+    #[test]
+    fn a_blob_of_many_names_is_looked_at_once() {
+        type Make<'a> = &'a dyn Fn(usize) -> Vec<u8>;
+        let document = |n: usize| [&b"{\"a\":["[..], &b"1,".repeat(n / 2), b"1]}"].concat();
+        let zeros = |n: usize| vec![0u8; n];
+        // Text that is no document: it is hashed.
+        let text = |n: usize| vec![b'x'; n];
+        // A tar with an end that is late: whether it is empty was asked again.
+        let end = |n: usize| [zeros(8 * n), vec![1]].concat();
+        // To walk it as a tar is charged, so that ends at the budget. Whether it
+        // is empty is found out before.
+        let limits = Limits { max_decompressed_bytes: 1 << 20, ..Limits::default() };
+        for digests in [false, true] {
+            let parts: [(&str, Make, Limits); 4] = [
+                ("document", &document, Limits::default()),
+                ("zeros", &zeros, Limits::default()),
+                ("text", &text, Limits::default()),
+                ("end", &end, limits),
+            ];
+            for (what, part, limits) in parts {
+                crate::growth::assert_linear(
+                    what,
+                    64,
+                    |n| one_blob(&part(n * 1000), n, digests),
+                    |tar| _ = scan_bytes("i.tar", tar, &mut session(limits)),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn each_name_of_a_blob_is_reported_as_before() {
+        let not_analysed = |blob: &[u8], layers: usize, digests: bool| {
+            let mut s = session(Limits::default());
+            let found = scan_bytes("i.tar", &one_blob(blob, layers, digests), &mut s).unwrap();
+            (found.findings.len(), s.not_analysed)
+        };
+        let document = json(serde_json::json!({ "key": std::str::from_utf8(KEY).unwrap() }));
+        // Read as a file, once.
+        assert_eq!(not_analysed(&document, 3, false), (1, 0));
+        // None of the digests is the blob's.
+        assert_eq!(not_analysed(&document, 3, true), (1, 3));
+        assert_eq!(not_analysed(b"no tar", 3, false), (0, 3));
+        assert_eq!(not_analysed(&[0; 2048], 3, false), (0, 0));
+        assert_eq!(not_analysed(&tar_of(&[("k.pem", E::File(KEY))]), 3, false), (3, 0));
+        // A zip archive as a layer is no tar, and still read under each name.
+        let zip = archive::tests::zip_of(&[("k.pem", KEY, true)]);
+        assert_eq!(not_analysed(&zip, 3, false), (3, 3));
+        // Over the cap on text: counted, not parsed.
+        let limits = Limits { max_text_member_bytes: 100, ..Limits::default() };
+        assert!(is_document(&document[..], &Limits::default()) && !is_document(&document, &limits));
+        let mut s = session(limits);
+        scan_bytes("i.tar", &one_blob(&document, 2, false), &mut s).unwrap();
+        assert_eq!(s.not_analysed, 2, "{:?}", s.warnings);
+        // One name has the right digest.
+        let right = format!("blobs/sha256/{}", &sha256_of(&document)[7..]);
+        let wrong = format!("blobs/sha256/{:064x}", 1);
+        let manifest = json(serde_json::json!([{ "Layers": [right.clone(), wrong.clone()] }]));
+        let tar = tar_of(&[("manifest.json", E::File(&manifest)), (&right, E::File(&document)), (&wrong, E::Hardlink(&right))]);
+        let mut s = session(Limits::default());
+        scan_bytes("i.tar", &tar, &mut s).unwrap();
+        assert_eq!(s.warnings.iter().filter(|w| w.contains("does not match its digest")).count(), 1, "{:?}", s.warnings);
+    }
+
+    /// U3A-4: a header of before POSIX has room for a key behind its fields.
+    #[test]
+    fn a_pem_header_in_the_block_of_a_header_is_counted() {
+        let mut header = [0u8; 512];
+        header[..5].copy_from_slice(b"a.txt");
+        header[100..107].copy_from_slice(b"0000644");
+        header[124..135].copy_from_slice(b"00000000001");
+        header[156] = b'0';
+        header[257..257 + 40].copy_from_slice(&KEY[..40]);
+        let sum: u32 = header.iter().enumerate().map(|(i, &b)| if (148..156).contains(&i) { 32 } else { u32::from(b) }).sum();
+        header[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
+        header[155] = b' ';
+        let mut tar = [&header[..], b"x"].concat();
+        tar.resize(2048, 0);
+        for bytes in [tar.clone(), gz(&tar)] {
+            let mut s = session(Limits::default());
+            scan_bytes("v7.tar", &bytes, &mut s).unwrap();
+            assert_eq!(s.not_analysed, 1, "{:?}", s.warnings);
+            assert!(s.warnings[0].contains("a PEM header in the headers"), "{:?}", s.warnings);
+        }
     }
 }
