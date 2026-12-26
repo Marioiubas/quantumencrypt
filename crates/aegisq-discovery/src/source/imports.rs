@@ -50,6 +50,8 @@
 //! class in the declaration, as a renaming import names it elsewhere.
 //!
 //! **Not resolved** (each a documented limit, not a silent guess):
+//! - a name that Python reads as another one ([`has_other_form`]): the file
+//!   counts as not fully analysed;
 //! - names imported from a relative module with no name of its own
 //!   (`from . import x`), wildcard imports and `self`/`super`/`crate`
 //!   qualifiers;
@@ -211,24 +213,40 @@ impl Qualified {
     }
 }
 
-fn is_ident_start(b: u8) -> bool {
-    b.is_ascii_alphabetic() || b == b'_' || b == b'$'
-}
-
 fn is_ident(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
 }
 
+/// Whether `c` can be in a name: a letter, a digit or a mark of any script.
+fn in_name(c: char) -> bool {
+    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\w").expect("compiles"));
+    match u8::try_from(c) {
+        Ok(b) if b.is_ascii() => is_ident(b),
+        _ => c.is_alphanumeric() || WORD.is_match(c.encode_utf8(&mut [0; 4])),
+    }
+}
+
 /// Whether `s` is a plain identifier.
 fn identifier(s: &str) -> bool {
-    let b = s.as_bytes();
-    !b.is_empty() && b.len() <= MAX_IDENTIFIER && is_ident_start(b[0]) && b.iter().all(|c| is_ident(*c))
+    !s.is_empty() && s.len() <= MAX_IDENTIFIER && !s.starts_with(|c: char| c.is_ascii_digit()) && s.chars().all(in_name)
 }
 
 /// Whether `s` is a name that code can use and that is not followed: it is too
-/// long, or not all of it is ASCII.
+/// long, or has a character that no name is known to have.
 fn unfollowed(s: &str) -> bool {
-    !s.is_empty() && !identifier(s) && s.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
+    !s.is_empty() && !identifier(s) && s.chars().all(|c| !c.is_ascii() || in_name(c))
+}
+
+/// Whether Python can read `s` as another name, in ASCII: it takes `\u{ff4d}d5`,
+/// with a letter of full width, for `md5`.
+fn has_other_form(s: &str) -> bool {
+    // The blocks with letters and digits that have an ASCII form.
+    let other = |c: char| {
+        matches!(u32::from(c), 0xaa | 0xba | 0x132..=0x133 | 0x17f | 0x1c4..=0x1cc | 0x1f1..=0x1f3 | 0x2b0..=0x2b8 | 0x2e0..=0x2e4
+            | 0x1d2c..=0x1dbf | 0x2070..=0x218b | 0x2c7c..=0x2c7d | 0xfb00..=0xfb06 | 0xff00..=0xffef | 0x1d400..=0x1d7ff
+            | 0x1fbf0..=0x1fbf9)
+    };
+    s.chars().any(other)
 }
 
 /// Byte offsets of the line breaks of a file, to find the line of an
@@ -527,6 +545,9 @@ impl Imports {
     }
 
     fn add_name(&mut self, local: &str, name: &str, qualifier: &str, module: &str, line: usize) {
+        if self.lang == Lang::Python && [local, name, qualifier].into_iter().any(has_other_form) {
+            self.ran_out.set(true);
+        }
         let qualified = identifier(qualifier) || (qualifier.is_empty() && self.lang == Lang::CSharp);
         if !identifier(local) || !identifier(name) || !qualified {
             if [local, name, qualifier].into_iter().any(unfollowed) {
@@ -538,6 +559,9 @@ impl Imports {
     }
 
     fn add_alias(&mut self, alias: &str, qualifier: &str, module: &str, line: usize) {
+        if self.lang == Lang::Python && [alias, qualifier].into_iter().any(has_other_form) {
+            self.ran_out.set(true);
+        }
         if !identifier(alias) || !identifier(qualifier) || alias == qualifier {
             if unfollowed(alias) || (unfollowed(qualifier) && alias != qualifier) {
                 self.ran_out.set(true);
@@ -874,15 +898,16 @@ impl Imports {
         let mut noted: HashSet<&str> = HashSet::new();
         let (mut i, mut copied) = (0, 0);
         while i < b.len() {
-            if !is_ident_start(b[i]) || (i > 0 && is_ident(b[i - 1])) {
-                i += 1;
+            let start = i;
+            i += line[i..].chars().take_while(|c| in_name(*c)).map(char::len_utf8).sum::<usize>();
+            let word = &line[start..i];
+            if word.is_empty() {
+                i += line[i..].chars().next().map_or(1, char::len_utf8);
                 continue;
             }
-            let start = i;
-            while i < b.len() && is_ident(b[i]) {
-                i += 1;
+            if b[start].is_ascii_digit() {
+                continue;
             }
-            let word = &line[start..i];
             // Already qualified (`x.ECDSA`, `a::B`): leave it.
             if (line[..start].ends_with('.') && !line[..start].ends_with("..")) || line[..start].ends_with("::") {
                 continue;
@@ -999,6 +1024,7 @@ fn split_top(s: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aegisq_core::Finding;
 
     fn q(lang: Lang, src: &str, line: usize) -> Option<String> {
         only(&read(lang, src), src.lines().nth(line).unwrap(), line).map(|q| q.text)
@@ -1053,6 +1079,46 @@ mod tests {
                 assert_eq!(scanned.incomplete, len > MAX_IDENTIFIER, "{lang:?} {len}");
                 assert!(scanned.incomplete || !scanned.findings.is_empty(), "{lang:?} {len}");
             }
+        }
+    }
+
+    /// U2A-3: a name with letters outside ASCII is followed as any other. It
+    /// does not make the scan incomplete, and hides nothing.
+    #[test]
+    fn a_name_with_letters_outside_ascii_is_followed() {
+        for n in ["pr\u{fc}fung", "gr\u{f6}\u{df}e", "\u{e9}", "\u{6697}\u{53f7}", "pru\u{308}fung", "\u{939}\u{93f}\u{902}", "a\u{661}"] {
+            for (lang, src) in [
+                (Lang::Python, format!("from hashlib import md5 as {n}\nx = {n}(x)\n")),
+                (Lang::Python, format!("import hashlib as {n}\nx = {n}.md5(x)\n")),
+                (Lang::Js, format!("import {{ createHash as {n} }} from 'crypto';\n{n}('md5');\n")),
+                (Lang::Js, format!("import {n} from 'crypto';\n{n}.createHash('md5');\n")),
+                (Lang::Js, format!("const {{ createHash: {n} }} = require('crypto');\n{n}('md5');\n")),
+                (Lang::Go, format!("import {n} \"crypto/md5\"\nvar h = {n}.New()\n")),
+                (Lang::Jvm, format!("import java.security.MessageDigest as {n}\n{n}.getInstance(\"MD5\")\n")),
+                (Lang::CSharp, format!("using {n} = System.Security.Cryptography.MD5;\n{n}.Create();\n")),
+                (Lang::Rust, format!("use openssl::rsa::Rsa as {n};\nlet r = {n}::generate(1024);\n")),
+            ] {
+                let scanned = crate::source::scan_source_full(lang, "x", &src, None);
+                assert!(!scanned.incomplete && scanned.findings.len() == 1, "{lang:?} {n}: {scanned:?}");
+                // The name as the end of another one is not the import.
+                let other = src.replace(&format!("\n{n}"), &format!("\n\u{fc}{n}")).replace(&format!("= {n}"), &format!("= \u{fc}{n}"));
+                let scanned = crate::source::scan_source_full(lang, "x", &other, None);
+                let resolved = |f: &Finding| f.notes.iter().any(|n| n.starts_with("resolved imported name"));
+                assert!(!scanned.incomplete && !scanned.findings.iter().any(resolved), "{lang:?} {n}: {scanned:?}");
+            }
+            for (lang, src) in [
+                (Lang::Python, format!("from messung import {n}\nimport {n}\nfrom {n} import a\n")),
+                (Lang::Js, format!("import {n} from './abc.js';\nimport {{ {n} }} from './{n}.js';\n")),
+                (Lang::Go, format!("import p \"firma/{n}\"\n")),
+                (Lang::Rust, format!("use firma::{n};\nuse {n}::a;\n")),
+            ] {
+                assert!(!crate::source::scan_source_full(lang, "x", &src, None).incomplete, "{lang:?} {n}");
+            }
+        }
+        // Python takes this for `md5`, which is not followed, and the last one is
+        // not a letter.
+        for n in ["\u{ff4d}d5", "m\u{1d41d}5", "a\u{2764}b"] {
+            assert!(read(Lang::Python, &format!("from hashlib import {n}\n")).ran_out(), "{n:?}");
         }
     }
 

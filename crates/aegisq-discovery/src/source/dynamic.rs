@@ -480,8 +480,9 @@ pub fn scan(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::
         }
         // Wrapped at the dot: the call starts on this line, and what starts on
         // a later one is read there.
-        let joined =
-            (line.len() <= super::MAX_LINE).then(|| lexical::joined(lang, &code, raw.len(), &text[offset..], syntax.is_none())).flatten();
+        let joined = (line.len() <= super::MAX_LINE)
+            .then(|| lexical::joined(lang, &code, raw.len(), &text[offset..], syntax.is_none(), None))
+            .flatten();
         if let Some(j) = joined {
             let here = |s: usize| Some(j.origin(s)).filter(|(at, line)| *line == 0 && live(*at)).map(|(at, _)| at);
             for (s, c) in calls_in(lang, &j.text, false, &mut work, &|s| here(s).is_some()) {
