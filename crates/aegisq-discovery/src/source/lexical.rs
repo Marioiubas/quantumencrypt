@@ -56,6 +56,23 @@ fn slashes(lang: Lang) -> bool {
     !matches!(lang, Lang::Python | Lang::Ruby)
 }
 
+/// Whether a comment that ends with its line starts `rest`, in code. It is the
+/// one place that says so: PHP has `#` as well as `//`, but `#[` is an attribute.
+fn line_comment(lang: Lang, rest: &[u8]) -> bool {
+    match rest {
+        [b'#', next @ ..] => matches!(lang, Lang::Python | Lang::Ruby) || (lang == Lang::Php && next.first() != Some(&b'[')),
+        [b'/', b'/', ..] => slashes(lang),
+        _ => false,
+    }
+}
+
+/// Where the comment that starts at `at` and ends with its line ends. In PHP,
+/// also where its code ends or starts: `color: #fff` in a page is no comment.
+fn comment_end(lang: Lang, b: &[u8], at: usize, end: usize) -> usize {
+    let tag = |i: usize| lang == Lang::Php && matches!(b.get(i..i + 2), Some(b"?>" | b"<?"));
+    (at..end).find(|i| b[*i] == b'\n' || tag(*i)).unwrap_or(end)
+}
+
 fn find(b: &[u8], from: usize, end: usize, what: &[u8]) -> Option<usize> {
     b.get(from..end)?.windows(what.len()).position(|w| w == what).map(|p| from + p)
 }
@@ -318,10 +335,9 @@ impl<'a> Lexer<'a> {
                 let next = self.b[i + 1..end].first().copied().unwrap_or(b' ');
                 let from = i;
                 match c {
-                    b'/' if slashes(self.lang) && next == b'/' => i = find(self.b, i, end, b"\n").unwrap_or(end),
+                    b'/' | b'#' if line_comment(self.lang, &self.b[i..end]) => i = comment_end(self.lang, self.b, i, end),
                     b'/' if slashes(self.lang) && next == b'*' => i = find(self.b, i + 2, end, b"*/").map_or(end, |e| e + 2),
                     b'/' if self.lang == Lang::Js && b"(,=:[!&|?{};\n".contains(&prev) => i = self.regex_end(i + 1, end).unwrap_or(i + 1),
-                    b'#' if matches!(self.lang, Lang::Python | Lang::Ruby) => i = find(self.b, i, end, b"\n").unwrap_or(end),
                     b'"' | b'\'' | b'`' => match self.string(i, i, end) {
                         Some((after, holes)) => {
                             ranges.extend(holes);
@@ -556,8 +572,7 @@ pub(super) fn texts(lang: Lang, text: &str) -> Vec<(Range<usize>, bool)> {
         }
         let (c, next) = (b[i], b.get(i + 1).copied().unwrap_or(b' '));
         match c {
-            b'/' if slashes(lang) && next == b'/' => i = find(b, i, len, b"\n").unwrap_or(len),
-            b'#' if !slashes(lang) => i = find(b, i, len, b"\n").unwrap_or(len),
+            b'/' | b'#' if line_comment(lang, &b[i..]) => i = comment_end(lang, b, i, len),
             b'/' if slashes(lang) && next == b'*' && !dead.contains_key(&(b'/', 0)) => {
                 let whole = nested.then(|| nested_end(b, i)).flatten();
                 // Java does not nest them; and what does not balance here is not
@@ -968,11 +983,7 @@ impl Comments {
         loop {
             code += line[code..].len() - line[code..].trim_start().len();
             let rest = &line[code..];
-            let hash = match lang {
-                Lang::Python | Lang::Ruby => rest.starts_with('#'),
-                Lang::Php => rest.starts_with('#') && !rest.starts_with("#["),
-                _ => false,
-            };
+            let hash = rest.starts_with('#') && line_comment(lang, rest.as_bytes());
             if rest.is_empty() || hash || is_label(lang, rest) {
                 return None;
             } else if slashes(lang) && rest.starts_with("/*") {
@@ -1008,7 +1019,7 @@ impl Comments {
                 return;
             }
             at += start + 2;
-            self.open = !in_quotes(lang, before);
+            self.open = !if lang == Lang::Php { in_text(lang, before) } else { in_quotes(lang, before) };
         }
     }
 }
@@ -1073,13 +1084,23 @@ pub(super) fn without_brackets(lang: Lang, text: &str) -> Option<String> {
 
 /// Reads `b` once and calls `turn` with each offset from which on the text is
 /// inside a quoted string (or, with `comments`, a comment), or no longer is.
-fn quoted(lang: Lang, b: &[u8], comments: bool, turn: &mut dyn FnMut(usize, bool)) {
+/// With `comments`, returns where the comment starts that ends with `b`, if it
+/// is not a block comment.
+fn quoted(lang: Lang, b: &[u8], comments: bool, turn: &mut dyn FnMut(usize, bool)) -> Option<usize> {
     // The open strings: quote, what opens interpolated code, and how many
     // braces are open in the code being read (0 in the text itself).
     let mut open: Vec<(u8, &[u8], usize)> = Vec::new();
     let mut i = 0;
     let mut was = false;
     while i < b.len() {
+        // Most bytes change nothing: on to the next one that can.
+        let skip = match open.last() {
+            None => b[i..].iter().position(|c| matches!(c, b'"' | b'\'' | b'`' | b'/' | b'#')),
+            Some((q, hole, 0)) => b[i..].iter().position(|c| *c == *q || *c == b'\\' || hole.first() == Some(c)),
+            Some(_) => Some(0),
+        };
+        let Some(skip) = skip else { break };
+        i += skip;
         let c = b[i];
         match open.last_mut() {
             Some((_, hole, n @ 0)) if !hole.is_empty() && b[i..].starts_with(hole) => {
@@ -1095,15 +1116,14 @@ fn quoted(lang: Lang, b: &[u8], comments: bool, turn: &mut dyn FnMut(usize, bool
             Some((_, _, 0)) => {}
             Some((_, _, n)) if c == b'{' => *n += 1,
             Some((_, _, n)) if c == b'}' => *n -= 1,
-            _ if comments && (b[i..].starts_with(b"//") && slashes(lang) || c == b'#' && !slashes(lang)) => {
+            _ if comments && line_comment(lang, &b[i..]) => {
                 turn(i + 1, true);
-                match find(b, i, b.len(), b"\n") {
-                    Some(end) => {
-                        turn(end, false);
-                        i = end;
-                    }
-                    None => return,
+                let end = comment_end(lang, b, i, b.len());
+                if end == b.len() {
+                    return Some(i);
                 }
+                turn(end, false);
+                i = end;
             }
             _ if comments && slashes(lang) && b[i..].starts_with(b"/*") => {
                 turn(i + 1, true);
@@ -1112,7 +1132,7 @@ fn quoted(lang: Lang, b: &[u8], comments: bool, turn: &mut dyn FnMut(usize, bool
                         turn(end + 2, false);
                         i = end + 1;
                     }
-                    None => return,
+                    None => return None,
                 }
             }
             // A lifetime or a label, not a character.
@@ -1141,6 +1161,7 @@ fn quoted(lang: Lang, b: &[u8], comments: bool, turn: &mut dyn FnMut(usize, bool
             was = now;
         }
     }
+    None
 }
 
 /// Whether the key size that ends just before `rest` can be replaced by what
@@ -1200,23 +1221,35 @@ fn joins(lang: Lang, before: &str, after: &str) -> bool {
 fn without_comment(lang: Lang, line: &str) -> &str {
     let mut line = line.trim_end();
     if open_comment(lang, line) || line.ends_with("*/") {
-        line = line.rfind("/*").map_or(line, |at| line[..at].trim_end());
+        line = last_block(line).map_or(line, |at| line[..at].trim_end());
     }
     line
 }
 
-/// Whether a block comment that `line` opens goes on after it.
-fn open_comment(lang: Lang, line: &str) -> bool {
-    slashes(lang) && line.rfind("/*").is_some_and(|at| !line[at + 2..].contains("*/") && !in_quotes(lang, &line[..at]))
+/// Where the last `/*` of `line` is. It is asked of every line, and most have no
+/// `*`: a search for one byte is much faster than one for the two.
+fn last_block(line: &str) -> Option<usize> {
+    let mut end = line.len();
+    loop {
+        let star = line[..end].rfind('*')?;
+        if line[..star].ends_with('/') {
+            return Some(star - 1);
+        }
+        end = star;
+    }
 }
 
-/// A line without a comment at its end, or the backslash that continues it.
+/// Whether a block comment that `line` opens goes on after it.
+fn open_comment(lang: Lang, line: &str) -> bool {
+    slashes(lang) && last_block(line).is_some_and(|at| !line[at + 2..].contains("*/") && !in_quotes(lang, &line[..at]))
+}
+
+/// A line without a comment at its end, or the backslash that continues it. An
+/// address in a comment before that (`/* https://x */`) starts none.
 fn without_tail(lang: Lang, line: &str) -> &str {
-    let mark = if slashes(lang) { "//" } else { "#" };
-    let mut line = line;
-    if line.contains(mark) {
-        let quotes = Quotes::new(lang, line);
-        if let Some((at, _)) = line.match_indices(mark).find(|(at, _)| !quotes.inside(*at)) {
+    let mut line = line.trim_end_matches(['\n', '\r']);
+    if line.contains("//") || line.contains('#') {
+        if let Some(at) = quoted(lang, line.as_bytes(), true, &mut |_, _| {}) {
             line = &line[..at];
         }
     }
@@ -1315,7 +1348,6 @@ impl Joined {
 pub(super) fn joined(lang: Lang, line: &str, raw: usize, rest: &str, arguments: bool, all: Option<usize>) -> Option<Joined> {
     let next = rest.split_inclusive('\n').next()?.trim();
     // Cheap for the many lines that are not wrapped.
-    let commented = open_comment(lang, line);
     let open = all.unwrap_or(0);
     let mut brackets = if arguments && (open > 0 || line.contains('(')) { open_brackets(lang, line, open).0 } else { 0 };
     if brackets == 0
@@ -1323,7 +1355,8 @@ pub(super) fn joined(lang: Lang, line: &str, raw: usize, rest: &str, arguments: 
             || !(b".?:-&/#(!".contains(&next.as_bytes()[0])
                 || line.trim_end().ends_with(['.', ':', '>', '\\'])
                 || line.contains("//")
-                || commented))
+                || (line.contains('#') && matches!(lang, Lang::Php | Lang::Ruby))
+                || open_comment(lang, line)))
     {
         return None;
     }
@@ -1423,6 +1456,35 @@ mod tests {
         // One that does close, with three quotes in it.
         let closed = "f(\"\"\"\"a\"\"\"b\"\"\"\", 0x400)";
         assert_eq!(normalise(Lang::CSharp, closed), closed.replace("0x400", " 1024"));
+    }
+
+    /// XA-2, XA-5: what starts a comment, wherever it is asked: `#` in PHP, and
+    /// not the `//` of an address in a comment.
+    #[test]
+    fn a_comment_at_the_end_of_a_line_is_known_in_every_language() {
+        for (lang, line, want) in [
+            (Lang::Php, "$s, # sig :(", "$s,"),
+            (Lang::Php, "$s, // sig :(", "$s,"),
+            (Lang::Php, "#[Attribute] f(", "#[Attribute] f("),
+            (Lang::Php, "f('#a', \"//b\") # c", "f('#a', \"//b\")"),
+            (Lang::Php, "<b style=color:#fff><?= md5($x) ?>", "<b style=color:#fff><?= md5($x) ?>"),
+            (Lang::Jvm, "/* https://x.y */", "/* https://x.y */"),
+            (Lang::C, "f(NULL, /* don't, see https://x.y */ // z", "f(NULL, /* don't, see https://x.y */"),
+            (Lang::C, "#include <a.h>", "#include <a.h>"),
+            (Lang::Js, "this.#key = f( // c", "this.#key = f("),
+            (Lang::Python, "f(a // b, # c", "f(a // b,"),
+            (Lang::Ruby, "f(\"#{x}\") # c", "f(\"#{x}\")"),
+        ] {
+            assert_eq!(without_tail(lang, line), want, "{lang:?}");
+            let shown = tight(lang, line);
+            assert_eq!(shown.text.contains(" c"), line.contains(" c"), "{line}");
+        }
+        let blanked = |text: &str| blank(text, &texts(Lang::Php, text), false).into_owned();
+        assert_eq!(blanked("a # b\nc").trim_end_matches('c').trim(), "a");
+        assert!(blanked("color:#fff <?= md5($x) ?>").contains("md5($x)"));
+        let started = std::time::Instant::now();
+        texts(Lang::Php, &"#<?".repeat(300_000));
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
     }
 
     /// U2b-1: a call in one piece, and where each part of it stands.

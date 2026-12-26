@@ -1003,6 +1003,7 @@ impl<R: Read> TarReader<R> {
                     Ok(_) => return Next::Stop("stopped: the archive ends inside an extended header".into()),
                     Err(e) => return Next::Stop(format!("stopped: {} at byte {}", read_error(&e), self.pos)),
                 }
+                self.pem |= has_pem(&data);
                 if matches!(kind, b'L' | b'K') {
                     // A C string: every reader ends it at the first NUL.
                     data.truncate(archive::before_nul(&data).0.len());
@@ -1014,7 +1015,6 @@ impl<R: Read> TarReader<R> {
                         names.long = Some(data);
                     }
                 } else {
-                    self.pem |= has_pem(&data);
                     let Some(records) = parse_pax(&data) else { return Next::Stop("stopped: a malformed PAX header".into()) };
                     // A size here moves every header after it, and readers
                     // differ on which entry it applies to.
@@ -3178,6 +3178,29 @@ pub(crate) mod tests {
             scan_bytes("v7.tar", &bytes, &mut s).unwrap();
             assert_eq!(s.not_analysed, 1, "{:?}", s.warnings);
             assert!(s.warnings[0].contains("a PEM header in the headers"), "{:?}", s.warnings);
+        }
+    }
+
+    /// RA-1: a long name ends at its first NUL, and what is behind it is in no
+    /// name and in no file.
+    #[test]
+    fn a_pem_header_behind_a_long_name_is_counted() {
+        for kind in [tar::EntryType::GNULongName, tar::EntryType::GNULongLink] {
+            for (behind, counted) in [(&KEY[..40], 1), (&b"nothing of interest"[..], 0)] {
+                let mut b = tar::Builder::new(Vec::new());
+                let data = [b"a.txt\0", behind].concat();
+                for (kind, path, data) in [(kind, "././@LongLink", &data[..]), (tar::EntryType::Regular, "a.txt", b"x")] {
+                    let mut h = tar::Header::new_gnu();
+                    h.set_entry_type(kind);
+                    h.set_path(path).unwrap();
+                    h.set_size(data.len() as u64);
+                    h.set_cksum();
+                    b.append(&h, data).unwrap();
+                }
+                let mut s = session(Limits::default());
+                scan_bytes("l.tar", &b.into_inner().unwrap(), &mut s).unwrap();
+                assert_eq!(s.not_analysed, counted, "{kind:?} {:?}", s.warnings);
+            }
         }
     }
 }

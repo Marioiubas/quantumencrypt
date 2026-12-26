@@ -813,9 +813,11 @@ pub fn scan_bytes_with(rel_path: &str, bytes: &[u8], now: OffsetDateTime, syntax
 /// warnings). `rel_path` is used for reporting only.
 ///
 /// A panic while the file is analysed (a fault in AegisQ) ends no more than
-/// this file: see [`guarded_file`].
+/// this file: see [`guarded_file`]. A member has what is left of its time
+/// ([`guarded_member`]).
 pub fn scan_bytes_in(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mut binary::Session) -> Vec<Finding> {
-    guarded_file(rel_path, stats, session, |stats, session| scan_bytes_xref(rel_path, bytes, stats, session, None)).unwrap_or_default()
+    guarded_for(time_left(), rel_path, stats, session, |stats, session| scan_bytes_xref(rel_path, bytes, stats, session, None))
+        .unwrap_or_default()
 }
 
 /// What a file that failed changes in the state of a scan, as it was before.
@@ -874,8 +876,12 @@ impl Before {
 /// the words "a fault in AegisQ".
 pub(crate) const FAULT: &str = "the analysis failed (a fault in AegisQ): what is in it is not reported, or not in full";
 
-/// The same when the time of the file was up ([`FILE_SECONDS`]).
+/// The same when the time of the file, or of the archive around it, was up
+/// ([`FILE_SECONDS`], [`binary::Budget::time_left`]).
 const TOO_LONG: &str = "the analysis took too long and was stopped: what is in it is not reported, or not in full";
+
+/// What is said once of an archive whose time was up before all was read.
+const ARCHIVE_TOO_LONG: &str = "the archive or image around it took too long: neither this member nor those after it were analysed";
 
 /// How long the rules may read one file, or one file in an archive. A file of
 /// the largest size takes a few seconds; only crafted ones come near this.
@@ -898,14 +904,44 @@ fn file_time() -> std::time::Duration {
 ///
 /// It cannot catch what ends the process: memory that runs out, a stack
 /// overflow, an abort in C code.
-pub(crate) fn guarded_file<T>(
+fn guarded_file<T>(
+    rel_path: &str,
+    stats: &mut ScanStats,
+    session: &mut binary::Session,
+    f: impl FnOnce(&mut ScanStats, &mut binary::Session) -> T,
+) -> Option<T> {
+    session.budget.end_artefact();
+    guarded_for(file_time(), rel_path, stats, session, f)
+}
+
+/// [`guarded_file`] for a member of an archive or image, which has no more
+/// time than is left for all members of the top-level artefact.
+pub(crate) fn guarded_member<T>(
+    label: &str,
+    stats: &mut ScanStats,
+    session: &mut binary::Session,
+    f: impl FnOnce(&mut ScanStats, &mut binary::Session) -> T,
+) -> Option<T> {
+    let left = session.budget.time_left();
+    if left.is_some_and(|left| left.is_zero()) && !THROUGH.with(std::cell::Cell::get) {
+        stats.skipped_unreadable += 1;
+        if session.budget.first_late() {
+            session.warn(label, ARCHIVE_TOO_LONG);
+        }
+        return None;
+    }
+    guarded_for(left.map_or(file_time(), |left| left.min(file_time())), label, stats, session, f)
+}
+
+fn guarded_for<T>(
+    time: std::time::Duration,
     rel_path: &str,
     stats: &mut ScanStats,
     session: &mut binary::Session,
     f: impl FnOnce(&mut ScanStats, &mut binary::Session) -> T,
 ) -> Option<T> {
     let before = Before::new(stats, session);
-    let result = guarded_quietly(|| f(stats, session));
+    let result = guarded_quietly_for(time, || f(stats, session));
     if let Err(why) = result {
         before.restore(stats, session);
         stats.skipped_unreadable += 1;
@@ -936,6 +972,16 @@ pub(crate) mod faults {
 
     thread_local! {
         static TIME: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
+        static ARTEFACT: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// Give the members of each archive this time together.
+    pub(crate) fn set_artefact_time(limit: Option<std::time::Duration>) {
+        ARTEFACT.set(limit);
+    }
+
+    pub(crate) fn artefact_time() -> Option<std::time::Duration> {
+        ARTEFACT.get()
     }
 
     /// Give each file this time, and let the fault be a loop without an end.
@@ -1776,12 +1822,23 @@ impl std::fmt::Display for Fault {
     }
 }
 
-/// The result of `f`, if it neither panicked nor took too long. A panic message can quote
+/// The time that a file has, or what is left of it for a step in the reading
+/// of one.
+fn time_left() -> std::time::Duration {
+    clock::left().map_or(file_time(), |left| left.min(file_time()))
+}
+
+/// [`guarded_quietly_for`] that time.
+fn guarded_quietly<T>(f: impl FnOnce() -> T) -> Result<T, Fault> {
+    guarded_quietly_for(time_left(), f)
+}
+
+/// The result of `f`, if it neither panicked nor took longer than `time`. A panic message can quote
 /// the text that was read (a string cut inside a character does), and the AI
 /// rules read keys and prompts, so the message is not printed either: the
 /// caller reports the failure in its own words. Panics anywhere else keep the
 /// hook the program had.
-fn guarded_quietly<T>(f: impl FnOnce() -> T) -> Result<T, Fault> {
+fn guarded_quietly_for<T>(time: std::time::Duration, f: impl FnOnce() -> T) -> Result<T, Fault> {
     if THROUGH.with(std::cell::Cell::get) {
         return Ok(f());
     }
@@ -1796,7 +1853,7 @@ fn guarded_quietly<T>(f: impl FnOnce() -> T) -> Result<T, Fault> {
     });
     // One guard can be inside another.
     let quiet = QUIET.with(|q| q.replace(true));
-    let result = clock::limited(file_time(), f).map_err(|why| if why.is::<clock::TimeUp>() { Fault::Time } else { Fault::Panic });
+    let result = clock::limited(time, f).map_err(|why| if why.is::<clock::TimeUp>() { Fault::Time } else { Fault::Panic });
     QUIET.with(|q| q.set(quiet));
     result
 }
@@ -1804,6 +1861,48 @@ fn guarded_quietly<T>(f: impl FnOnce() -> T) -> Result<T, Fault> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `f` can finish within `limit`. What counts is the time that this thread
+    /// computes, where the system says it (Linux), so that other work on the
+    /// machine does not count as that of `f`. That work can still slow it down,
+    /// never speed it up: a run that takes longer is repeated, twice at most.
+    pub(crate) fn finishes_within(limit: std::time::Duration, what: &str, f: impl Fn()) {
+        let computed = || {
+            let stat = std::fs::read_to_string("/proc/thread-self/schedstat").ok()?;
+            stat.split(' ').next()?.parse().ok().map(std::time::Duration::from_nanos)
+        };
+        let mut took = Vec::new();
+        while took.len() < 3 {
+            let (started, before) = (std::time::Instant::now(), computed());
+            f();
+            let wall = started.elapsed();
+            took.push(before.zip(computed()).map_or(wall, |(before, after)| after.saturating_sub(before)));
+            if took.last() < Some(&limit) {
+                return;
+            }
+        }
+        panic!("{what}: {took:?}");
+    }
+
+    /// The control: what computes for longer fails, and what only waits does not
+    /// on Linux.
+    #[test]
+    fn a_run_that_takes_too_long_is_seen() {
+        let ms = std::time::Duration::from_millis;
+        let busy = |time| {
+            move || {
+                let started = std::time::Instant::now();
+                while started.elapsed() < time {
+                    std::hint::black_box(started);
+                }
+            }
+        };
+        finishes_within(ms(2000), "short", busy(ms(20)));
+        assert!(std::panic::catch_unwind(|| finishes_within(ms(20), "long", busy(ms(300)))).is_err());
+        if cfg!(target_os = "linux") {
+            finishes_within(ms(50), "waits", || std::thread::sleep(ms(200)));
+        }
+    }
 
     /// U5-F1: a fault in the AI rules costs one file, and is counted.
     #[test]
@@ -1891,6 +1990,39 @@ mod tests {
             assert_eq!(failures, 1);
         }
         faults::set_time(None);
+    }
+
+    /// Many members that each stay below the time of a file do not hold the
+    /// scan: when the time of the archive is up, the rest is counted, and the
+    /// file after it is read as ever.
+    #[test]
+    fn the_members_of_an_archive_share_its_time() {
+        let zip_of = |files: &[(&str, &[u8])]| {
+            crate::binary::archive::tests::zip_of(&files.iter().map(|(n, b)| (*n, *b, false)).collect::<Vec<_>>())
+        };
+        let py = b"import hashlib\nhashlib.md5(x)\n";
+        let inner = zip_of(&[("o.py", py), ("slow.py", py), ("p.py", py)]);
+        let dir = tempfile::tempdir().unwrap();
+        for (name, bytes) in [
+            ("a.zip", zip_of(&[("m.py", py), ("in.zip", &inner), ("n.py", py)])),
+            ("b.py", py.to_vec()),
+            ("c.zip", zip_of(&[("q.py", py)])),
+        ] {
+            std::fs::write(dir.path().join(name), bytes).unwrap();
+        }
+        faults::set_time(Some(std::time::Duration::from_secs(600)));
+        faults::set_artefact_time(Some(std::time::Duration::from_secs(3)));
+        faults::set("source", "slow.py");
+        let r = scan(dir.path(), &ScanOptions::default()).unwrap();
+        faults::set("nowhere", "");
+        faults::set_artefact_time(None);
+        faults::set_time(None);
+        let found: Vec<&str> = r.findings.iter().map(|f| f.location.path.as_str()).collect();
+        assert_eq!(found, ["a.zip!m.py", "a.zip!in.zip!o.py", "b.py", "c.zip!q.py"]);
+        // `slow.py` was stopped, `p.py` and `n.py` were not begun.
+        assert_eq!(r.warnings, [format!("a.zip!in.zip!slow.py: {TOO_LONG}"), format!("a.zip!in.zip!p.py: {ARCHIVE_TOO_LONG}")]);
+        assert_eq!(r.stats.skipped_unreadable, 3);
+        assert!(r.stats.coverage_gaps().iter().any(|g| g.class == GapClass::Failure));
     }
 
     #[test]

@@ -19,6 +19,15 @@ fn seen(path: &str, src: &str, syntax: bool) -> Vec<String> {
     out.into_iter().map(|(l, n)| format!("{l} {n}")).collect()
 }
 
+/// [`seen`], whether the file was read with syntax analysis or not.
+fn seen_any(path: &str, src: &str, syntax: bool) -> Vec<String> {
+    if path.ends_with(".scala") {
+        seen(path, src, false)
+    } else {
+        seen(path, src, syntax)
+    }
+}
+
 /// What syntax analysis finds; the `ast` feature may be off.
 #[track_caller]
 fn analysed(path: &str, src: &str, want: &[&str]) {
@@ -77,6 +86,31 @@ fn f3_a_call_wrapped_at_the_dot_is_found() {
     both("a.py", "h = (hashes\n  .SHA1)\n", &["1 SHA-1"]);
     // In a comment or string it stays text.
     analysed("a.js", "/* crypto.subtle\n  .digest('SHA-1', data) */\n", &[]);
+}
+
+/// XA-2, XA-5, XA-1: a comment inside a wrapped call, of either kind and
+/// whatever is in it, and the line ends of Windows.
+#[test]
+fn a_comment_inside_a_wrapped_call_hides_nothing() {
+    let cases = [
+        ("a.php", "<?php\nopenssl_sign(\n  $d, # data\n  $s, # sig :(\n  $k,\n  OPENSSL_ALGO_MD5);\n", "2 MD5"),
+        ("a.php", "<?php\n$e = openssl_encrypt(\n  $data,\n  # the cipher's name\n  'des-ecb',\n  $key\n);\n", "2 DES"),
+        ("a.php", "<?php\n$h = hash(\n  # legacy\n  \"md5\",\n  $x);\n", "2 MD5"),
+        ("a.php", "<?php\n$h = hash( # it's old\n  \"md5\", $x);\n", "2 MD5"),
+        ("a.php", "<b style=color:#fff><?= md5($x) ?></b>\n", "1 MD5"),
+        ("A.scala", "val s = Signature.getInstance(\n  /* https://x.y */\n  \"SHA1withRSA\")\n", "1 RSA"),
+        ("a.c", "md = EVP_MD_fetch(NULL, /* don't, see https://x.y/z */\n  \"MD5\", NULL);\n", "1 MD5"),
+        ("a.py", "from hashlib import sha256, \\\n    md5\nx = md5(y).hexdigest()\n", "3 MD5"),
+        ("a.py", "import os, \\\n    hashlib as h\nx = h.md5(y).hexdigest()\n", "3 MD5"),
+    ];
+    for (path, src, want) in cases {
+        for src in [src.to_string(), src.replace('\n', "\r\n")] {
+            for syntax in [false, true] {
+                let seen = seen_any(path, &src, syntax);
+                assert!(seen.iter().any(|s| s.starts_with(want)) && !seen.iter().any(|s| s.contains('?')), "{path} {src:?}: {seen:?}");
+            }
+        }
+    }
 }
 
 #[test]

@@ -50,6 +50,11 @@ pub fn extend(time: Duration) {
     END.set(END.get().and_then(|end| end.checked_add(time)));
 }
 
+/// How much time the file that is read has left. `None`: no clock runs.
+pub fn left() -> Option<Duration> {
+    END.get().map(|end| end.saturating_duration_since(Instant::now()))
+}
+
 /// A step in the reading of a file. Unwinds to [`limited`] when the time is
 /// up, without a panic message; does nothing where no clock runs. Cheap enough
 /// for each line, name or entry; not for each byte.
@@ -115,6 +120,13 @@ mod tests {
         assert!(done.is_ok());
         extend(LONG);
         assert!(END.get().is_none());
+    }
+
+    #[test]
+    fn what_is_left_is_known_while_a_clock_runs() {
+        assert_eq!(left(), None);
+        let (start, end) = limited(LONG, || (left().unwrap(), limited(Duration::ZERO, || left().unwrap()).unwrap())).unwrap();
+        assert!(start <= LONG && start > LONG / 2 && end.is_zero());
     }
 
     #[test]

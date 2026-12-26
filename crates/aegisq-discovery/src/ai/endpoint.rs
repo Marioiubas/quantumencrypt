@@ -52,7 +52,8 @@ pub const MODEL_NOTE: &str = "model identifiers are heuristic; excluded from def
 /// most 16), a host of DNS labels (`[a-z0-9-]`, 1 to 63 bytes each, at most
 /// 253 in all, one trailing dot dropped) or a bracketed IPv6 literal, and a
 /// port from 1 to 65535. Percent-encoded or non-ASCII hosts are refused, and
-/// so is a host that holds an API key or token by its form: the host is all
+/// so is a `\` before the path (`https://a\@b/`: browsers and Node connect to
+/// `a`, Python to `b`), and a host that holds an API key or token by its form: the host is all
 /// of a URL that is reported (U5-F4).
 pub fn normalise(url: &str) -> Option<AiEndpoint> {
     if url.len() > MAX_URL {
@@ -66,7 +67,10 @@ pub fn normalise(url: &str) -> Option<AiEndpoint> {
     if !valid_scheme {
         return None;
     }
-    let authority = &rest[..rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len())];
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    if authority.contains('\\') {
+        return None;
+    }
     // Userinfo ends at the last `@` of the authority.
     let hostport = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
     let (host, port) = split_host_port(hostport)?;
@@ -637,6 +641,11 @@ mod tests {
         assert_eq!(normalise("http://[::1]:11434/api"), ep("http", "[::1]", Some(11434)));
         assert_eq!(normalise("wss://h.example:443?q"), ep("wss", "h.example", Some(443)));
         assert_eq!(normalise("https://h.example:/x"), ep("https", "h.example", None));
+        // Clients do not agree on the host (XS-2); behind it there is no doubt.
+        for doubt in [r"https://a.example\@b.example/", r"https://a.example\/x", r"https:\\a.example/", r"https://\a.example"] {
+            assert_eq!(normalise(doubt), None, "{doubt}");
+        }
+        assert_eq!(normalise(r"https://a.example/x\@b.example"), ep("https", "a.example", None));
         for bad in [
             "api.openai.com",
             "://api.openai.com",

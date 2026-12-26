@@ -28,9 +28,15 @@
 //!   time: a report must not depend on how fast the machine is;
 //! - the tables of an executable may lead to one long name a million times, so
 //!   the names read from those of one top-level artefact have a budget as well
-//!   ([`Budget::charge_name`]).
+//!   ([`Budget::charge_name`]);
+//! - each member has the time of a file, and a thousand small ones that take a
+//!   tenth of a second each stay below it, so all members of one top-level
+//!   artefact share a time in proportion to its size ([`Budget::time_left`]).
+//!   Those that are left when it is up are counted. It is far more than an
+//!   ordinary archive takes, since only here a report depends on the machine.
 
 use std::fmt;
+use std::time::{Duration, Instant};
 
 const MIB: u64 = 1024 * 1024;
 
@@ -109,6 +115,12 @@ const NAME_RATIO: u64 = 64;
 /// it: 200,000 short names are within [`NAME_FLOOR`].
 const NAME_COST: u64 = 64;
 
+/// The members of an artefact may be read for this long whatever its size, and
+/// this much longer for each MiB of its own. Of 339 published crates the one
+/// that took most for its size took 7 percent of that, 2.7 s for 1 MB.
+const TIME_FLOOR: Duration = Duration::from_secs(10);
+const TIME_PER_MIB: Duration = Duration::from_secs(30);
+
 /// Which cap an artefact reached. Its `Display` text is the warning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LimitExceeded {
@@ -165,11 +177,15 @@ pub struct Budget {
     text: u64,
     /// The names read from its executables.
     names: u64,
+    /// When it was started, while its members are read.
+    began: Option<Instant>,
+    /// It has been said that its time was up.
+    late: bool,
 }
 
 impl Budget {
     pub fn new(limits: Limits) -> Self {
-        Budget { limits, decompressed: 0, entries: 0, size: None, started_at: 0, text: 0, names: 0 }
+        Budget { limits, decompressed: 0, entries: 0, size: None, started_at: 0, text: 0, names: 0, began: None, late: false }
     }
 
     pub fn limits(&self) -> &Limits {
@@ -188,6 +204,7 @@ impl Budget {
         self.size = None;
         self.text = 0;
         self.names = 0;
+        self.end_artefact();
     }
 
     /// [`Self::start_artefact`] for one of `size` bytes, which bounds what may
@@ -198,6 +215,27 @@ impl Budget {
         self.started_at = self.decompressed;
         self.text = 0;
         self.names = 0;
+        (self.began, self.late) = (Some(Instant::now()), false);
+    }
+
+    /// What is read next is no member of the artefact.
+    pub fn end_artefact(&mut self) {
+        (self.began, self.late) = (None, false);
+    }
+
+    /// How long the members of the artefact may still be read. `None`: no
+    /// artefact is read.
+    pub fn time_left(&self) -> Option<Duration> {
+        let (began, size) = (self.began?, self.size?);
+        let all = TIME_FLOOR + TIME_PER_MIB.mul_f64(size as f64 / MIB as f64);
+        #[cfg(test)]
+        let all = crate::faults::artefact_time().unwrap_or(all);
+        Some(all.saturating_sub(began.elapsed()))
+    }
+
+    /// Whether a member is the first that is left because the time was up.
+    pub fn first_late(&mut self) -> bool {
+        !std::mem::replace(&mut self.late, true)
     }
 
     /// The artefact is this much larger: one more file of an image layout.
@@ -313,6 +351,26 @@ impl Budget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_members_of_an_artefact_share_a_time_in_proportion_to_its_size() {
+        let mut b = Budget::new(Limits::default());
+        assert_eq!(b.time_left(), None);
+        for (size, seconds) in [(0, 10), (MIB, 40), (64 * MIB, 1930)] {
+            b.start_artefact_of(size);
+            let left = b.time_left().unwrap().as_secs_f64();
+            assert!(left <= seconds as f64 && left > seconds as f64 - 5.0, "{size}: {left}");
+        }
+        // An image grows with each file of its layout.
+        b.start_artefact_of(0);
+        b.grow_artefact(MIB);
+        assert!(b.time_left().unwrap() > Duration::from_secs(30));
+        assert!(b.first_late() && !b.first_late());
+        b.end_artefact();
+        assert_eq!(b.time_left(), None);
+        b.start_artefact_of(0);
+        assert!(b.first_late());
+    }
 
     #[test]
     fn defaults_are_the_planned_caps() {

@@ -406,8 +406,11 @@ struct RawSummary {
 
 #[derive(Deserialize)]
 struct RawTotal {
+    /// The findings that count: the suppressed ones are beside them.
     #[serde(default)]
     total: Option<u64>,
+    #[serde(default)]
+    suppressed: u64,
 }
 
 #[derive(Deserialize)]
@@ -475,7 +478,7 @@ impl Claims {
             serde_json::from_slice::<RawAssumptions>(bytes).ok().map(|a| a.assumptions.scopes.into_iter().map(|s| s.name).collect());
         match serde_json::from_slice::<RawSummary>(bytes) {
             Ok(s) => {
-                let total = s.summary.and_then(|s| s.total);
+                let total = s.summary.and_then(|s| s.total.map(|n| n.saturating_add(s.suppressed)));
                 if total.is_none() {
                     // Every report of AegisQ has one, so it was taken out, and
                     // findings may have been as well (U9A-6).
@@ -493,7 +496,7 @@ impl Claims {
     }
 
     /// A summary that counts another number of findings than the report
-    /// holds: it was changed after the scan (V8-6). A CBOM of AegisQ gives
+    /// holds, the suppressed ones included: it was changed after the scan (V8-6). A CBOM of AegisQ gives
     /// every finding an occurrence, so there a component without one, which
     /// is a finding as well, was added too.
     fn counted(&mut self, total: Option<u64>, findings: usize) {
@@ -516,9 +519,15 @@ impl Claims {
             properties.iter().filter(|p| p.name == name).map(|p| p.value.clone().unwrap_or_default()).collect()
         };
         self.origin = origin(values("aegisq:policy.origin").into_iter().next());
-        match values("aegisq:summary.findings").first().map(|v| v.parse::<u64>()) {
-            Some(Err(_)) => self.contradictions.push("the CBOM's count of its findings is not a number".into()),
-            n => self.counted(n.and_then(Result::ok), findings),
+        let count = |name: &str| values(name).first().map(|v| v.parse::<u64>());
+        match (count("aegisq:summary.findings"), count("aegisq:summary.suppressed")) {
+            (Some(Err(_)), _) | (_, Some(Err(_))) => {
+                self.contradictions.push("the CBOM's count of its findings is not a number".into());
+            }
+            (n, suppressed) => {
+                let suppressed = suppressed.and_then(Result::ok).unwrap_or_default();
+                self.counted(n.and_then(Result::ok).map(|n| n.saturating_add(suppressed)), findings);
+            }
         }
         let mut todo: Vec<&RawComponent> = bom.components.iter().chain(&described).collect();
         let mut refs = std::collections::HashSet::new();

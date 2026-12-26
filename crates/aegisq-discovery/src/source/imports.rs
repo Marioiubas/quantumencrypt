@@ -50,8 +50,11 @@
 //! class in the declaration, as a renaming import names it elsewhere.
 //!
 //! **Not resolved** (each a documented limit, not a silent guess):
-//! - a name that Python reads as another one ([`has_other_form`]): the file
-//!   counts as not fully analysed;
+//! - a name that Python reads as another one ([`has_other_form`]), or one outside
+//!   ASCII in a file with a letter that has two spellings ([`has_two_forms`]):
+//!   the file counts as not fully analysed, and the name is followed as it is
+//!   written. A letter of another form in a use alone
+//!   (`hashlib.\u{ff4d}d5` after `import hashlib`) is read as another name;
 //! - names imported from a relative module with no name of its own
 //!   (`from . import x`), wildcard imports and `self`/`super`/`crate`
 //!   qualifiers;
@@ -291,6 +294,18 @@ fn has_other_form(s: &str) -> bool {
     s.chars().any(other)
 }
 
+/// Whether `text` has a character for which Unicode has another spelling: Python
+/// takes `é` and `e` with an accent after it for one letter. Every mark counts,
+/// and every block with letters that stand for others.
+fn has_two_forms(text: &str) -> bool {
+    static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{M}").expect("compiles"));
+    let other = |c: char| {
+        matches!(u32::from(c), 0x374 | 0x37e | 0x387 | 0x1100..=0x11ff | 0x1f00..=0x1fff | 0x3130..=0x318f | 0x3200..=0x33ff
+            | 0xa960..=0xa97f | 0xd7b0..=0xd7ff | 0xf900..=0xfdff | 0xfe70..=0xfefe | 0x2f800..=0x2fa1f)
+    };
+    has_other_form(text) || text.chars().any(other) || MARK.is_match(text)
+}
+
 /// Byte offsets of the line breaks of a file, to find the line of an
 /// offset by binary search (one pass over the file, however many imports).
 struct Lines(Vec<usize>);
@@ -334,6 +349,7 @@ impl<'a> Reader<'a> {
                 [b' ' | b'\t' | b'\r', ..] => 1,
                 [b'\n', ..] if lines => 1,
                 [b'\\', b'\n', ..] if self.lang == Lang::Python => 2,
+                [b'\\', b'\r', b'\n', ..] if self.lang == Lang::Python => 3,
                 [b'#', ..] if self.lang == Lang::Python && lines => line(),
                 [b'/', b'/', ..] if self.lang == Lang::Go && lines => line(),
                 _ => return,
@@ -500,6 +516,9 @@ impl Imports {
             }
         }
         t.statement_lines.values_mut().for_each(apart);
+        if lang == Lang::Python && t.names.keys().chain(t.aliases.keys()).any(|n| !n.is_ascii()) && has_two_forms(text) {
+            t.ran_out.set(true);
+        }
         t
     }
 
@@ -930,6 +949,9 @@ impl Imports {
     /// it stands. Most lines have none and need not be read further. The text
     /// that is read there has no other words: [`lexical::tight`] joins no two.
     fn may_name(&self, line: &str) -> bool {
+        if self.is_empty() {
+            return self.lang == Lang::CSharp && line.contains("new");
+        }
         let mut i = 0;
         while i < line.len() {
             let start = name_start(line, i);
@@ -1242,7 +1264,8 @@ mod tests {
     }
 
     /// U2A-3: a name with letters outside ASCII is followed as any other. It
-    /// does not make the scan incomplete, and hides nothing.
+    /// does not make the scan incomplete, and hides nothing. In Python a letter
+    /// with two spellings does: a use in the other one is not seen (SA-2).
     #[test]
     fn a_name_with_letters_outside_ascii_is_followed() {
         for n in ["pr\u{fc}fung", "gr\u{f6}\u{df}e", "\u{e9}", "\u{6697}\u{53f7}", "pru\u{308}fung", "\u{939}\u{93f}\u{902}", "a\u{661}"] {
@@ -1258,12 +1281,13 @@ mod tests {
                 (Lang::Rust, format!("use openssl::rsa::Rsa as {n};\nlet r = {n}::generate(1024);\n")),
             ] {
                 let scanned = crate::source::scan_source_full(lang, "x", &src, None);
-                assert!(!scanned.incomplete && scanned.findings.len() == 1, "{lang:?} {n}: {scanned:?}");
+                let two = lang == Lang::Python && has_two_forms(&src);
+                assert!(scanned.incomplete == two && scanned.findings.len() == 1, "{lang:?} {n}: {scanned:?}");
                 // The name as the end of another one is not the import.
                 let other = src.replace(&format!("\n{n}"), &format!("\n\u{fc}{n}")).replace(&format!("= {n}"), &format!("= \u{fc}{n}"));
                 let scanned = crate::source::scan_source_full(lang, "x", &other, None);
                 let resolved = |f: &Finding| f.notes.iter().any(|n| n.starts_with("resolved imported name"));
-                assert!(!scanned.incomplete && !scanned.findings.iter().any(resolved), "{lang:?} {n}: {scanned:?}");
+                assert!(scanned.incomplete == two && !scanned.findings.iter().any(resolved), "{lang:?} {n}: {scanned:?}");
             }
             for (lang, src) in [
                 (Lang::Python, format!("from messung import {n}\nimport {n}\nfrom {n} import a\n")),
@@ -1271,13 +1295,33 @@ mod tests {
                 (Lang::Go, format!("import p \"firma/{n}\"\n")),
                 (Lang::Rust, format!("use firma::{n};\nuse {n}::a;\n")),
             ] {
-                assert!(!crate::source::scan_source_full(lang, "x", &src, None).incomplete, "{lang:?} {n}");
+                let two = lang == Lang::Python && has_two_forms(&src);
+                assert_eq!(crate::source::scan_source_full(lang, "x", &src, None).incomplete, two, "{lang:?} {n}");
             }
         }
         // Python takes this for `md5`, which is not followed, and the last one is
         // not a letter.
         for n in ["\u{ff4d}d5", "m\u{1d41d}5", "a\u{2764}b"] {
             assert!(read(Lang::Python, &format!("from hashlib import {n}\n")).ran_out(), "{n:?}");
+        }
+        // SA-2: one name in two spellings, either way round.
+        let spellings = [("caf\u{e9}", "cafe\u{301}"), ("\u{d55c}", "\u{1112}\u{1161}\u{11ab}"), ("\u{f900}", "\u{8c48}")];
+        for (a, b) in spellings.into_iter().flat_map(|(a, b)| [(a, b), (b, a)]) {
+            for head in ["from hashlib import md5 as", "import hashlib as"] {
+                assert!(read(Lang::Python, &format!("{head} {a}\n{b}(x)\n")).ran_out(), "{head} {a:?}");
+            }
+        }
+        assert!(!read(Lang::Python, "from hashlib import md5 as m\nm(x) # cafe\u{301}\n").ran_out());
+    }
+
+    /// XA-1: the backslash that continues a line, before either line end.
+    #[test]
+    fn a_continued_import_is_read_with_either_line_end() {
+        for src in ["from hashlib import sha256, \\\n    md5\nx = md5(y)\n", "import os, \\\n    hashlib as h\nx = h.md5(y)\n"] {
+            for src in [src.to_string(), src.replace('\n', "\r\n")] {
+                let found = crate::source::scan_source_full(Lang::Python, "x", &src, None).findings;
+                assert_eq!(found.len(), 1, "{src:?}: {found:?}");
+            }
         }
     }
 

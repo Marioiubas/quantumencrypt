@@ -83,11 +83,11 @@ impl ArtefactKind {
     }
 }
 
-/// How many leading bytes [`sniff`] looks at.
+/// How many leading bytes [`sniff`] looks at, but for the header of a PE file:
+/// that is looked for where the file says.
 pub const SNIFF_BYTES: usize = 4096;
 
-/// Recognise an artefact from its leading bytes (at most [`SNIFF_BYTES`] are
-/// read). Text rarely matches: the zip, ELF and gzip magics start with a byte
+/// Recognise an artefact from its leading bytes ([`SNIFF_BYTES`]). Text rarely matches: the zip, ELF and gzip magics start with a byte
 /// that is not printable text, a PE needs its header structure, and a tar
 /// needs `ustar` at offset 257 or the checksum of a header. A module still checks its format before it
 /// handles the bytes, and answers `None` otherwise.
@@ -104,7 +104,7 @@ pub fn sniff(bytes: &[u8]) -> Option<ArtefactKind> {
     }
     if head.starts_with(b"MZ") && head.len() >= 0x40 {
         let lfanew = u32::from_le_bytes([head[0x3c], head[0x3d], head[0x3e], head[0x3f]]) as usize;
-        if lfanew >= 0x40 && head.get(lfanew..lfanew.saturating_add(4)) == Some(b"PE\0\0".as_slice()) {
+        if lfanew >= 0x40 && bytes.get(lfanew..lfanew.saturating_add(4)) == Some(b"PE\0\0".as_slice()) {
             return Some(ArtefactKind::Pe);
         }
     }
@@ -444,6 +444,15 @@ pub(crate) mod tests {
         assert_eq!(sniff(b"PK\x03\x04\x14\0\0\0"), Some(ArtefactKind::Zip));
         assert_eq!(sniff(b"\x7fELF\x02\x01\x01\0"), Some(ArtefactKind::Elf));
         assert_eq!(sniff(&pe_header()), Some(ArtefactKind::Pe));
+        // XR-2: the header is where the file says, however far that is.
+        for at in [0x1000 - 2, 0x1000, 0x9000] {
+            let mut far = pe_header();
+            far.resize(at, 0);
+            far[0x3c..0x40].copy_from_slice(&u32::try_from(at).unwrap().to_le_bytes());
+            assert_eq!(sniff(&far), None);
+            far.extend_from_slice(b"PE\0\0");
+            assert_eq!(sniff(&far), Some(ArtefactKind::Pe), "{at:#x}");
+        }
         assert_eq!(sniff(&tar_header()), Some(ArtefactKind::Tar));
         assert_eq!(sniff(&[0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0]), Some(ArtefactKind::Gzip));
     }

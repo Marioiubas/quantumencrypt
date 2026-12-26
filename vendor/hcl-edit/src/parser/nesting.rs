@@ -3,6 +3,8 @@
 
 use super::prelude::*;
 
+use crate::expr::{Expression, ObjectKey};
+
 use winnow::combinator::{cut_err, fail};
 
 /// The maximum nesting depth of expressions, templates and blocks.
@@ -131,8 +133,8 @@ pub(super) fn add_operator_depth(input: &mut Input, operators: usize) {
     input.state.operator_depth += operators;
 }
 
-/// AegisQ patch: charges the comparison of an object key of `key_len` bytes with the `keys` before
-/// it, once to look for a duplicate and once to insert it.
+/// AegisQ patch: charges the comparison of an object `key` of `key_len` bytes with the `keys`
+/// before it, once to look for a duplicate and once to insert it.
 ///
 /// # Errors
 ///
@@ -140,11 +142,17 @@ pub(super) fn add_operator_depth(input: &mut Input, operators: usize) {
 pub(super) fn check_object_key<'i>(
     input: &mut Input<'i>,
     keys: usize,
+    key: &ObjectKey,
     key_len: usize,
     key_start: &<Input<'i> as Stream>::Checkpoint,
 ) -> ModalResult<()> {
-    // Long keys take longer to compare when they are alike.
-    let work = keys.saturating_mul(2).saturating_mul(1 + key_len / 32);
+    // Long keys take longer to compare when they are alike: a name or a text as one piece, any other
+    // expression node by node.
+    let bytes_per_step = match key {
+        ObjectKey::Ident(_) | ObjectKey::Expression(Expression::String(_)) => 32,
+        ObjectKey::Expression(_) => 4,
+    };
+    let work = keys.saturating_mul(2).saturating_mul(1 + key_len / bytes_per_step);
     input.state.key_comparisons = input.state.key_comparisons.saturating_add(work);
 
     if input.state.key_comparisons > MAX_KEY_COMPARISONS {

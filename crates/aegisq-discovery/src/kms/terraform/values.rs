@@ -176,6 +176,7 @@ impl<'a> Work<'a> {
     /// Pay for `cost` bytes, values or members, before they are read. When
     /// that is more than is left, nothing is left for anything else either.
     fn pay(&self, cost: usize) -> bool {
+        aegisq_core::clock::tick();
         let left = self.left.get().checked_sub(cost.max(1));
         self.left.set(left.unwrap_or(0));
         if left.is_none() {
@@ -204,7 +205,8 @@ impl<'a> Work<'a> {
 
     /// The members of `object` with one of the names in `wanted`, in file
     /// order. The index is made once for each object, so it costs no more
-    /// than reading the file did.
+    /// than reading the file did; those of one name can be many, and are paid
+    /// for each time. None, when there is not enough left.
     fn named(&self, object: Node<'a>, wanted: &[&str]) -> Vec<Node<'a>> {
         if wanted.is_empty() {
             return Vec::new();
@@ -221,7 +223,11 @@ impl<'a> Work<'a> {
         let mut found: Vec<(u32, Node)> = Vec::new();
         for name in wanted {
             let first = index.partition_point(|(k, _, _)| k < name);
-            found.extend(index[first..].iter().take_while(|(k, _, _)| k == name).map(|(_, i, v)| (*i, *v)));
+            let same = &index[first..index.partition_point(|(k, _, _)| k <= name)];
+            if !self.pay(same.len()) {
+                return Vec::new();
+            }
+            found.extend(same.iter().map(|(_, i, v)| (*i, *v)));
         }
         found.sort_by_key(|(i, _)| *i);
         found.into_iter().map(|(_, v)| v).collect()
@@ -749,8 +755,12 @@ impl<'a> Names<'a> {
     /// The values of `nodes`, which stand at `place` and which a name leads
     /// to. They are looked for once. `names`: as in [`Asked`].
     fn kept(&self, place: Place, nodes: &[Node<'a>], wanted: &[&'a str], names: bool, depth: usize, found: &mut Found) {
+        // A name can have many definitions, and can be asked for as often.
+        if found.full() || !self.work.pay(nodes.len()) {
+            return;
+        }
         let wanted = if nodes.iter().all(|n| n.text()) { &[] } else { wanted };
-        if found.full() || !self.work.pay(1 + wanted.iter().map(|w| w.len()).sum::<usize>()) {
+        if !self.work.pay(1 + wanted.iter().map(|w| w.len()).sum::<usize>()) {
             return;
         }
         // The order makes no difference, so it makes no second question.

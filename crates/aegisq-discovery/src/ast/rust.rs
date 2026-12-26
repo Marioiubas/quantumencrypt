@@ -641,7 +641,7 @@ mod tests {
 
     /// The 2 MB adversarial inputs of the T5b threat-model row: deep nesting,
     /// random bytes, unclosed brackets, nested block comments and a raw
-    /// string with many hashes. Each finishes in under 2 s; when the parse
+    /// string with many hashes. Each computes for under 2 s; when the parse
     /// budget runs out, the file falls back to line rules and is counted.
     #[test]
     fn adversarial_two_megabyte_inputs_finish_in_time() {
@@ -672,12 +672,11 @@ mod tests {
             ("raw-string hashes", raw.as_bytes()),
         ] {
             assert!(bytes.len() <= limit && bytes.len() > limit / 2, "{what}: {} bytes", bytes.len());
-            let mut stats = crate::ScanStats::default();
-            let started = std::time::Instant::now();
-            let _ = crate::scan_bytes_with("a.rs", bytes, time::OffsetDateTime::UNIX_EPOCH, true, &mut stats);
-            let took = started.elapsed();
-            assert!(took < std::time::Duration::from_secs(2), "{what}: {took:?}");
-            assert_eq!(stats.syntax_analysed + stats.syntax_fallbacks, 1, "{what}");
+            crate::tests::finishes_within(std::time::Duration::from_secs(2), what, || {
+                let mut stats = crate::ScanStats::default();
+                let _ = crate::scan_bytes_with("a.rs", bytes, time::OffsetDateTime::UNIX_EPOCH, true, &mut stats);
+                assert_eq!(stats.syntax_analysed + stats.syntax_fallbacks, 1, "{what}");
+            });
         }
     }
 }

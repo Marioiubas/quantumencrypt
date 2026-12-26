@@ -737,6 +737,7 @@ const EPHEMERAL: &str = "ephemeral";
 fn declared_in<'a>(body: &'a Body, names: &Names<'a>, text: &str, read: Read, out: &mut Source) {
     let mut lines = Lines::new(text);
     for block in body.blocks().filter(|b| declares(b.ident.as_str())) {
+        aegisq_core::clock::tick();
         let [rtype, name] = block.labels.as_slice() else { continue };
         let Some((rtype, allowed)) = allowed_attrs(label(rtype)) else {
             out.other_types += usize::from(other_spec(&block.body));
@@ -946,6 +947,7 @@ impl<'de> Visitor<'de> for Seed {
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Json, A::Error> {
         let mut out = Vec::new();
         while let Some(v) = seq.next_element_seed(self)? {
+            aegisq_core::clock::tick();
             out.push(v);
         }
         Ok(Json::List(out))
@@ -953,6 +955,7 @@ impl<'de> Visitor<'de> for Seed {
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Json, A::Error> {
         let mut out = Vec::new();
         while let Some(name) = map.next_key::<String>()? {
+            aegisq_core::clock::tick();
             if self.allowed_only && !allowed_name(&name) {
                 map.next_value::<IgnoredAny>()?;
             } else {
@@ -980,13 +983,19 @@ fn allowed_name(name: &str) -> bool {
 
 impl Json {
     /// The objects here: Terraform's JSON syntax takes a list of objects
-    /// wherever it takes one.
+    /// wherever it takes one, and reads a list in a list as one list. The
+    /// parser of the JSON caps how deep lists nest.
     fn objects(&self) -> Vec<&Vec<(String, Json)>> {
-        match self {
-            Json::Map(m) => vec![m],
-            Json::List(l) => l.iter().filter_map(|j| if let Json::Map(m) = j { Some(m) } else { None }).collect(),
-            _ => Vec::new(),
+        fn add<'a>(json: &'a Json, out: &mut Vec<&'a Vec<(String, Json)>>) {
+            match json {
+                Json::Map(m) => out.push(m),
+                Json::List(l) => l.iter().for_each(|j| add(j, out)),
+                _ => {}
+            }
         }
+        let mut out = Vec::new();
+        add(self, &mut out);
+        out
     }
 
     /// `None` for `null`. `templates`: a string is an HCL template, as in
@@ -1063,6 +1072,7 @@ fn declared_in_json(text: &str, read: Read) -> Result<Source, (usize, usize)> {
     let blocks = top.objects().into_iter().flatten().filter(|(k, _)| declares(k));
     let resources = blocks.flat_map(|(k, v)| v.objects().into_iter().flatten().map(move |r| (k.as_str(), r)));
     for (block, (rtype, named)) in resources {
+        aegisq_core::clock::tick();
         let Some((rtype, allowed)) = allowed_attrs(rtype) else {
             let bodies = named.objects().into_iter().flatten().flat_map(|(_, b)| b.objects());
             out.other_types += bodies.filter(|b| json_other_spec(b)).count();
@@ -1827,6 +1837,41 @@ module "kms" {
         }
     }
 
+    /// A name with many definitions is asked for as often: that is paid for.
+    #[test]
+    fn many_definitions_of_one_name_are_read_in_time() {
+        let joined = |n: usize, f: &dyn Fn(usize) -> String| (0..n).map(f).collect::<Vec<_>>().join(",");
+        let circle = joined(60_000, &|_| r#""a":"${local.a}""#.into());
+        let members = joined(80_000, &|_| r#""a":1"#.into());
+        let calls = joined(20_000, &|i| format!(r#""x{i}":"${{local.o.a}}""#));
+        for text in [
+            format!(r#"{{"locals":{{{circle}}},"resource":{{"aws_kms_key":{{"k":{{"key_spec":"${{local.a}}"}}}}}}}}"#),
+            format!(r#"{{"locals":{{"o":{{{members}}}}},"module":{{"m":{{{calls}}}}}}}"#),
+        ] {
+            let started = std::time::Instant::now();
+            let mut s = session();
+            let o = scan("a.tf.json", "a.tf.json", &text, &mut s);
+            assert!(o.unread && s.warnings.iter().any(|w| w.contains("than is followed")), "{:?}", s.warnings);
+            assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
+        }
+    }
+
+    /// Terraform reads a list in a list as one list of blocks.
+    #[test]
+    fn a_list_in_a_list_hides_no_block() {
+        for (open, close) in [("", ""), ("[", "]"), ("[[", "]]"), ("[null, [[", "]], []]")] {
+            let key = |rtype: &str, body: &str| format!(r#"{{"resource":{{"{rtype}":{{"k":{open}{body}{close}}}}}}}"#);
+            let aws = key("aws_kms_key", r#"{"customer_master_key_spec":"RSA_2048"}"#);
+            let block = format!(r#"{{"version_template":{open}{{"algorithm":"RSA_SIGN_PKCS1_2048_SHA256"}}{close}}}"#);
+            for text in [aws, key("google_kms_crypto_key", &block)] {
+                let mut s = session();
+                let f = scan("a.tf.json", "a.tf.json", &text, &mut s).scanned.unwrap().findings;
+                assert_eq!(f.len(), 1, "{text}");
+                assert!(f[0].algorithm.as_ref().unwrap().name.starts_with("RSA"), "{text}: {:?}", f[0].algorithm);
+            }
+        }
+    }
+
     #[test]
     fn an_object_with_very_many_keys_is_refused_in_time() {
         let object = |n: usize| format!("locals {{\n  m = {{\n{}  }}\n}}\n", (0..n).map(|i| format!("    k{i} = 1\n")).collect::<String>());
@@ -1836,6 +1881,16 @@ module "kms" {
         let started = std::time::Instant::now();
         assert!(scan("a.tf", "a.tf", &object(60_000), &mut s).scanned.is_none());
         assert_eq!(s.warnings.len(), 1);
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "{:?}", started.elapsed());
+        // A key that is an expression is compared part by part.
+        let expressions = |n: usize| {
+            let long = "a.".repeat(40);
+            format!("locals {{\n  m = {{\n{}  }}\n}}\n", (0..n).map(|i| format!("    ({long}k{i}) = 1\n")).collect::<String>())
+        };
+        let mut s = session();
+        assert!(scan("a.tf", "a.tf", &expressions(800), &mut s).scanned.is_some());
+        let started = std::time::Instant::now();
+        assert!(scan("a.tf", "a.tf", &expressions(4_500), &mut s).scanned.is_none());
         assert!(started.elapsed() < std::time::Duration::from_secs(30), "{:?}", started.elapsed());
     }
 

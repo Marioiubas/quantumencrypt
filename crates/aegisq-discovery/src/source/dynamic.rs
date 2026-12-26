@@ -117,6 +117,28 @@ const PATTERNS: &[Pattern] = &[
 static COMPILED: LazyLock<Vec<(&'static Pattern, Regex)>> =
     LazyLock::new(|| PATTERNS.iter().map(|p| (p, Regex::new(p.re).expect("runtime-selection pattern compiles"))).collect());
 
+/// The words of which one is where a call of [`PATTERNS`] starts; none for PHP,
+/// whose names have no case.
+fn words(lang: Lang) -> &'static [&'static str] {
+    match lang {
+        Lang::Python => &["hashlib", "AES", "jwt"],
+        Lang::Jvm => &["Cipher", "Signature", "KeyAgreement", "KEM", "Generator", "MessageDigest", "Mac", "KeyFactory"],
+        Lang::Js => &["crypto", "require", "import", "subtle"],
+        Lang::C => &["EVP_", "OBJ_"],
+        Lang::CSharp => &["Algorithm", "HMAC", "CryptoConfig"],
+        Lang::Ruby => &["OpenSSL"],
+        _ => &[],
+    }
+}
+
+/// Whether a call of the list can start in `text`. A quick look that saves the
+/// reading of most lines. What follows joins no two words to one, but for a
+/// backslash at the end of a line, so such a line is let through.
+fn may_call(lang: Lang, text: &str) -> bool {
+    let words = words(lang);
+    words.is_empty() || words.iter().any(|w| text.contains(w)) || text.trim_end().ends_with('\\')
+}
+
 static WEB_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bname\s*:\s*(?:'[^']*'|"[^"]*")\s*(?:[,}]|$)"#).expect("compiles"));
 
 /// How far the arguments of one call are read.
@@ -349,6 +371,9 @@ fn is_read(lang: Lang, call: &str) -> bool {
 ///
 /// The text is read with its calls in one piece; offsets are those of `text`.
 fn calls_in(lang: Lang, text: &str, cut: bool, work: &mut usize, accept: &dyn Fn(usize) -> bool) -> Vec<(usize, Call)> {
+    if !may_call(lang, text) {
+        return Vec::new();
+    }
     let text = lexical::normalise(lang, text);
     let tight = lexical::tight(lang, &text);
     let text: &str = &tight.text;
@@ -481,7 +506,7 @@ pub fn scan(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::
         }
         // Wrapped at the dot: the call starts on this line, and what starts on
         // a later one is read there.
-        let joined = (line.len() <= super::MAX_LINE)
+        let joined = (line.len() <= super::MAX_LINE && (!imports.is_empty() || may_call(lang, &code)))
             .then(|| lexical::joined(lang, &code, raw.len(), &text[offset..], syntax.is_none(), None))
             .flatten();
         if let Some(j) = joined {
@@ -578,6 +603,30 @@ mod tests {
         assert_eq!(apis(Lang::Php, php), [(1, "hash()"), (3, "hash()"), (5, "openssl_encrypt()")]);
         // Go and Rust have no pattern yet (matrix row C16).
         assert!(apis(Lang::Go, "h := crypto.Hash(id).New()\n").is_empty());
+    }
+
+    /// The quick look lets every word through that a pattern starts with, also
+    /// where it is written in another way.
+    #[test]
+    fn the_quick_look_misses_no_start_of_a_call() {
+        let mut starts = 0;
+        for p in PATTERNS {
+            let re = p.re.replace(r"\b", " ").replace("(?i:", " ").replace("(?:", " ");
+            let start = &re[..[r"\.", r"\(", "::"].iter().filter_map(|e| re.find(e)).min().unwrap()];
+            for word in start.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|w| w.len() > 1) {
+                assert!(may_call(p.lang, word), "{}: {word}", p.api);
+                starts += 1;
+            }
+        }
+        assert!(starts > 40, "{starts}");
+        for lang in [Lang::Python, Lang::Jvm, Lang::Js, Lang::C, Lang::CSharp, Lang::Ruby] {
+            assert!(!may_call(lang, "x = f(a, b)"), "{lang:?}");
+        }
+        assert_eq!(apis(Lang::C, "x = f(EV\\\nP_get_digestbyname(name));\n"), [(1, "OpenSSL by name")]);
+        assert_eq!(
+            apis(Lang::CSharp, "using System.Security.Cryptography;\nvar h = HashAlgorithm\n  .Create(name);\n"),
+            [(2, ".NET Create by name")]
+        );
     }
 
     #[test]

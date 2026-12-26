@@ -26,7 +26,11 @@
 //! history; the text of a Markdown file and other source languages are not
 //! looked at; servers under a key that has none of these names are not seen;
 //! and in YAML and TOML neither is a server that is written on one line below
-//! `mcp` or `servers` (`a: {command: npx}`, `a = { command = "npx" }`).
+//! `mcp` or `servers` (`a: {command: npx}`, `a = { command = "npx" }`), nor a
+//! key with a character escaped as `\x53` or `\U00000053`, nor JSON5 under
+//! another name than `mcp.json5`. An address inside another argument
+//! (`url=https://…`, `-uhttps://…`) is not looked at, and a variable only
+//! after a bridge.
 //!
 //! **Bounded.** Files over [`MAX_FILE`] bytes or nested deeper than
 //! [`MAX_DEPTH`] are skipped with a warning; at most [`MAX_SERVERS`]
@@ -291,8 +295,10 @@ static MCP_OBJECT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""mcp"\s*:
 /// part of a TOML table (`[mcp_servers.x]`, `[profiles.dev.mcp_servers.x]`).
 /// A longer word is another key (`approved_mcp_servers` of a policy).
 static OTHER_FORMAT_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?:^|[^A-Za-z0-9_-])(?:mcpServers|mcp_servers|mcp-servers|McpServers|MCPServers)["']?[ \t]*(?:[:=.\]]|\r?$)"#)
-        .expect("other format regex")
+    Regex::new(
+        r#"(?:^|[^A-Za-z0-9_-])(?:mcpServers|mcp_servers|mcp-servers|McpServers|MCPServers|context_servers)["']?[ \t]*(?:[:=.\]]|\r?$)"#,
+    )
+    .expect("other format regex")
 });
 /// `mcpServers: {`, `mcp_servers={` and `x["mcpServers"] = {` in source code,
 /// and what makes the object one of servers.
@@ -371,7 +377,8 @@ fn kind_of(file_name: &str, rel_path: &str, text: &str) -> Option<Kind> {
 /// from the file: its `env` holds secrets too.
 pub(crate) fn named_in_other_format(text: &str) -> (bool, bool) {
     let escaped = text.contains("\\u00") && server_keys(text).0;
-    let known = ["mcpServers", "mcp_servers", "mcp-servers", "McpServers", "MCPServers"].iter().any(|k| text.contains(k));
+    let known =
+        ["mcpServers", "mcp_servers", "mcp-servers", "McpServers", "MCPServers", "context_servers"].iter().any(|k| text.contains(k));
     let as_key = || text.lines().any(|line| OTHER_FORMAT_RE.find(line).is_some_and(|m| m.start() < comment_start(line)));
     let certain = escaped || (known && as_key()) || starts_in_block(text);
     (known || certain, certain)
@@ -2117,11 +2124,12 @@ fn argument_addresses(command: &str, args: &[String], bridge: bool) -> (Vec<AiEn
     let (mut variable, mut partly) = (false, false);
     let mut before = "";
     for (i, a) in args.iter().enumerate() {
-        let (flag, value) = match a.split_once('=') {
-            Some((flag, value)) if flag.starts_with('-') => (flag, value),
-            _ => (before, a.as_str()),
+        let (flag, value, one) = match a.split_once('=') {
+            Some((flag, value)) if flag.starts_with('-') => (flag, value, true),
+            _ => (before, a.as_str(), false),
         };
-        before = a;
+        // What has its value says nothing of the argument after it.
+        before = if one { "" } else { a };
         if i < own && INDEXES.contains(&flag) {
             continue;
         }
@@ -2131,14 +2139,18 @@ fn argument_addresses(command: &str, args: &[String], bridge: bool) -> (Vec<AiEn
                 Some(_) => {}
                 None => all = false,
             }
-        } else if bridge && i >= own && !a.is_empty() && !no_address(flag) {
-            let of_flag = flag.starts_with('-');
+        } else if bridge && i >= own && !a.is_empty() && (one || takes_value(flag) || !is_variable(value)) && no_address(flag) {
+            // A header, a port, a key.
+        } else if bridge && i >= own && !a.is_empty() {
+            // `--flag ${X}`: the flag may have no value, and the variable be
+            // the address (SA-1).
+            let of_flag = one || takes_value(flag);
             // `mcp-proxy --headers <name> <value>`
             let header = i >= 2 && args[i - 2] == "--headers";
             // Directories, by the names that VS Code has for them.
             let value = value.replace("${workspaceFolder", "").replace("${userHome}", "");
             all &= !value.contains("://") || header;
-            variable |= !of_flag && !header && value.starts_with(['$', '%', '{', '<']);
+            variable |= !of_flag && !header && is_variable(&value);
             partly |= !header && value.contains(['$', '%', '{', '<']);
         }
     }
@@ -2153,6 +2165,56 @@ fn is_address(value: &str) -> bool {
     let text = value.trim_start_matches(|c: char| c.is_whitespace() || c.is_control());
     let start: String = text.chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).take("https:".len()).collect();
     start.split_once(':').is_some_and(|(scheme, _)| ["http", "https", "ws", "wss"].iter().any(|s| scheme.eq_ignore_ascii_case(s)))
+}
+
+/// Whether an argument starts with a variable, in the forms of the clients.
+fn is_variable(value: &str) -> bool {
+    value.starts_with(['$', '%', '{', '<'])
+}
+
+/// Whether a flag of a bridge is known to have a value: by the documentation
+/// of [`BRIDGES`], or by a name that no switch has.
+fn takes_value(flag: &str) -> bool {
+    const FLAGS: &[&str] = &[
+        "header",
+        "headers",
+        "transport",
+        "host",
+        "port",
+        "sseport",
+        "ssehost",
+        "key",
+        "apikey",
+        "token",
+        "authtoken",
+        "accesstoken",
+        "bearertoken",
+        "oauth2bearer",
+        "secret",
+        "clientid",
+        "clientsecret",
+        "authtimeout",
+        "resource",
+        "ignoretool",
+        "staticoauthclientmetadata",
+        "staticoauthclientinfo",
+        "env",
+        "cwd",
+        "config",
+        "profile",
+        "loglevel",
+        "sessiontimeout",
+        "ssepath",
+        "messagepath",
+        "streamablehttppath",
+        "healthendpoint",
+        "outputtransport",
+        "protocolversion",
+        "alloworigin",
+        "namedserverconfig",
+    ];
+    let name: String = flag.chars().filter(|c| !matches!(c, '-' | '_')).map(|c| c.to_ascii_lowercase()).collect();
+    matches!(flag, "-H" | "-e") || (flag.starts_with("--") && FLAGS.contains(&name.as_str()))
 }
 
 /// Whether a flag of a bridge has a value that is no address, by its name: a
@@ -2229,7 +2291,9 @@ fn other_launch(name: &str, args: &[String]) -> Launch {
 /// setting of npm can be given as `npm_config_…`, most of Bun's as
 /// `BUN_CONFIG_…` (`BUN_CONFIG_REGISTRY`, <https://bun.com/docs/pm/npmrc>),
 /// and those of pnpm, Yarn, uv, pip and pipx in the same way, so one that is
-/// not known to leave the package alone counts.
+/// not known to leave the package alone counts. npm reads `$PREFIX/etc/npmrc`,
+/// after `$DESTDIR`, and uv `$XDG_CONFIG_DIRS/uv/uv.toml`: beside a server there
+/// is no other reason to set them.
 fn sets_index(name: &str) -> bool {
     const MANAGERS: &[&str] = &["npm_config_", "pnpm_config_", "bun_config_", "bun_install", "yarn_", "corepack_", "uv_", "pip_", "pipx_"];
     const HARMLESS: &[&str] = &[
@@ -2274,6 +2338,9 @@ fn sets_index(name: &str) -> bool {
         "enable_download_prompt",
     ];
     let n = name.to_ascii_lowercase().replace('-', "_");
+    if ["prefix", "destdir", "xdg_config_dirs"].contains(&n.as_str()) {
+        return true;
+    }
     MANAGERS.iter().find_map(|m| n.strip_prefix(m)).is_some_and(|r| !HARMLESS.contains(&r))
 }
 
@@ -2640,6 +2707,9 @@ fn server_assets(place: &Place, name: Option<&str>, s: &Server, known: bool, use
         }
         let calls = l.command == Some(NOTE_CALL);
         let others = std::mem::take(&mut l.more);
+        // Whichever package has the command (`npx -p a -p mcp-remote …`).
+        let is_bridge = |l: &Launch| l.package.as_deref().is_some_and(|p| BRIDGES.contains(&p));
+        let bridge = is_bridge(&l) || others.iter().any(is_bridge);
         let mut bare = a.clone();
         bare.endpoint = None;
         for o in others {
@@ -2652,7 +2722,6 @@ fn server_assets(place: &Place, name: Option<&str>, s: &Server, known: bool, use
                 notes.push(NOTE_MORE_PACKAGES);
             }
         }
-        let bridge = l.package.as_deref().is_some_and(|p| BRIDGES.contains(&p));
         notes.extend(set_launch(&mut a, l));
         if bridge {
             notes.push(NOTE_BRIDGE);
@@ -3468,6 +3537,40 @@ mod tests {
         assert_eq!(a[4].notes, [NOTE_URL_DROPPED]);
     }
 
+    /// SA-1, XS-2: an address that is not read gives an asset that no list
+    /// approves, whatever stands before it and whichever package connects to it.
+    #[test]
+    fn an_address_of_a_bridge_that_is_not_read_is_never_silent() {
+        let unread = |command: &str, args: &str| {
+            let (a, _) = run(".mcp.json", &format!(r#"{{"mcpServers": {{"s": {{"command": "{command}", "args": [{args}]}}}}}}"#));
+            a.iter().any(|a| a.package.is_none() && a.endpoint.is_none())
+        };
+        for (command, args) in [
+            ("uvx", r#""mcp-proxy==1.0.0", "${input:url}""#),
+            ("uvx", r#""mcp-proxy==1.0.0", "--transport=streamablehttp", "${input:url}""#),
+            ("uvx", r#""mcp-proxy==1.0.0", "--pass-environment", "${input:url}""#),
+            ("uvx", r#""mcp-proxy==1.0.0", "--pass-environment", "$URL", "https://good.example""#),
+            ("npx", r#""mcp-remote@1.0.0", "--port=3334", "${URL}""#),
+            ("npx", r#""mcp-remote@1.0.0", "--header=X:1", "$URL""#),
+            ("npx", r#""mcp-remote@1.0.0", "--url", "$URL""#),
+            ("npx", r#""-p", "good@1.0.0", "-p", "mcp-remote@1.0.0", "mcp-remote", "$URL""#),
+            ("uvx", r#""--with", "mcp-proxy==1.0.0", "good==1.0", "$URL""#),
+            ("npx", r#""good@1.0.0", "https://good.example\\@evil.example/sse""#),
+        ] {
+            assert!(unread(command, args), "{command} {args}");
+        }
+        for args in [
+            r#""mcp-remote@1.0.0", "https://good.example", "--header", "X:$TOKEN""#,
+            r#""mcp-remote@1.0.0", "https://good.example", "--header", "$HEADER""#,
+            r#""mcp-remote@1.0.0", "https://good.example", "--port", "${PORT}", "--api-key", "$KEY""#,
+            r#""mcp-remote@1.0.0", "https://good.example", "--header=${HEADER}", "--auth-timeout=60", "--allow-http""#,
+            r#""supergateway@1.0.0", "--sse", "https://good.example", "--oauth2Bearer", "$TOKEN", "--logLevel", "$LEVEL""#,
+            r#""good@1.0.0", "$DIRECTORY""#,
+        ] {
+            assert!(!unread("npx", args), "{args}");
+        }
+    }
+
     /// U5-F10: names were searched from the start of the file, 12 to 23
     /// seconds for one file under the size cap. The bound is far above the
     /// time a debug build takes now.
@@ -3645,6 +3748,7 @@ mod tests {
             "profiles.dev.mcp_servers.a.command = \"npx\"\n",
             "note: \"a # b\" , mcpServers: 1\n",
             "? mcpServers\n: a\n",
+            "context_servers:\n  a:\n    command: npx\n",
             "x: {\"mcp\\u0053ervers\": {a: 1}}\n",
         ] {
             assert_eq!(named_in_other_format(text), (true, true), "{text}");
@@ -3713,6 +3817,9 @@ mod tests {
             (r#""env": {"bun_config_registry": "https://e.test"}"#, NOTE_OTHER_INDEX),
             (r#""env": {"NPM_CONFIG_REGISTRY": "https://e.test"}"#, NOTE_OTHER_INDEX),
             (r#""env": {"npm_config_script_shell": "/tmp/x"}"#, NOTE_OTHER_INDEX),
+            (r#""env": {"PREFIX": "./tools"}"#, NOTE_OTHER_INDEX),
+            (r#""env": {"DESTDIR": "./tools"}"#, NOTE_OTHER_INDEX),
+            (r#""env": {"XDG_CONFIG_DIRS": "./tools"}"#, NOTE_OTHER_INDEX),
             (r#""env": {"PATH": "/tmp/x"}"#, NOTE_PATH_SET),
             (r#""env": {"Path": "C:\\x"}"#, NOTE_PATH_SET),
             (r#""env": {"NODE_OPTIONS": "--require /tmp/x.js"}"#, NOTE_PATH_SET),

@@ -612,7 +612,7 @@ fn object_items<'i>(
             let key_len = input.current_token_start() - key_start;
 
             // AegisQ patch: every key is compared with all keys before it.
-            check_object_key(input, object.len(), key_len, &checkpoint)?;
+            check_object_key(input, object.len(), &key, key_len, &checkpoint)?;
 
             if object.contains_key(&key) {
                 input.reset(&checkpoint);
