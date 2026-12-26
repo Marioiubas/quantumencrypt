@@ -44,6 +44,8 @@ fn a_value_with_an_equals_sign_is_no_type() {
     masked_with(&["Tr0ub4=dor", "Sommer2024=x9", "tiger=lily99", "aHVudGVyMg="], &["md5 password: %", "md5 {password: %, a: b}"]);
     masked(&["{\"alg\": \"md5\", secret: password: %=dor", "  - secret: password: %=dor # md5"]);
     stays(&["def f(key: str = None, digest: str = \"md5\"): pass", "def sign(key: bytes = b\"\", alg=md5)"]);
+    stays(&["def f(keep_all_tokens: bool=False, digest: str='md5'): pass", "token_type_fallback: bool=True, alg=md5"]);
+    masked(&["password: int=%=dor", "password: bool = \"%\""]);
 }
 
 /// UB-1, XU-6: a value, and then a call with a literal.

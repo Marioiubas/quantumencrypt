@@ -1812,7 +1812,7 @@ fn starts_with_type(own: &str) -> bool {
     let own = own.trim_start().trim_start_matches(['&', '*']);
     let own = own.strip_prefix("'static ").unwrap_or(own);
     let word = &own[..own.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(own.len())];
-    !own[word.len()..].starts_with(['.', '_']) && is_type_word(word)
+    !own[word.len()..].starts_with(['.', '_']) && (is_type_word(word) || ["bool", "boolean", "int", "float"].contains(&word))
 }
 
 /// Whether a call can follow the last word of `before`: `new f(`, `x or f(`.
@@ -5375,10 +5375,16 @@ fn inner_values(s: &str, spans: &mut Vec<Range<usize>>) {
     while outer.len() < MAX_INNER {
         let text = outer.last().map_or(s, Visible::text);
         // The names of the commands and escapes: most texts have none.
-        if !has(text) && !calls(text) && !(outer.is_empty() && (commands.any() || commands.mysql)) {
+        let known = has(text) || outer.is_empty() && (commands.any() || commands.mysql);
+        if !known && !(outer.is_empty() && calls(text)) {
             return;
         }
         let (inner, other) = without_quotes(text);
+        // Both kinds of quotation mark, but none in a literal behind a bracket.
+        let nested = inner.text().split('\n').any(|l| l.find('(').is_some_and(|open| l[open..].contains(['"', '\''])));
+        if !known && !nested {
+            return;
+        }
         let mut inside = Vec::new();
         command_values(inner.text(), true, &mut inside);
         // `escaped_quotes` has read the ones after a backslash.
