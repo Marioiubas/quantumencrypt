@@ -1246,7 +1246,7 @@ fn scan_bytes_xref(
         let grammar = code_ext.as_deref().and_then(ast::Grammar::for_extension).filter(|g| g.is_enabled());
         analysis = match grammar.filter(|_| syntax && !nul_in_source && cfg!(feature = "ast")) {
             Some(g) => {
-                let a = analyze(session, g, code);
+                let a = analyze(session, g, &source::without_comments_in_titles(lang, code));
                 match a {
                     Some(_) => {
                         stats.syntax_analysed += 1;

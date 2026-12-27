@@ -1,0 +1,351 @@
+//! What of a file is code: the file read once from its start, with what is known
+//! at each place carried from line to line, or as its syntax tree says.
+//!
+//! The functions of [`super::lexical`] ask of one line at a time whether a place
+//! is in a comment or a string, or in the text of a page around PHP. A line does
+//! not always say: `<a href="<?php echo hash(` has a quotation mark of the page,
+//! `/* as in src/*.php` a second sign in the comment, and `//****` one that is
+//! none. [`Code`] knows, since it has read what comes before. It is the second
+//! reading of each line and never the only one: what either of them finds
+//! counts, so a file that this one misreads (a string that never ends) loses
+//! nothing by it.
+
+use super::lexical::{self, Joined};
+use super::Lang;
+use std::ops::Range;
+
+/// The most lines after its first one that a call is read over, as in
+/// [`lexical::joined`].
+const LINES: usize = 16;
+/// How deep the code in a string of PHP is followed into strings again.
+const DEPTH: usize = 16;
+
+/// A file with everything but its code blanked: each byte that is left is where
+/// it was.
+pub(super) struct Code {
+    text: String,
+    /// The text with its strings blanked too: the brackets in it are of the code.
+    shape: Vec<u8>,
+    /// What was blanked, in order and apart from each other.
+    gaps: Vec<Range<usize>>,
+}
+
+impl Code {
+    /// Reads `text`, or takes what `syntax` says of it: `None` if that has no
+    /// comment.
+    pub(super) fn read(lang: Lang, text: &str, syntax: Option<&crate::ast::Analysis>) -> Option<Code> {
+        let texts = match syntax {
+            Some(a) => Some(a.texts()).filter(|t| t.iter().any(|(_, comment)| *comment))?,
+            None if lang == Lang::Php => php(text.as_bytes()),
+            None => lexical::texts(lang, text),
+        };
+        let mut gaps: Vec<Range<usize>> = Vec::new();
+        let mut out = text.as_bytes().to_vec();
+        for (r, _) in texts.iter().filter(|(r, comment)| *comment && !r.is_empty()) {
+            let mut r = r.clone();
+            // The end of the code of PHP ends its statement.
+            if lang == Lang::Php && out[r.clone()].starts_with(b"?>") {
+                out[r.start] = b';';
+                r.start += 1;
+            }
+            match gaps.last_mut().filter(|last| r.start <= last.end) {
+                Some(last) => last.end = last.end.max(r.end),
+                None => gaps.push(r),
+            }
+        }
+        let fill = |out: &mut Vec<u8>, r: &Range<usize>, with: u8| {
+            out[r.clone()].iter_mut().filter(|c| **c != b'\n').for_each(|c| *c = with);
+        };
+        for r in &gaps {
+            fill(&mut out, r, b' ');
+        }
+        let mut shape = out.clone();
+        for (r, _) in texts.iter().filter(|(_, comment)| !comment) {
+            fill(&mut shape, r, b'_');
+        }
+        // Whole characters were blanked.
+        Some(Code { text: String::from_utf8(out).ok()?, shape, gaps })
+    }
+
+    /// The code of the line at `line`, in its place in the line.
+    pub(super) fn line(&self, lang: Lang, line: Range<usize>) -> &str {
+        let code = self.text.get(line).unwrap_or_default().trim_end();
+        if lexical::is_label(lang, code.trim_start()) {
+            return "";
+        }
+        code
+    }
+
+    /// The pieces of code in the line `r`, without what is between them.
+    fn pieces(&self, r: &Range<usize>) -> Vec<Range<usize>> {
+        let mut out = Vec::new();
+        let mut from = r.start;
+        let first = self.gaps.partition_point(|g| g.end <= r.start);
+        let gaps = self.gaps[first..].iter().take_while(|g| g.start < r.end).cloned();
+        for g in gaps.chain(std::iter::once(r.end..r.end)) {
+            let piece = &self.text[from..g.start.max(from)];
+            let start = from + (piece.len() - piece.trim_start().len());
+            let end = from + piece.trim_end().len();
+            if start < end {
+                out.push(start..end);
+            }
+            from = g.end.min(r.end).max(from);
+        }
+        out
+    }
+
+    /// The line that starts at `start` and the ones that a call goes on over, as
+    /// [`lexical::joined`] gives them. There can be comments and blank lines
+    /// between them. A call that starts on a line before [`Joined::next`] is read
+    /// over at least [`LINES`] lines, or [`super::MAX_LINE`] bytes.
+    pub(super) fn joined(&self, lang: Lang, start: usize) -> Option<Joined> {
+        let b = self.text.as_bytes();
+        let line_at = |from: usize| {
+            let end = b[from..].iter().position(|c| *c == b'\n').map_or(b.len(), |n| from + n);
+            from..end
+        };
+        let depth_after = |r: &Range<usize>, open: usize| {
+            self.shape[r.clone()].iter().fold(open, |open, c| match c {
+                b'(' => open + 1,
+                b')' => open.saturating_sub(1),
+                _ => open,
+            })
+        };
+        let first = line_at(start);
+        let mut out = Joined::default();
+        self.add(&mut out, start, 0, &first, false);
+        if out.text.is_empty() {
+            return None;
+        }
+        let mut open = depth_after(&first, 0);
+        let (mut at, mut before) = (first.end + 1, first.clone());
+        let mut next = None;
+        for n in 1..=2 * LINES {
+            if at >= b.len() {
+                break;
+            }
+            let line = line_at(at);
+            let code = self.text[line.clone()].trim();
+            // Nothing, or a comment, or a line of the preprocessor in the arguments.
+            if code.is_empty() || open > 0 && lang == Lang::C && code.starts_with('#') {
+                at = line.end + 1;
+                continue;
+            }
+            if !(open > 0 || lexical::wraps(&out.text, code)) {
+                break;
+            }
+            let size = out.text.len() + code.len() + 1;
+            if n > LINES || size > super::MAX_LINE {
+                next.get_or_insert(n);
+            }
+            if size > 2 * super::MAX_LINE {
+                break;
+            }
+            let (one, two) = (&self.text[before.clone()], &self.text[line.clone()]);
+            let spliced = lexical::spliced(lang, &out.text, one, two);
+            self.add(&mut out, start, n, &line, spliced);
+            open = depth_after(&line, open);
+            out.next = n;
+            (at, before) = (line.end + 1, line);
+        }
+        // Not the first line again.
+        out.next = next.unwrap_or(out.next).max(1);
+        out.spans_lines().then_some(out)
+    }
+
+    /// Adds the code of the line `r`, the `n`th after the first one, to `out`.
+    fn add(&self, out: &mut Joined, start: usize, n: usize, r: &Range<usize>, spliced: bool) {
+        for (i, piece) in self.pieces(r).into_iter().enumerate() {
+            let code = &self.text[piece.clone()];
+            // The backslash that continues the line.
+            let code =
+                if piece.end == r.start + self.text[r.clone()].trim_end().len() { code.trim_end_matches('\\').trim_end() } else { code };
+            let space = !out.text.is_empty() && (i > 0 || lexical::runs_together(&out.text, code) && !spliced);
+            out.push(code, piece.start - start, n, space);
+        }
+    }
+}
+
+/// The strings of a file of PHP and what in it is no code (comments, and the text
+/// of the page around the code, with the tags), in order, and whether each is the
+/// latter.
+///
+/// A file that has no tag, or `?>` first, is code from its start: a piece of one.
+fn php(b: &[u8]) -> Vec<(Range<usize>, bool)> {
+    let mut out = Vec::new();
+    let first = b.windows(2).find(|w| matches!(*w, b"<?" | b"?>"));
+    let mut i = 0;
+    if first == Some(b"<?") {
+        i = page(b, 0, &mut out);
+    }
+    while i < b.len() {
+        i = php_code(b, i, None, 0, &mut out);
+        if i < b.len() {
+            i = page(b, i, &mut out);
+        }
+    }
+    out.sort_by_key(|(r, _)| (r.start, r.end));
+    out
+}
+
+/// The length of the tag at `i` that opens code. `<?xml` opens none.
+fn opens(b: &[u8], i: usize) -> Option<usize> {
+    let rest = b[i..].strip_prefix(b"<?")?;
+    let word = |w: &[u8]| rest.get(..w.len()).is_some_and(|r| r.eq_ignore_ascii_case(w));
+    match rest {
+        _ if word(b"xml") => None,
+        _ if word(b"php") => Some(5),
+        [b'=', ..] => Some(3),
+        _ => Some(2),
+    }
+}
+
+/// The text of the page from `from` on, with the tag that ends it. Returns where
+/// the code starts.
+fn page(b: &[u8], from: usize, out: &mut Vec<(Range<usize>, bool)>) -> usize {
+    let end = (from..b.len()).find_map(|i| opens(b, i).map(|n| i + n)).unwrap_or(b.len());
+    out.push((from..end, true));
+    end
+}
+
+/// Reads the code from `i` on up to the `?>` that ends it or, in a string that
+/// has code in it, up to its `}` (`until`). Returns where that is, or the end of
+/// the file.
+fn php_code(b: &[u8], mut i: usize, until: Option<u8>, depth: usize, out: &mut Vec<(Range<usize>, bool)>) -> usize {
+    let mut open = 0usize;
+    let find = |from: usize, what: &[u8]| b.get(from..).and_then(|r| r.windows(what.len()).position(|w| w == what)).map(|n| from + n);
+    while i < b.len() {
+        let from = i;
+        match &b[i..] {
+            [b'?', b'>', ..] if until.is_none() => return i,
+            [b'/', b'/', ..] | [b'#', ..] if !b[i..].starts_with(b"#[") => {
+                i = (i..b.len()).find(|n| matches!(b[*n], b'\r' | b'\n') || b[*n..].starts_with(b"?>")).unwrap_or(b.len());
+                out.push((from..i, true));
+            }
+            [b'/', b'*', ..] => {
+                i = find(i + 2, b"*/").map_or(b.len(), |n| n + 2);
+                out.push((from..i, true));
+            }
+            [q @ (b'\'' | b'"' | b'`'), ..] => {
+                i = php_string(b, i + 1, *q, depth, out);
+                out.push((from..i, false));
+            }
+            [b'<', b'<', b'<', ..] => match heredoc(b, i) {
+                Some(end) => {
+                    i = end;
+                    out.push((from..i, false));
+                }
+                // Two at a time: `<<` is a sign of its own.
+                None => i += 2,
+            },
+            [b'{', ..] if until.is_some() => {
+                open += 1;
+                i += 1;
+            }
+            [c, ..] if until == Some(*c) => {
+                if open == 0 {
+                    return i;
+                }
+                open -= 1;
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    b.len()
+}
+
+/// The end of the string whose text starts at `i`, with its quote `q`. In all but
+/// `'` there can be code, with strings of its own: `"{$a["key"]}"`.
+fn php_string(b: &[u8], mut i: usize, q: u8, depth: usize, out: &mut Vec<(Range<usize>, bool)>) -> usize {
+    while i < b.len() {
+        match &b[i..] {
+            [b'\\', ..] => i += 2,
+            [c, ..] if *c == q => return i + 1,
+            [b'{', b'$', ..] | [b'$', b'{', ..] if q != b'\'' && depth < DEPTH => i = php_code(b, i + 2, Some(b'}'), depth + 1, out) + 1,
+            _ => i += 1,
+        }
+    }
+    b.len()
+}
+
+/// The end of the text `<<<LABEL` … `LABEL` that starts at `i`, or `None` if it
+/// is none. One that does not end goes up to the end of the file.
+fn heredoc(b: &[u8], i: usize) -> Option<usize> {
+    let ident = |c: &u8| c.is_ascii_alphanumeric() || *c == b'_' || *c >= 0x80;
+    let rest = &b[i + 3..];
+    let rest = &rest[rest.iter().take_while(|c| matches!(c, b' ' | b'\t')).count()..];
+    let quote = rest.first().filter(|c| matches!(c, b'\'' | b'"'));
+    let rest = &rest[usize::from(quote.is_some())..];
+    let label = &rest[..rest.iter().take_while(|c| ident(c)).count()];
+    let rest = &rest[label.len()..];
+    if label.is_empty() || label[0].is_ascii_digit() || quote.is_some() && rest.first() != quote {
+        return None;
+    }
+    let rest = &rest[usize::from(quote.is_some())..];
+    if !(rest.starts_with(b"\n") || rest.starts_with(b"\r\n")) {
+        return None;
+    }
+    let mut at = b.len() - rest.len();
+    while let Some(line) = b[at..].iter().position(|c| *c == b'\n').map(|n| at + n + 1) {
+        let start = line + b[line..].iter().take_while(|c| matches!(c, b' ' | b'\t')).count();
+        if b[start..].starts_with(label) && !b.get(start + label.len()).is_some_and(ident) {
+            return Some(start + label.len());
+        }
+        at = line;
+    }
+    Some(b.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The code of `text`, and its brackets.
+    fn code(lang: Lang, text: &str) -> (String, usize) {
+        let c = Code::read(lang, text, None).expect("reads");
+        assert_eq!((c.text.len(), c.shape.len()), (text.len(), text.len()));
+        let words: Vec<&str> = c.text.split_whitespace().collect();
+        (words.join(" "), c.shape.iter().filter(|c| **c == b'(').count())
+    }
+
+    #[test]
+    fn the_code_of_a_page_is_what_php_reads_as_code() {
+        for (text, want, brackets) in [
+            ("a <?php f(1); ?> b (<?= g(2) ?>", "f(1); ; g(2) ;", 2),
+            ("<?xml version='1.0'?><?php f();", "f();", 1),
+            ("<?php /* ?> ( */ f(); # ?> (\n(<? g();", "f(); ; g();", 2),
+            ("<?php #[A(1)]\nf();", "#[A(1)] f();", 2),
+            ("<?php $a = 'it\\'s ?> ('; f(); // x\n g();", "$a = 'it\\'s ?> ('; f(); g();", 2),
+            ("<?php \"{$a[\"b\"]} // (\" . f() /* \" */;", "\"{$a[\"b\"]} // (\" . f() ;", 1),
+            ("<?php $a = <<<'X'\n // ( X\n  X . f() // y", "$a = <<<'X' // ( X X . f()", 1),
+            ("<?php $a << 3; $b <<< 4; f(); // z", "$a << 3; $b <<< 4; f();", 1),
+            // A piece of a file, without a tag.
+            ("f(); // it's\ng();", "f(); g();", 2),
+            ("f(); ?> it's (", "f(); ;", 1),
+            // What never ends goes up to the end.
+            ("<?php f(); // a\n'( // b", "f(); '( // b", 1),
+            ("<?php f(); /* (", "f();", 1),
+        ] {
+            assert_eq!(code(Lang::Php, text), (want.to_string(), brackets), "{text}");
+        }
+        assert_eq!(code(Lang::Php, "f(1);"), ("f(1);".to_string(), 1));
+        assert_eq!(code(Lang::C, "f(\"//\");"), ("f(\"//\");".to_string(), 1));
+        assert_eq!(code(Lang::C, "a /* /* ( */ (b, '\"', \"/*\") // ("), ("a (b, '\"', \"/*\")".to_string(), 1));
+        assert_eq!(code(Lang::Ruby, "a(/'/) # (\nb('#(')"), ("a(/'/) b('#(')".to_string(), 2));
+    }
+
+    #[test]
+    fn deep_and_broken_strings_are_read_in_linear_time() {
+        let started = std::time::Instant::now();
+        for part in ["\"{$a[", "\"", "'", "<<<A\n", "<<<A\nA\n", "<?", "?>", "/*", "//", "\"${", "{$", "`{$\"", "\\"] {
+            for lang in [Lang::Php, Lang::C, Lang::Js, Lang::Ruby] {
+                let text = format!("<?php // a\n{}", part.repeat(1_000_000 / part.len()));
+                if let Some(c) = Code::read(lang, &text, None) {
+                    assert_eq!(c.text.len(), text.len());
+                }
+            }
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(60), "{:?}", started.elapsed());
+    }
+}

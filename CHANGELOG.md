@@ -16,6 +16,14 @@ Decided by the owner on 2026-12-23 (docs/REVIEW_GATES.md). The reviewer must be 
 
 `aegisq scan` starts itself once more, as the hidden command `parser-process`, to run the C parsers for source code. When they crash, use too much memory (over 1 GiB of address space; Linux only) or do not answer within 5 seconds, that one file is scanned with line rules only and the scan is incomplete. Before, such a file could end the whole scan, or use all memory of the machine. The findings are the same. A scan of many source files takes longer: 2.8 s instead of 2.0 s for AegisQ's own code. The process is not a sandbox. Library users choose with the new `ScanOptions::parser`; the default parses in the caller's process as before (docs/THREAT_MODEL.md, T5b).
 
+### Fixes after the AI review of `22909f2` (2026-12-27)
+
+The review and the author's answer are in [docs/review/ai/2026-12-27-22909f2](docs/review/ai/2026-12-27-22909f2/SUMMARY.md). What changes for a user:
+
+- **Source code**: each file is now also read once from its start, so that AegisQ knows at each line what is a comment, a string or the text of a page. What either this reading or the one line by line finds is reported. Found now: a call wrapped at a comment with another `/*` in it (`md5 /* as in src/*.php`), a call over several lines in a page with a quotation mark, an apostrophe or `/*` before `<?php`, `/* <?php echo md5($x); ?> */`, code that starts with `*` after a line `//*****`, a call with an empty line before its bracket, in C# a call after `@"a\"` with a quotation mark in a comment or after `#region it's /*`, and in Ruby one after `%q(it's)`.
+- **MCP servers (security)**: what stands after the name of a package must have a known form of a version. `npx good@1.0.0-x.tar-gz`, `good@.evil` and `uvx good@1.2.3+a.` run a local file or directory, and are no longer taken for the approved package.
+- **CBOMs of other tools (security)**: a key with a safe name (`ML-KEM-512`) that refers to something else has a second finding for that name, with the status `unknown`, so a rule on the name sees it. The size of a key without a telling name counts too where the reference leads to no algorithm.
+
 ### Fixes after the AI review of `51814f5` (2026-12-27)
 
 The review and the author's answer are in [docs/review/ai/2026-12-27-51814f5](docs/review/ai/2026-12-27-51814f5/SUMMARY.md). What changes for a user:

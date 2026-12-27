@@ -1614,15 +1614,37 @@ fn npm_exec(args: &[String]) -> Launch {
 const DLX: Flags =
     Flags { package: &["-p", "--package"], value: &["--allow-build"], boolean: &["-c", "--shell-mode", "-q", "--quiet", "-s", "--silent"] };
 
-/// `name[@version]` or `@scope/name[@version]`. An archive is a local file,
-/// `owner/repo` a repository or a directory, and a version with a colon or a
-/// slash an alias (`good@npm:evil@1.0.0`) or an address
-/// (`git@host:owner/repo`). A variable in it (`good@${V}`) can stand for either.
+/// Whether npm reads what follows the `@` of a package as a version of it that
+/// the registry has: a version, a range of versions, or a tag. All else is
+/// another thing or can be: a directory (`good@.evil`), an archive, an alias
+/// (`good@npm:evil@1.0.0`), an address (`git@host:owner/repo`), or a variable
+/// that stands for one of them (`good@${V}`). So this says what a version is,
+/// and not what is none (npm's `npm-package-arg`).
+fn npm_version(v: &str) -> bool {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        // `^1.2`, `>= 1.0.0-rc.1`, `1.x`, `v1.2.3+build`, `*`.
+        let part = r"(?:~>|[<>]=?|[~^=])?\s*[v=]?[0-9xX*]+(?:\.[0-9xX*]+){0,2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?";
+        Regex::new(&format!(r"^\s*(?:{part}(?:(?:\s*\|\|\s*|\s+-\s+|\s+){part})*|[A-Za-z0-9][A-Za-z0-9._-]*)?\s*$"))
+            .expect("npm version regex")
+    });
+    !npm_archive(v) && RE.is_match(v)
+}
+
+/// Whether npm reads `s` as a file for its ending: `.tgz`, `.tar`, or `.tar`,
+/// **any** character and `gz` (`x.tar-gz`), in either case.
+fn npm_archive(s: &str) -> bool {
+    static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.(?:tgz|tar|tar.gz)\s*$").expect("npm archive regex"));
+    RE.is_match(s)
+}
+
+/// `name[@version]` or `@scope/name[@version]`. An archive is a local file, and
+/// `owner/repo` a repository or a directory. For what follows the `@`, see
+/// [`npm_version`].
 fn npm_spec(s: &str) -> Spec {
     if s.contains("://") {
         return Spec::Other;
     }
-    if [".tgz", ".tar.gz", ".tar"].iter().any(|e| s.to_ascii_lowercase().ends_with(e)) {
+    if npm_archive(s) {
         return Spec::Path;
     }
     // The version follows the first `@` that is not the scope's.
@@ -1634,7 +1656,7 @@ fn npm_spec(s: &str) -> Spec {
         Some(scoped) => scoped.split_once('/').is_some_and(|(scope, n)| registry_name(scope) && registry_name(n)),
         None => registry_name(name),
     };
-    if !known || name.len() > 214 || version.is_some_and(|v| v.contains([':', '/', '@', '$', '%'])) {
+    if !known || name.len() > 214 || npm_archive(name) || version.is_some_and(|v| !npm_version(v)) {
         return Spec::Other;
     }
     Spec::Registry {
@@ -1749,7 +1771,8 @@ fn other_python(w: &Walk) -> bool {
 
 /// `name[extras]`, with `==version` or uv's `@version`; any other
 /// requirement (`>=1.0`, `==1.*`) is a range. A name with a slash or an
-/// archive's ending is a local path.
+/// archive's ending (`x.whl`, `x.zip`, `x.tar`, `x.tar.xz`, `x.tgz`) is a local
+/// path.
 ///
 /// What follows an `@` is a version only in the package that is run, and not
 /// with a blank in it: for uv, `good @ 1.2.3` and ` good@1.2.3` are the directory
@@ -1762,7 +1785,9 @@ fn pypi_spec(s: &str) -> Spec {
     if s.contains("://") {
         return Spec::Other;
     }
-    if s.contains('/') || [".whl", ".tar.gz", ".zip"].iter().any(|e| s.to_ascii_lowercase().ends_with(e)) {
+    static ARCHIVE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\.(?:whl|zip|tar|t[a-z]z|tar\.[a-z0-9]+)$").expect("archive regex"));
+    if s.contains('/') || ARCHIVE.is_match(s) {
         return Spec::Path;
     }
     let end = s.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))).unwrap_or(s.len());
@@ -1970,7 +1995,7 @@ fn full_semver(v: &str) -> bool {
         Some(i) => (&v[..i], &v[i..]),
         None => (v, ""),
     };
-    let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && (n == "0" || !n.starts_with('0'));
+    let number = |n: &str| (1..=15).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()) && (n == "0" || !n.starts_with('0'));
     let parts: Vec<&str> = core.split('.').collect();
     let ident = |s: &str| !s.is_empty() && s.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
     let tail_ok = match rest.split_once('+') {
@@ -1982,11 +2007,15 @@ fn full_semver(v: &str) -> bool {
 
 /// One exact Python version (PEP 440, as pip writes it): numbers, with an
 /// optional pre-, post- or development release and local label. `1.*` and
-/// `latest` are not one.
+/// `latest` are not one, and nor is what uv takes for a directory after an `@`:
+/// a label with an empty part (`1.2.3+a.`), or a number that is too large.
 fn exact_pep440(v: &str) -> bool {
     static RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^[0-9]+(?:\.[0-9]+)*(?:[._-]?(?:a|b|rc|alpha|beta)[0-9]*)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?(?:\+[A-Za-z0-9.]+)?$")
-            .expect("version regex")
+        Regex::new(concat!(
+            r"^[0-9]{1,18}(?:\.[0-9]{1,18})*(?:[._-]?(?:a|b|rc|alpha|beta)[0-9]{0,18})?",
+            r"(?:\.post[0-9]{1,18})?(?:\.dev[0-9]{1,18})?(?:\+[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)?$"
+        ))
+        .expect("version regex")
     });
     RE.is_match(v)
 }
@@ -3680,6 +3709,68 @@ mod tests {
             let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
             assert_eq!(launch(command, &args).pinned, Some(true), "{command} {args:?}");
         }
+    }
+
+    /// X-3 (A-1) and X-4 of the review of `22909f2`: what npx and uvx take for
+    /// a directory or an archive is not the approved package. Each was seen with
+    /// the real program.
+    #[test]
+    fn what_the_launcher_runs_from_a_directory_is_no_package() {
+        for spec in [
+            "good@.",
+            "good@..",
+            "good@.evil",
+            "@s/good@.evil",
+            "good@evil.tgz",
+            "good@evil.tar-gz",
+            "good@evil.tarXgz",
+            "good@evil.TAR_GZ",
+            "good@1.0.0-x.tar-gz",
+            "good@1.0.0+x.tar.gz",
+            "good@~/evil",
+            "good@evil dir",
+            "good@^1.0.0 evil/x",
+            "good.tar-gz",
+            "good.tar@1.0.0",
+        ] {
+            assert!(!matches!(npm_spec(spec), Spec::Registry { .. }), "{spec}");
+        }
+        for (spec, exact) in [
+            ("good", false),
+            ("good@", false),
+            ("good@latest", false),
+            ("good@next-11", false),
+            ("good@v2", false),
+            ("good@*", false),
+            ("good@1", false),
+            ("good@1.x", false),
+            ("good@^1.2.3", false),
+            ("good@~1.2", false),
+            ("good@>=1.0.0-rc.1 <2", false),
+            ("good@>= 1.0.0", false),
+            ("good@1.2.3 - 2.3.4", false),
+            ("good@^1.2 || 2.x||3", false),
+            ("good@1.2.3", true),
+            ("@s/good@1.2.3-rc.1+b.2", true),
+        ] {
+            assert!(matches!(npm_spec(spec), Spec::Registry { pinned, .. } if pinned == exact), "{spec}");
+        }
+        for spec in [
+            "good@1.2.3+a.",
+            "good@1.2.3+a..b",
+            "good@1.2.3.dev1+.",
+            "good@18446744073709551615",
+            "good@99999999999999999999999",
+            "good@1.0a99999999999999999999",
+            "good.txz",
+            "good.tar.xz",
+            "good.tar.lzma",
+        ] {
+            assert!(!matches!(pypi_spec(spec), Spec::Registry { .. }), "{spec}");
+        }
+        // uv refuses it, so it is none that is pinned.
+        assert!(matches!(pypi_spec("good==1.2.3+a."), Spec::Registry { pinned: false, .. }));
+        assert!(matches!(pypi_spec("good@1.2.3rc1.post2.dev3+a.1"), Spec::Registry { pinned: true, .. }));
     }
 
     /// U5-F10: names were searched from the start of the file, 12 to 23

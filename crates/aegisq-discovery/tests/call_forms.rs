@@ -537,3 +537,177 @@ fn a_comment_after_the_dot_of_a_wrapped_call_is_left_out() {
         lines_only("A.java", &format!("h = MessageDigest. {comment}\ngetInstance(\"MD5\");\n"), &["1 MD5"]);
     }
 }
+
+/// The review of `22909f2`: what a line does not say of itself, the lines before
+/// it do. Each input is the one of the review.
+#[test]
+fn what_is_code_is_known_from_the_start_of_the_file() {
+    // X-1: a second sign in the comment that goes on.
+    both("a.php", "<?php\n$h = md5 /* as in src/*.php\n */ ($x);\n", &["2 MD5"]);
+    both("a.c", "x = EVP_md5 /* see /usr/include/openssl/*.h\n */ ();\n", &["1 MD5"]);
+    both("a.c", "x = EVP_md5 /* http://x/*.html\n */ ();\n", &["1 MD5"]);
+    both("a.c", "const void *x = EVP_md5 /* see /*\n note */ ();\n", &["1 MD5"]);
+    lines_only("A.java", "h = Cipher /* src/*.java\n */ .getInstance(\"DES\");\n", &["1 DES"]);
+    lines_only("A.cs", "h = MD5.Create /* as in src/*.cs\n */ ();\n", &["1 MD5"]);
+    // X-2: a tag in a comment of code.
+    for sign in ["//see <?php foo();", "#<?php foo();", "//not \"<?php echo(1)\""] {
+        both("a.php", &format!("<?php\n$h = hash( {sign}\n 'md5', $x);\n"), &["2 MD5"]);
+        both("a.php", &format!("<?php\n$h = md5 {sign}\n ($x);\n"), &["2 MD5"]);
+        both("a.php", &format!("<?php\n$h = openssl_encrypt($a, {sign}\n 'des-ede3-cbc', $k);\n"), &["2 3DES"]);
+    }
+    // A-4: a quotation mark, an apostrophe and the sign of a comment in a page.
+    for page in ["<a href=\"", "<a href='", "<p>it's ", "<input value=\"", "Accept: text/* ", "  Total $5, # ", "// "] {
+        for (call, want) in [
+            ("hash(\n 'md5', $x)", "MD5"),
+            ("md5(\n $x)", "MD5"),
+            ("md5 /* id\n */ ($x)", "MD5"),
+            ("md5 /* id */ ($x)", "MD5"),
+            ("openssl_encrypt($a,\n 'des-ede3-cbc', $k)", "3DES"),
+        ] {
+            both("a.php", &format!("{page}<?php echo {call}; ?>\">\n"), &[&format!("1 {want}")]);
+        }
+        both("a.php", &format!("{page}<?php echo hash($algo, $x); ?>\">\n"), &["1 ?"]);
+        both("a.php", &format!("{page}<?php echo hash(\n $algo, $x); ?>\">\n"), &["1 ?"]);
+    }
+    both("a.php", "Accept: text/* <?php\n// it's weak\n$h = hash( /* algorithm\n */ 'md5', $x);\n", &["3 MD5"]);
+    // A-5: a comment of a style sheet, whose code is run.
+    for page in ["/* ", "/*", "<style>/* ", " * "] {
+        both("a.php", &format!("{page}<?php echo md5($x); ?> */ body{{}}\n"), &["1 MD5"]);
+    }
+    // A-6: a line of stars after `//` opens no comment.
+    let banner = "//**************\n// title\n//**************\n";
+    both("a.c", &format!("{banner}void g(const EVP_MD **o){{\n    *o = EVP_md5();\n}}\n"), &["5 MD5"]);
+    lines_only("a.go", &format!("{banner}func g(o *hash.Hash) {{\n  *o = md5.New()\n}}\n"), &["5 MD5"]);
+    // X-5, X-6: signs in a regular expression.
+    both("a.js", "foo( /* a\n */ s.replace(/\\//g, \"_\"), crypto.createHash(\n \"md5\"));\n", &["2 MD5"]);
+    both("a.js", "foo(/ [/*]/);\nconst h = crypto.createHash //x\n (\"md5\");\n", &["2 MD5"]);
+}
+
+/// Constructs that are easily taken for the start of a comment or a string,
+/// before a call that only a reading of the whole file finds.
+#[test]
+fn what_stands_before_a_call_does_not_hide_it() {
+    let calls = [
+        ("A.cs", "h = MD5./* \"q\n */Create();", "MD5"),
+        ("a.rb", "h = OpenSSL::Digest.new( # \"q\n 'sha1')", "SHA-1"),
+        ("a.kt", "val h = MessageDigest./* \"q\n */getInstance(\"MD5\")", "MD5"),
+        ("a.c", "x = EVP_md5 /* \"q\n */ ();", "MD5"),
+        ("a.js", "h = crypto.createHash /* \"q\n */ (\"md5\");", "MD5"),
+    ];
+    let before: [(&str, &[&str]); 5] = [
+        (
+            "A.cs",
+            &[
+                "#region it's /*\n#endregion",
+                "#error /* it's",
+                "var r = \"\"\"it's \" /* \"\"\";",
+                "var i = $\"{(a ? \"//\" : \"b\")} /*\";",
+                "var w = @\"a\n#region /*\";",
+            ],
+        ),
+        (
+            "a.rb",
+            &[
+                "s = %q(it's \" (a) #)",
+                "z = %w[' \"]",
+                "r = %r{'/\"}",
+                "h = <<~EOS\n  it's \" #\nEOS",
+                "x = a %b # it's",
+                "puts %(it's)",
+                "a.gsub(/\"/, '')",
+            ],
+        ),
+        ("a.kt", &["val r = \"\"\"it's \" /* \"\"\"", "val t = \"${if (a) \"//\" else \"b\"} /*\"", "/* a /* b */ c */", "val c = '\"'"]),
+        (
+            "a.c",
+            &[
+                "int n = 1'000'000;",
+                "const char *r = R\"(/* it's \" )\";",
+                "#define Q \"a\\\n b\"",
+                "// it's \\\n still ' a comment",
+                "#error it's",
+            ],
+        ),
+        ("a.js", &["const r = /[\"'`]/g;", "let t = `a ${b ? \"/*\" : '`'} //`;", "const j = <div>it's</div>;", "x = a++ / 2; y = '/';"]),
+    ];
+    for ((path, call, name), (_, before)) in calls.iter().zip(before) {
+        for text in before {
+            let want = format!("{} {name}", text.matches('\n').count() + 2);
+            both(path, &format!("{text}\n{call}\n"), &[&want]);
+        }
+    }
+}
+
+/// What the second reading must not take for code.
+#[test]
+fn a_comment_stays_one_in_both_readings() {
+    let none: &[&str] = &[];
+    for src in [
+        "<?php\n/* a <?php\n * $h = md5($x);\n */\n",
+        "<?php\n/* a ?>\n * $h = md5($x);\n */\n",
+        "<?php\n// $h = md5(\n// $x);\n",
+        "<?php\n$s = 'it\\'s /*';\n/*\n * $h = md5($x);\n */\n",
+        "<?php\n$s = <<<EOT\nit's \" /* <?php\n  EOT;\n/*\n * $h = md5($x);\n */\n",
+        "<?php\n$s = \"{$a[\"k//\"]} /*\";\n/*\n * $h = md5($x);\n */\n",
+        "<p>md5\n<?= $x ?>\n($y)\n",
+    ] {
+        both("a.php", src, none);
+    }
+    for src in ["/* it's\n * EVP_md5();\n */\n", "char *s = \"/*\";\n/*\n * EVP_md5();\n */\n", "// \\* EVP_md5()\n"] {
+        both("a.c", src, none);
+    }
+    lines_only("A.cs", "#region MD5.Create() // x\n#endregion\n", none);
+}
+
+/// A comment says nothing about the call that it stands in: each of these, at
+/// each place between the parts of a call and after each kind of text, leaves
+/// the finding as it is.
+#[test]
+fn no_comment_between_the_parts_of_a_call_changes_what_is_found() {
+    let signs = ["src/*.x", "it's", "\"q", "(a", "a)", "http://h/*.x", "// a", "/* b", "#1", "`", "{ [", "\\"];
+    let tags = ["<?php foo();", "<?= $x"];
+    // (file, what comes before, the parts of the call, what it is)
+    type Case<'a> = (&'a str, &'a [&'a str], &'a [&'a str], &'a str);
+    let page = [
+        "<?php\n",
+        "<a href=\"<?= ",
+        "<p>it's <?php ",
+        "Accept: text/* <?php\n",
+        "<?php\n$s = 'it\\'s /*'; ",
+        "<?php $s = <<<E\n' /*\nE;\n",
+    ];
+    let c = ["x = ", "//*****\n*x = ", "char *s = \"/*\"; x = ", "char q = '\"'; x = "];
+    let js = ["f(/[/*]/, ", "s.replace(/\\//g, \"_\"); f(", "const u = b / 2, h = "];
+    let cases: [Case; 8] = [
+        ("a.php", &page, &["md5", "(", "$x", ")"], "MD5"),
+        ("a.php", &page, &["hash", "(", "'sha1'", ",", "$x", ")"], "SHA-1"),
+        ("a.php", &page, &["openssl_encrypt", "(", "$a", ",", "'des-ede3-cbc'", ",", "$k", ")"], "3DES"),
+        ("a.c", &c, &["EVP_get_digestbyname", "(", "\"md5\"", ")"], "MD5"),
+        ("a.c", &c, &["EVP_md5", "(", ")"], "MD5"),
+        ("a.kt", &["h = ", "val s = \"/*\"; h = "], &["MessageDigest", ".", "getInstance", "(", "\"MD5\"", ")"], "MD5"),
+        ("A.cs", &["h = ", "s = @\"a\\\"; h = "], &["MD5", ".", "Create", "(", ")"], "MD5"),
+        ("a.js", &js, &["crypto.createHash", "(", "\"md5\"", ")"], "MD5"),
+    ];
+    let mut wrong = Vec::new();
+    for (path, starts, parts, want) in cases {
+        let more: &[&str] = if path == "a.php" { &tags } else { &[] };
+        let gaps = signs
+            .iter()
+            .chain(more)
+            .flat_map(|s| [format!("/* {s} */"), format!("/* {s}\n */"), format!("/* a\n {s} */"), format!("// {s} b\n")]);
+        for gap in gaps.chain(["\n".to_string(), "\n\n".to_string()]) {
+            for (start, at) in starts.iter().flat_map(|s| (1..parts.len()).map(move |at| (s, at))) {
+                let src = format!("{start}{}{gap}{};\n", parts[..at].concat(), parts[at..].concat());
+                let want = [format!("{} {want}", start.matches('\n').count() + 1)];
+                let modes: &[bool] = if cfg!(feature = "ast") { &[true, false] } else { &[false] };
+                for syntax in modes {
+                    let found = scanned(path, &src, *syntax).0;
+                    if found != want {
+                        wrong.push(format!("{path}, syntax {syntax}: {src:?}: {found:?}, not {want:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}:\n{}", wrong.len(), wrong[..wrong.len().min(30)].join("\n"));
+}

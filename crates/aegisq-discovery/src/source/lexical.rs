@@ -619,7 +619,15 @@ pub(super) fn texts(lang: Lang, text: &str) -> Vec<(Range<usize>, bool)> {
         }
         let (c, next) = (b[i], b.get(i + 1).copied().unwrap_or(b' '));
         match c {
+            b'#' if prev == b'\n' && is_text_directive(lang, &text[i..end]) => i = end,
             b'/' | b'#' if line_comment(lang, &b[i..]) => i = comment_end(lang, b, i, len),
+            b'%' if lang == Lang::Ruby => match percent_end(b, i, prev, end) {
+                Some(after) => {
+                    l.texts.push((i..after, false));
+                    i = after;
+                }
+                None => i += 1,
+            },
             b'/' if slashes(lang) && next == b'*' && !dead.contains_key(&(b'/', 0)) => {
                 let whole = nested.then(|| nested_end(b, i)).flatten();
                 // Java does not nest them; and what does not balance here is not
@@ -704,16 +712,55 @@ pub(super) fn texts(lang: Lang, text: &str) -> Vec<(Range<usize>, bool)> {
             }
             _ => i += 1,
         }
-        if i > from + 1 && (c == b'#' || (c == b'/' && matches!(next, b'/' | b'*'))) {
+        // What stands before a comment also stands before what follows it.
+        let comment = i > from + 1 && (c == b'#' || (c == b'/' && matches!(next, b'/' | b'*')));
+        if comment {
             l.texts.push((from..i, true));
         }
-        if c != b' ' && c != b'\t' {
+        if c != b' ' && c != b'\t' && !comment {
             prev = b[i - 1];
         }
     }
     let mut texts = l.texts;
     texts.sort_by_key(|(r, _)| (r.start, r.end));
     texts
+}
+
+/// The end of the literal of Ruby that starts at `i` (`%q(a)`, `%w[a b]`,
+/// `%(a)`), if it is one and ends on its line. `prev` is what stands before it:
+/// after a value, `%` divides.
+fn percent_end(b: &[u8], i: usize, prev: u8, end: usize) -> Option<usize> {
+    let kind = b.get(i + 1).is_some_and(|c| b"qQwWiIrxs".contains(c));
+    let value = is_ident(prev) || matches!(prev, b')' | b']' | b'}');
+    let at = i + 1 + usize::from(kind);
+    let open = *b[..end].get(at).filter(|c| c.is_ascii_punctuation())?;
+    // `puts %q(a)`: a name that is no value, with a blank before the sign only.
+    if value && !(kind && i > 0 && matches!(b[i - 1], b' ' | b'\t')) || !kind && !matches!(open, b'(' | b'[' | b'{' | b'<') {
+        return None;
+    }
+    let close = match open {
+        b'(' => b')',
+        b'[' => b']',
+        b'{' => b'}',
+        b'<' => b'>',
+        _ => open,
+    };
+    let (mut depth, mut at) = (1usize, at + 1);
+    while at < end {
+        match b[at] {
+            b'\\' => at += 1,
+            c if c == close => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(at + 1);
+                }
+            }
+            c if c == open => depth += 1,
+            _ => {}
+        }
+        at += 1;
+    }
+    None
 }
 
 /// The end of the block comment that starts at `i`, with the ones nested in it.
@@ -999,9 +1046,35 @@ pub(crate) fn line_ends(text: &str) -> Cow<'_, str> {
 /// that holds only text (`#region`, `#error`). Not if it has a quote: it may
 /// then end a string that spans lines, with code after it.
 pub(super) fn is_label(lang: Lang, rest: &str) -> bool {
-    let Some(d) = rest.strip_prefix('#').filter(|_| lang == Lang::CSharp && !rest.contains('"')) else { return false };
+    !rest.contains('"') && is_text_directive(lang, rest)
+}
+
+/// The same for a line that is known to start in code.
+fn is_text_directive(lang: Lang, rest: &str) -> bool {
+    let Some(d) = rest.strip_prefix('#').filter(|_| lang == Lang::CSharp) else { return false };
     let word: &str = d.trim_start().split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or("");
     matches!(word, "region" | "endregion" | "error" | "warning" | "pragma" | "nullable" | "line")
+}
+
+/// `text` with each `/*` blanked that a C# line such as `#region it's /*` has and
+/// does not close. It opens no comment there, but the grammar takes it for one,
+/// and all code after it for the text of that. Every other byte stays, so a
+/// line that only looks like this, in a string, is read as before.
+pub(crate) fn without_comments_in_titles(lang: Lang, text: &str) -> Cow<'_, str> {
+    if lang != Lang::CSharp || !text.contains("/*") {
+        return Cow::Borrowed(text);
+    }
+    let mut out = None;
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        let code = line.trim_start();
+        if let Some(at) = last_block(code).filter(|at| is_text_directive(lang, code) && !code[*at + 2..].contains("*/")) {
+            let at = start + line.len() - code.len() + at;
+            out.get_or_insert_with(|| text.to_string()).replace_range(at..at + 2, "  ");
+        }
+        start += line.len();
+    }
+    out.map_or(Cow::Borrowed(text), Cow::Owned)
 }
 
 /// Tracks block comments from line to line, for files scanned without a
@@ -1265,6 +1338,11 @@ fn open_brackets(lang: Lang, line: &str, inside: bool, open: usize) -> (usize, u
 fn joins(lang: Lang, before: &str, after: &str) -> bool {
     let before = without_comment(lang, before);
     let after = after.strip_prefix("/*").and_then(|a| a.split_once("*/")).map_or(after, |(_, a)| a.trim_start());
+    wraps(before, after)
+}
+
+/// The same of two lines without comments.
+pub(super) fn wraps(before: &str, after: &str) -> bool {
     let member = |s: &str| s.starts_with('.') && !s.starts_with("..");
     member(after.trim_start_matches('!'))
         || after.starts_with("?.")
@@ -1333,7 +1411,7 @@ fn without_tail(lang: Lang, line: &str) -> &str {
 /// string with a prefix, two strings as one, or two operators as a comment. A
 /// line break counts as a space in the code of every language, but the rules do
 /// not know one in the middle of a call.
-fn runs_together(before: &str, after: &str) -> bool {
+pub(super) fn runs_together(before: &str, after: &str) -> bool {
     let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '@' | '"' | '\'' | '`');
     match (before.chars().next_back(), after.chars().next()) {
         (Some('/'), Some('/' | '*')) | (Some('*'), Some('/')) => true,
@@ -1344,7 +1422,7 @@ fn runs_together(before: &str, after: &str) -> bool {
 
 /// Whether the backslash at the end of `line` joins it to `next` with nothing
 /// between them: in C everywhere (`EVP_\` and `md5()`), elsewhere in a string.
-fn spliced(lang: Lang, text: &str, line: &str, next: &str) -> bool {
+pub(super) fn spliced(lang: Lang, text: &str, line: &str, next: &str) -> bool {
     let line = line.trim_end_matches(['\n', '\r']);
     line.strip_suffix('\\').is_some_and(|l| !l.ends_with(char::is_whitespace))
         && !next.starts_with(char::is_whitespace)
@@ -1352,6 +1430,7 @@ fn spliced(lang: Lang, text: &str, line: &str, next: &str) -> bool {
 }
 
 /// Lines joined into one: see [`joined`].
+#[derive(Default)]
 pub(super) struct Joined {
     pub(super) text: String,
     /// Where each line's part of `text` starts: the offset in `text`, the
@@ -1367,6 +1446,22 @@ pub(super) struct Joined {
 }
 
 impl Joined {
+    /// Adds `code`, which is `from` bytes after the start of the first line and
+    /// `line` lines after it, and a space before it if `space`.
+    pub(super) fn push(&mut self, code: &str, from: usize, line: usize, space: bool) {
+        if code.is_empty() {
+            return;
+        }
+        self.parts.push((self.text.len(), from - usize::from(space), line));
+        self.text.extend(space.then_some(' '));
+        self.text.push_str(code);
+    }
+
+    /// Whether it is of more than one line.
+    pub(super) fn spans_lines(&self) -> bool {
+        self.parts.first().zip(self.parts.last()).is_some_and(|(first, last)| first.2 != last.2)
+    }
+
     /// Where offset `at` of the text is from: the offset from the start of
     /// the first line, and the number of lines after it.
     pub(super) fn origin(&self, at: usize) -> (usize, usize) {

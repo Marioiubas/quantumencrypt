@@ -87,9 +87,12 @@ impl Pairs {
             // `RSA` with a key of 1024 bits is called RSA-1024, and one of 2048
             // bits is a new finding: that fails a build as well.
             let renamed = got == [Change::New, Change::Resolved];
+            // Of a key that also refers to something, that is unchanged.
+            let own = got == [Change::New, Change::Resolved, Change::Unchanged];
             let only = |of: &[Change]| !got.is_empty() && got.iter().all(|c| of.contains(c));
             let ok = match want {
                 Want::Worse | Want::NotWorse if renamed => what.starts_with("key of"),
+                Want::Worse | Want::NotWorse if own => what.starts_with("name of"),
                 // A key can have two findings: by its reference and by its name.
                 Want::Worse => got.contains(&Change::Worsened) && only(&[Change::Worsened, Change::Unchanged]),
                 Want::Same => only(&[Change::Unchanged]),
@@ -485,6 +488,19 @@ fn a_key_that_refers_to_something_else_is_compared_by_its_own_name_too() {
             let what = if target == Some("rsa") { "key of RSA" } else { "RSA key of" };
             pairs.ladder(&format!("{what} {target:?} {named}"), &[512, 1024, 2048, 4096], of, u32::to_string);
         }
+    }
+    // A-2 and A-3 of the review of `22909f2`: a name that is safe by itself, and
+    // the size of a key whose name says nothing.
+    for target in ["library", "itself", "nothing"] {
+        let key = |r: &str, name: &str, size: Option<u32>| {
+            let to = if target == "itself" { r.to_string() } else { format!("{r}-{target}") };
+            let m = json!({"type": "public-key", "algorithmRef": to, "size": size});
+            let library = json!({"type": "library", "bom-ref": format!("{r}-library"), "name": "openssl"});
+            vec![library, asset(r, name, json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": m}))]
+        };
+        let names = ["ML-KEM-512", "ML-KEM-768", "ML-KEM-1024"];
+        pairs.ladder(&format!("name of {target}"), &names, |r, n: &&str| key(r, n, None), |n| (*n).to_string());
+        pairs.ladder(&format!("size of {target}"), &[512, 1024, 2048], |r, s: &u32| key(r, "server key", Some(*s)), u32::to_string);
     }
     pairs.check();
 }

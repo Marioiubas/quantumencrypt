@@ -931,6 +931,7 @@ struct Compiled {
 /// then be a selection made at run time, which module `dynamic` records.
 pub(crate) const AES_UNSIZED: &str = "py.pycryptodome.aes.unsized";
 
+mod code;
 pub mod dynamic;
 mod helpers;
 mod imports;
@@ -938,7 +939,7 @@ mod lexical;
 pub use helpers::{module_name, CallSite, CrossFile, Helper, SourceScan, MAX_ALGORITHMS};
 #[cfg(feature = "ast")]
 pub(crate) use lexical::blank;
-pub(crate) use lexical::{java_escapes, line_ends};
+pub(crate) use lexical::{java_escapes, line_ends, without_comments_in_titles};
 mod versions;
 mod vocab;
 
@@ -1624,8 +1625,12 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
         starts.extend(text.bytes().enumerate().filter(|(_, b)| *b == b'\n').map(|(i, _)| i + 1));
     }
     let mut comments = lexical::Comments::default();
-    // The line from which lines are joined again, and the brackets open there.
-    let (mut chain_end, mut open) = (0, (0, false));
+    // Each line is read twice: by itself, and as what comes before it, or the
+    // tree, says (module `code`). What either reading finds counts.
+    let whole = code::Code::read(lang, text, syntax);
+    // For each reading, the line from which lines are joined again, and the
+    // brackets open there.
+    let (mut chain_ends, mut open) = ([0, 0], (0, false));
     let imports = imports::Imports::read(lang, text, syntax);
     let context = Context::new(text);
     for (idx, raw) in text.split_inclusive('\n').enumerate() {
@@ -1702,160 +1707,189 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
             Some(_) => Some(Cow::Borrowed(line)),
             None => comments.strip(lang, line),
         };
-        let Some(code) = code else { continue };
-        let matched = lexical::normalise(lang, &code);
-        let here = |_: usize| idx;
-        // An identifier rule may start at the opening quote of a string
-        // literal, which is where identifiers such as "RS256" live, but not
-        // inside a longer literal (a template string that quotes "RS256");
-        // comments and documentation stay inert for every rule.
-        let live = |s: usize, literal: bool| match syntax {
-            None => true,
-            Some(a) => {
-                let o = line_start + s;
-                !a.is_inert(o) || (literal && opens_literal(a, text.as_bytes(), o))
-            }
-        };
-        if line.len() > MAX_LINE {
-            // DA-8: a long line is matched window by window, as the line
-            // (one finding per algorithm, comments and strings inert). What
-            // stands between the parts of a call goes first, or it could fill a
-            // window. The evidence is cut from the line as written.
-            let tight = lexical::tight(lang, &matched);
-            for (ws, w) in windows(&tight.text) {
-                let place = |s: usize| tight.origin(ws + s);
-                let excerpt: Option<&dyn Fn(usize) -> usize> = Some(&place);
-                let seg = Segment {
-                    text: w,
-                    line: &here,
-                    origin: None,
-                    note: None,
-                    evidence: line,
-                    excerpt,
-                    from: line_start,
-                    part: None,
-                    doubt: false,
-                };
-                let accept = |r: Range<usize>, literal: bool| live(place(r.start), literal);
-                scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
-            }
-            for q in imports.qualify(&code, idx) {
-                let matched = lexical::normalise(lang, &q.text);
-                for (ws, w) in windows(&matched) {
-                    let note = Some(q.note.clone());
-                    // Only a match with a place is accepted.
-                    let place = |s: usize| q.place(ws + s).unwrap_or(0);
+        let own = whole.as_ref().map(|w| w.line(lang, line_start..offset)).filter(|own| !own.is_empty());
+        // The first reading has it all, with a comment after it at most.
+        let same = code.as_ref().zip(own).is_some_and(|(code, own)| code.starts_with(own));
+        let mut joined_before = None;
+        for (by_file, code) in [(false, code), (true, own.map(Cow::Borrowed))] {
+            let Some(code) = code else { continue };
+            let again = by_file && same;
+            let matched = if again { Cow::Borrowed("") } else { lexical::normalise(lang, &code) };
+            let here = |_: usize| idx;
+            // An identifier rule may start at the opening quote of a string
+            // literal, which is where identifiers such as "RS256" live, but not
+            // inside a longer literal (a template string that quotes "RS256");
+            // comments and documentation stay inert for every rule.
+            let live = |s: usize, literal: bool| match syntax {
+                None => true,
+                Some(a) => {
+                    let o = line_start + s;
+                    !a.is_inert(o) || (literal && opens_literal(a, text.as_bytes(), o))
+                }
+            };
+            if line.len() > MAX_LINE {
+                if again {
+                    continue;
+                }
+                // DA-8: a long line is matched window by window, as the line
+                // (one finding per algorithm, comments and strings inert). What
+                // stands between the parts of a call goes first, or it could fill a
+                // window. The evidence is cut from the line as written.
+                let tight = lexical::tight(lang, &matched);
+                for (ws, w) in windows(&tight.text) {
+                    let place = |s: usize| tight.origin(ws + s);
                     let excerpt: Option<&dyn Fn(usize) -> usize> = Some(&place);
                     let seg = Segment {
                         text: w,
                         line: &here,
                         origin: None,
-                        note,
+                        note: None,
                         evidence: line,
                         excerpt,
                         from: line_start,
                         part: None,
                         doubt: false,
                     };
-                    let accept = |r: Range<usize>, literal: bool| q.place(ws + r.start).is_some_and(|o| live(o, literal));
+                    let accept = |r: Range<usize>, literal: bool| live(place(r.start), literal);
                     scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
                 }
+                for q in imports.qualify(&code, idx) {
+                    let matched = lexical::normalise(lang, &q.text);
+                    for (ws, w) in windows(&matched) {
+                        let note = Some(q.note.clone());
+                        // Only a match with a place is accepted.
+                        let place = |s: usize| q.place(ws + s).unwrap_or(0);
+                        let excerpt: Option<&dyn Fn(usize) -> usize> = Some(&place);
+                        let seg = Segment {
+                            text: w,
+                            line: &here,
+                            origin: None,
+                            note,
+                            evidence: line,
+                            excerpt,
+                            from: line_start,
+                            part: None,
+                            doubt: false,
+                        };
+                        let accept = |r: Range<usize>, literal: bool| q.place(ws + r.start).is_some_and(|o| live(o, literal));
+                        scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
+                    }
+                }
+                continue;
             }
-            continue;
-        }
-        let from = line_start;
-        let seg = Segment {
-            text: &matched,
-            line: &here,
-            origin: None,
-            note: None,
-            evidence: line,
-            excerpt: None,
-            from,
-            part: None,
-            doubt: false,
-        };
-        // A line whose first token is an option-bag key that a rendered
-        // logical line was matched at instead belongs to that bag: what the
-        // bag already reported is not reported again from its lines.
-        let in_bag = syntax.is_some_and(|a| a.is_inert(indent) && !a.in_string_literal(indent) && !a.in_comment(indent));
-        if in_bag {
-            let own = trimmed.trim_end_matches(',');
-            if let Some((_, algorithms)) = rendered.iter().rev().find(|(t, _)| t.contains(own)) {
-                states.lines.entry(idx).or_default().seen.extend(algorithms.iter().cloned());
-            }
-        }
-        scan_segment(lang, rel_path, &seg, &|r, literal| live(r.start, literal), &mut states, &context, &mut out);
-        // Names wrapped at the dot, and calls whose arguments are on later
-        // lines: the lines are read as one, and what lies on more than one of
-        // them counts.
-        let middle = idx > 0 && idx == chain_end;
-        // A comment that the line starts in can be blanked already.
-        let brackets = if middle { (open.0, open.1 && *code == *line) } else { (0, false) };
-        let read = (idx >= chain_end).then(|| lexical::joined(lang, &code, raw.len(), &text[offset..], syntax.is_none(), Some(brackets)));
-        if let Some(j) = read.flatten() {
-            (chain_end, open) = (idx + j.next, j.open);
-            let matched = lexical::normalise(lang, &j.text);
-            let at = |s: usize| idx + j.origin(s).1;
-            let part = |s: usize| {
-                let (text, from, start) = j.excerpt(s, middle);
-                (text, line_start + from, start)
-            };
-            let seg = Segment {
-                text: &matched,
-                line: &at,
-                origin: None,
-                note: None,
-                evidence: &j.text,
-                excerpt: None,
-                from,
-                part: Some(&part),
-                doubt: false,
-            };
-            let accept = |r: Range<usize>, literal: bool| j.spans(&r) && live(j.origin(r.start).0, literal);
-            scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
-            for q in imports.qualify_call(&j.text) {
-                let matched = lexical::normalise(lang, &q.text);
-                let at = |s: usize| q.place(s).map_or(idx, at);
-                let note = Some(q.note.clone());
-                let seg = Segment {
-                    text: &matched,
-                    line: &at,
-                    origin: None,
-                    note,
-                    evidence: &j.text,
-                    excerpt: None,
-                    from,
-                    part: Some(&|s| part(q.place(s).unwrap_or(0))),
-                    doubt: false,
-                };
-                let accept = |r: Range<usize>, literal: bool| {
-                    q.place(r.start)
-                        .map(|o| j.origin(o))
-                        .is_some_and(|(o, row)| live(o, literal) && !imports.covers(text, line_start + o, idx + row))
-                };
-                scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
-            }
-        }
-        // The same line with its imported names qualified (module
-        // `imports`): a match counts only if it starts in or right after an
-        // inserted qualifier, and is accepted or not as the name it
-        // qualifies. What the line itself reported is not reported again.
-        for q in imports.qualify(&code, idx) {
-            let matched = lexical::normalise(lang, &q.text);
+            let from = line_start;
             let seg = Segment {
                 text: &matched,
                 line: &here,
                 origin: None,
-                note: Some(q.note.clone()),
+                note: None,
                 evidence: line,
                 excerpt: None,
                 from,
                 part: None,
                 doubt: false,
             };
-            let accept = |r: Range<usize>, literal: bool| q.place(r.start).is_some_and(|o| live(o, literal));
-            scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
+            // A line whose first token is an option-bag key that a rendered
+            // logical line was matched at instead belongs to that bag: what the
+            // bag already reported is not reported again from its lines.
+            let in_bag = syntax.is_some_and(|a| a.is_inert(indent) && !a.in_string_literal(indent) && !a.in_comment(indent));
+            if in_bag {
+                let own = trimmed.trim_end_matches(',');
+                if let Some((_, algorithms)) = rendered.iter().rev().find(|(t, _)| t.contains(own)) {
+                    states.lines.entry(idx).or_default().seen.extend(algorithms.iter().cloned());
+                }
+            }
+            if !again {
+                scan_segment(lang, rel_path, &seg, &|r, literal| live(r.start, literal), &mut states, &context, &mut out);
+            }
+            // Names wrapped at the dot, and calls whose arguments are on later
+            // lines: the lines are read as one, and what lies on more than one of
+            // them counts. `middle`: the first one is in a call that starts earlier.
+            let chain_end = &mut chain_ends[usize::from(by_file)];
+            let middle = idx > 0 && idx == *chain_end;
+            let read = match &whole {
+                _ if idx < *chain_end => None,
+                // With a tree there is a text of each call.
+                Some(w) if by_file => syntax.is_none().then(|| w.joined(lang, line_start)).flatten(),
+                _ => {
+                    // A comment that the line starts in can be blanked already.
+                    let brackets = if middle { (open.0, open.1 && *code == *line) } else { (0, false) };
+                    lexical::joined(lang, &code, raw.len(), &text[offset..], syntax.is_none(), Some(brackets))
+                }
+            };
+            if let Some(j) = &read {
+                *chain_end = idx + j.next;
+                if !by_file {
+                    open = j.open;
+                }
+            }
+            if let Some(j) = read.as_ref().filter(|j| !by_file || joined_before.as_ref() != Some(&j.text)) {
+                let matched = lexical::normalise(lang, &j.text);
+                let at = |s: usize| idx + j.origin(s).1;
+                let part = |s: usize| {
+                    let (text, from, start) = j.excerpt(s, middle);
+                    (text, line_start + from, start)
+                };
+                let seg = Segment {
+                    text: &matched,
+                    line: &at,
+                    origin: None,
+                    note: None,
+                    evidence: &j.text,
+                    excerpt: None,
+                    from,
+                    part: Some(&part),
+                    doubt: false,
+                };
+                let accept = |r: Range<usize>, literal: bool| j.spans(&r) && live(j.origin(r.start).0, literal);
+                scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
+                for q in imports.qualify_call(&j.text) {
+                    let matched = lexical::normalise(lang, &q.text);
+                    let at = |s: usize| q.place(s).map_or(idx, at);
+                    let note = Some(q.note.clone());
+                    let seg = Segment {
+                        text: &matched,
+                        line: &at,
+                        origin: None,
+                        note,
+                        evidence: &j.text,
+                        excerpt: None,
+                        from,
+                        part: Some(&|s| part(q.place(s).unwrap_or(0))),
+                        doubt: false,
+                    };
+                    let accept = |r: Range<usize>, literal: bool| {
+                        q.place(r.start)
+                            .map(|o| j.origin(o))
+                            .is_some_and(|(o, row)| live(o, literal) && !imports.covers(text, line_start + o, idx + row))
+                    };
+                    scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
+                }
+            }
+            joined_before = read.map(|j| j.text);
+            // The same line with its imported names qualified (module
+            // `imports`): a match counts only if it starts in or right after an
+            // inserted qualifier, and is accepted or not as the name it
+            // qualifies. What the line itself reported is not reported again.
+            if again {
+                continue;
+            }
+            for q in imports.qualify(&code, idx) {
+                let matched = lexical::normalise(lang, &q.text);
+                let seg = Segment {
+                    text: &matched,
+                    line: &here,
+                    origin: None,
+                    note: Some(q.note.clone()),
+                    evidence: line,
+                    excerpt: None,
+                    from,
+                    part: None,
+                    doubt: false,
+                };
+                let accept = |r: Range<usize>, literal: bool| q.place(r.start).is_some_and(|o| live(o, literal));
+                scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
+            }
         }
     }
     let mut scan = SourceScan { findings: out, incomplete: imports.ran_out(), ..SourceScan::default() };

@@ -908,17 +908,27 @@ impl<'a> Index<'a> {
     /// something else (RX-2): to no known algorithm, which a library, another
     /// key or nothing at all is too, or to one that is not worse for having
     /// another family, size or curve. It counts besides what the reference
-    /// says, and never in the place of it. What is safe by its name alone is
-    /// left out: it can take nothing back.
+    /// says, and never in the place of it, so it can take nothing back: what is
+    /// safe by its name alone is `unknown` here, with the name that the rules ask
+    /// for (`ML-KEM-512` in `cnsa-2.0`). Of a key whose name says nothing, and
+    /// that refers to no known algorithm, it is the size.
     fn own_algorithm_of_key(&self, c: &Component) -> Option<Known> {
         let m = c.crypto.as_ref()?.material.as_ref()?;
         m.algorithm.as_ref()?;
-        let (own, recognised) = self.named_key(c, key_size(m))?;
+        let size = key_size(m);
+        let (mut own, recognised) = self.named_key(c, size)?;
         let by_ref = self.key(c);
+        if !recognised && by_ref.is_none() && size.is_some() {
+            return Some(Known::new(own));
+        }
         let (status, names) = by_ref.as_ref().map_or((QuantumStatus::Unknown, &[][..]), |k| (k.algorithm.status, &k.names));
         let worse = own.status != status && worst_status([own.status, status]) == own.status;
-        if !recognised || own.status == QuantumStatus::Unknown || (own.status.is_pq_safe() && own.status != status && !worse) {
+        if !recognised || own.status == QuantumStatus::Unknown {
             return None;
+        }
+        if own.status.is_pq_safe() && own.status != status && !worse {
+            own.status = QuantumStatus::Unknown;
+            own.nist_quantum_level = 0;
         }
         let own = Known::new(own);
         // `RSA` as the name of a key says nothing that `RSA-2048` does not, but

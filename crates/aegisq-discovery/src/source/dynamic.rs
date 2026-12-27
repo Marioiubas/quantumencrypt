@@ -463,6 +463,7 @@ pub fn scan(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::
     let mut starts = Vec::new();
     let mut offset = 0;
     let mut comments = lexical::Comments::default();
+    let whole = super::code::Code::read(lang, text, syntax);
     for (idx, raw) in text.split_inclusive('\n').enumerate() {
         aegisq_core::clock::tick();
         let line_start = offset;
@@ -489,35 +490,46 @@ pub fn scan(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::
             Some(_) => (!trimmed.is_empty() && !lexical::is_label(lang, trimmed)).then_some(Cow::Borrowed(line)),
             None => comments.strip(lang, line),
         };
-        let Some(code) = code else { continue };
-        // Read once for the line, however many calls it holds.
-        let quotes = OnceCell::new();
-        let live = |s: usize| match syntax {
-            Some(a) => !a.is_inert(line_start + s),
-            None => !quotes.get_or_init(|| lexical::Quotes::new(lang, &code)).inside(s),
-        };
-        for (s, c) in calls_in(lang, &code, false, &mut work, &live) {
-            add(line_start + s, c);
-        }
-        for q in imports.qualify(&code, idx) {
-            for (s, c) in calls_in(lang, &q.text, false, &mut work, &|s| q.origin(s).is_some_and(live)) {
-                add(line_start + q.origin(s).unwrap_or(0), c);
+        // As `super::scan_source_full` does: both readings of the line.
+        let own = whole.as_ref().map(|w| w.line(lang, line_start..offset)).filter(|own| !own.is_empty());
+        let same = code.as_ref().zip(own).is_some_and(|(code, own)| code.starts_with(own));
+        for (by_file, code) in [(false, code), (true, own.map(Cow::Borrowed))] {
+            let Some(code) = code else { continue };
+            let again = by_file && same;
+            // Read once for the line, however many calls it holds.
+            let quotes = OnceCell::new();
+            let live = |s: usize| match syntax {
+                Some(a) => !a.is_inert(line_start + s),
+                None => !quotes.get_or_init(|| lexical::Quotes::new(lang, &code)).inside(s),
+            };
+            if !again {
+                for (s, c) in calls_in(lang, &code, false, &mut work, &live) {
+                    add(line_start + s, c);
+                }
+                for q in imports.qualify(&code, idx) {
+                    for (s, c) in calls_in(lang, &q.text, false, &mut work, &|s| q.origin(s).is_some_and(live)) {
+                        add(line_start + q.origin(s).unwrap_or(0), c);
+                    }
+                }
             }
-        }
-        // Wrapped at the dot: the call starts on this line, and what starts on
-        // a later one is read there.
-        let joined = (line.len() <= super::MAX_LINE && (!imports.is_empty() || may_call(lang, &code)))
-            .then(|| lexical::joined(lang, &code, raw.len(), &text[offset..], syntax.is_none(), None))
-            .flatten();
-        if let Some(j) = joined {
-            let here = |s: usize| Some(j.origin(s)).filter(|(at, line)| *line == 0 && live(*at)).map(|(at, _)| at);
-            for (s, c) in calls_in(lang, &j.text, false, &mut work, &|s| here(s).is_some()) {
-                add(line_start + here(s).unwrap_or(0), c);
-            }
-            for q in imports.qualify_call(&j.text) {
-                let place = |s: usize| q.origin(s).and_then(here).filter(|at| !imports.covers(text, line_start + at, idx));
-                for (s, c) in calls_in(lang, &q.text, false, &mut work, &|s| place(s).is_some()) {
-                    add(line_start + place(s).unwrap_or(0), c);
+            // Wrapped at the dot: the call starts on this line, and what starts on
+            // a later one is read there.
+            let wrapped = line.len() <= super::MAX_LINE && (!imports.is_empty() || may_call(lang, &code));
+            let joined = match &whole {
+                _ if !wrapped => None,
+                Some(w) if by_file => syntax.is_none().then(|| w.joined(lang, line_start)).flatten(),
+                _ => lexical::joined(lang, &code, raw.len(), &text[offset..], syntax.is_none(), None),
+            };
+            if let Some(j) = joined {
+                let here = |s: usize| Some(j.origin(s)).filter(|(at, line)| *line == 0 && live(*at)).map(|(at, _)| at);
+                for (s, c) in calls_in(lang, &j.text, false, &mut work, &|s| here(s).is_some()) {
+                    add(line_start + here(s).unwrap_or(0), c);
+                }
+                for q in imports.qualify_call(&j.text) {
+                    let place = |s: usize| q.origin(s).and_then(here).filter(|at| !imports.covers(text, line_start + at, idx));
+                    for (s, c) in calls_in(lang, &q.text, false, &mut work, &|s| place(s).is_some()) {
+                        add(line_start + place(s).unwrap_or(0), c);
+                    }
                 }
             }
         }

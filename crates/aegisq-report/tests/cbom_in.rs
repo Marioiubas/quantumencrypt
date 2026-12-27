@@ -2284,12 +2284,63 @@ fn a_key_is_read_by_its_own_name_whatever_it_refers_to() {
         ("RSA", "RSA-1024"),
         ("RSA", "RSA-2048"),
         ("server key", "SHA-1"),
-        ("ML-DSA-65", "RSA-1024"),
+        ("ML-DSA-65", "ML-DSA-65"),
         ("EC", "ECDSA-P256"),
         ("EC", "secp256r1"),
         ("ECDH", "X25519"),
     ] {
         assert_eq!(of(name, target), of("k", target), "{name} {target}");
+    }
+}
+
+/// A-2 (X-7) of the review of `22909f2`: the rules have names that are safe by
+/// themselves too, and `cnsa-2.0` one for `ML-KEM-512`. The name of a key is not
+/// lost for that, and nothing is called safe by its name alone.
+#[test]
+fn a_safe_name_of_a_key_is_kept_for_the_rules() {
+    use rules::State::*;
+    let deny = |name: &str| {
+        format!("[[rule]]\nid = \"d\"\ndescription = \"no\"\naction = \"deny\"\nseverity = \"high\"\nmatch.algorithm = [\"{name}\"]\n")
+    };
+    let cnsa = RuleSet::from_bytes(&std::fs::read(repo().join("examples/policies/cnsa-2.0.toml")).unwrap()).unwrap();
+    let of = |name: &str, target: Option<&str>, named: bool, user: Option<Value>| {
+        let m = json!({"type": "public-key", "algorithmRef": target});
+        let mut key = asset("k", name, json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": m}));
+        if !named {
+            key.as_object_mut().unwrap().remove("bom-ref");
+        }
+        let mut all = vec![json!({"type": "library", "bom-ref": "library", "name": "openssl"})];
+        for (r, name) in [("sha1", "SHA-1"), ("rsa", "RSA-2048"), ("mlkem", "ML-KEM-1024"), ("other", "frobnicate")] {
+            all.push(nowhere(asset(r, name, json!({"assetType": "algorithm"}))));
+        }
+        match user {
+            Some(p) => all.extend([nowhere(key), asset("u", "user", p)]),
+            None => all.push(key),
+        }
+        foreign(Value::Array(all))
+    };
+    for target in ["library", "k", "nothing", "sha1", "rsa", "mlkem", "other"].map(Some).into_iter().chain([None]) {
+        for name in ["ML-KEM-512", "ML-DSA-44", "SLH-DSA-SHA2-128s", "X25519MLKEM768"] {
+            for named in [true, false] {
+                let s = of(name, target, named, None);
+                assert!(states(&s, &deny(name)).contains(&Violation), "{target:?} {name} {named}");
+                let e = rules::evaluate(&cnsa, &s.findings, rules::parse_date("2036-01-02").unwrap()).unwrap();
+                assert!(e.entries.iter().any(|e| e.state == Violation), "{target:?} {name} {named}");
+                if !matches!(target, None | Some("mlkem")) {
+                    let own = s.findings.iter().filter(|f| f.finding.algorithm.as_ref().is_some_and(|a| a.name == name));
+                    assert!(
+                        own.clone().count() > 0 && own.clone().all(|f| f.assessment.status == QuantumStatus::Unknown),
+                        "{target:?} {name}"
+                    );
+                }
+            }
+            for p in [
+                json!({"assetType": "certificate", "certificateProperties": {"subjectPublicKeyRef": "k"}}),
+                json!({"assetType": "protocol", "protocolProperties": {"type": "tls", "version": "1.3", "cryptoRefArray": ["k"]}}),
+            ] {
+                assert!(states(&of(name, target, true, Some(p.clone())), &deny(name)).contains(&Violation), "{target:?} {name} {p}");
+            }
+        }
     }
 }
 

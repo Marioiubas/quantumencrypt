@@ -171,7 +171,10 @@ to what an existing command answers. From 1.1 on:
   read by its own name and OID: where these say something weaker, or name a
   family, size or curve that the reference does not have, the key has a second
   finding (RX-2), whatever kind of component the reference leads to. What a
-  key says is safe by its own name only is left out. A
+  key says is safe by its own name only is a second finding too, with the
+  status `unknown`, because the reference says something else (A-2). So is the
+  size of a key without a telling name, where the reference leads to no
+  algorithm (A-3). A
   larger number that is no size of the algorithm (`RFC 8017` for 2048 bits of
   RSA) is "worsened" (RX-1).
 - `diff` can call less information "improved": where the mode `ecb`, the OID
