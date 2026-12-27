@@ -2381,6 +2381,26 @@ fn a_reference_takes_no_name_from_a_key() {
             assert_eq!(violates(name, oid, target), want, "{name} {oid:?} {target:?}");
         }
     }
+    // A cipher in the name of a public key is not one of the key, and is not
+    // passed over; a hash is mostly its fingerprint.
+    let count = |name: &str, oid: Option<&str>| {
+        let mut p = json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": {"type": "public-key", "algorithmRef": "mlkem"}});
+        if let Some(o) = oid {
+            p["oid"] = json!(o);
+        }
+        let s = foreign(json!([asset("k", name, p), nowhere(asset("mlkem", "ML-KEM-1024", json!({"assetType": "algorithm"})))]));
+        s.findings.iter().filter(|f| f.finding.algorithm.as_ref().is_some_and(|a| !a.status.is_pq_safe())).count()
+    };
+    for (name, oid, want) in [
+        ("AES-128 key", None, 1),
+        ("3DES key", None, 1),
+        ("RC4", None, 1),
+        ("k", Some("2.16.840.1.101.3.4.1.6"), 1),
+        ("SHA256:abcdef", None, 0),
+        ("server key", None, 0),
+    ] {
+        assert_eq!(count(name, oid), want, "{name} {oid:?}");
+    }
 }
 
 /// RA-1: `other` is no mode, and a waiver for one key wrap is none for XTS.

@@ -26,8 +26,8 @@ The changes made the sixteenth candidate. Of the gated files `report/src/cbom_in
 |---|---|---|---|
 | T-1, T-2, T-3 | A line of C# is asked first whether it is a directive; what does not close in Ruby is remembered for each bracket; a run of `@` and `$` is counted once. The reader looks at the clock at each step, so a file that takes too long counts as not analysed | `a_sign_repeated_on_one_line_is_read_in_linear_time` (all pairs, 60 KB) and `a_sign_repeated_on_a_very_long_line_is_read_in_linear_time` (single signs and tokens, 600 KB) | yes: T-2 and T-3 in both tests, T-1 in the second |
 | Found by the author with that test | A run of apostrophes or backticks in C# took the square of its length too. It had come in with `97dccee`; the review did not name it | the second | yes |
-| S-1, S-2 | What the grammars of C# and Java get has no sign of a comment where there is none: every open `/*` on a line of C# that starts with `#`, and `/*` or `//` at the start of a part of a text block of Java | `a_text_with_the_signs_of_a_comment_hides_nothing` | yes |
-| S-3, S-4 | `#{` starts no comment in Ruby; a line of C can go on after `\` and CRLF | the same | the same |
+| S-1, S-2 | What the grammars of C# and Java get has no sign of a comment where there is none: every `/*` on a line of C# that starts with `#`, and `/*` or `//` at the start of a part of a text block of Java | `a_text_with_the_signs_of_a_comment_hides_nothing` | yes |
+| S-3, S-4 | `#{` at the start of a line of Ruby is read as code too; a line of C can go on after `\` and CRLF | the same | the same |
 | List B: `#ifdef` in a call of C, `\` at the end of a line in a call of Python | The first is left out as a comment is; the second in `ast/mod.rs` | the same | the same |
 | M-1 | Each launcher has its own list of flags. Each flag was tried in the real `npx`, `npm exec`, `bunx`, `uvx`, `pnpm dlx` and `pipx run`, with programs that say which one runs. A flag that is not on the list leaves the package unknown | `a_flag_of_another_launcher_does_not_name_the_package` | yes |
 | M-2 | `--python` may be a version in a known form only | the same | the same |
@@ -41,11 +41,25 @@ The changes made the sixteenth candidate. Of the gated files `report/src/cbom_in
 
 Before the candidate was pinned, the generator with known answers found that a line inside a block comment of C# that starts with `#` was taken for a directive. Three calls of 22,366 were lost, which `97dccee` finds. It is fixed, with a test. Each fix of S-1 so far has brought something of this kind, so a reviewer should look here first.
 
+Then, still before the pin, an AI agent that knew nothing of the author's reasons was given the change and told to break it. That is no review either. It found:
+
+| What | Since | Done |
+|---|---|---|
+| `#region **/*.cs` hid the rest of a file of C#: the first version looked only at what follows the last `*/` of such a line, and here the `*/` has the sign in it | this change | every `/*` on such a line is blanked: C# has no such comment there |
+| `#region C:\src\` before a `#region src/*.cs`, or `@"` in a part that `#if` leaves out, did the same | this change | a backslash continues no line of C#, and only a comment or string that ends on the line counts |
+| `OpenSSL::Digest.new( #{alg}`, with the name on the next line, was lost: outside a text, `#{` does start a comment | this change | `#{` is code only at the start of a line, in the reading of one line |
+| A text block of Java that begins with `/*`, after a comment with another `/*` in it | older | comments of Java are not nested there |
+| `uvx cpython@3.12.3`, `bunx claude@1.0.0`, `bunx tsc@5.0.0`, `XDG_DATA_HOME` with uvx: pinned, and something else runs | older | the package is in doubt |
+| A public key called `AES-128 key` with an `algorithmRef` passed `cnsa-2.0` in silence | older | the name of a cipher is a second finding; that of a hash is not (SECURITY_ASSUMPTIONS.md) |
+
+All are in the tests named above, or beside them. Its generators were run again on the result: of 17,000 files of C# with random directives 8 miss a call, all with `@"` on a line of `#pragma`, which is no valid code; `97dccee` misses 574. For Java, Ruby, C and Python nothing is missed in 25,000 files.
+
 The first version of the timing test did not fail on `97dccee` for T-1, whose square has a cheap step. The second test, with a line ten times as long, was added for that.
 
 ## Checked against others
 
 - **The launchers themselves:** 286 commands: each flag of npm, bun and uv, given to `npx`, `npm exec`, `bunx` and `uvx`, and what the real program ran in each case. AegisQ names another package than the one that ran in none of those that it approves; in 6 it names the one that ran as a file or as a command of its own, beside the other. In 164 it names no package for certain, also in many where the program does run the first one: that is the safe side.
+- **The same with several flags at once:** 2,680 random commands with one to four flags, `--`, stray words and up to three packages. In 1,327 of them the real program asked for a package. AegisQ was certain in 544 of these, and named every package that was asked for in each.
 - **uv's `--python`:** the forms of a value that are accepted here were tried with a directory of that name beside them; uv takes none of them for the directory.
 
 ## Compared with earlier candidates

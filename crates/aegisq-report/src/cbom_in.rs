@@ -925,7 +925,11 @@ impl<'a> Index<'a> {
         let (status, names) = by_ref.as_ref().map_or((QuantumStatus::Unknown, &[][..]), |k| (k.algorithm.status, &k.names));
         let worse = own.status != status && worst_status([own.status, status]) == own.status;
         if !recognised {
-            return None;
+            // `AES-128` is no public key, whatever the reference says. A hash in
+            // the name of one is mostly its fingerprint.
+            let cipher = |a: &Algorithm| matches!(a.primitive, Primitive::BlockCipher | Primitive::StreamCipher | Primitive::Ae);
+            let own = Known::new(own);
+            return own.names.iter().any(|n| !names.contains(n) && named(n).iter().any(cipher)).then_some(own);
         }
         // `server-ML-KEM-512`, or `ML-KEM-512` with an OID that is not known. It
         // hides nothing, so whatever the reference does not say is kept.

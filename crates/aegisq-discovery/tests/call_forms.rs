@@ -650,6 +650,16 @@ fn a_text_with_the_signs_of_a_comment_hides_nothing() {
         "#:package a@/*\nclass A {",
         "class A {\n#if DEBUG // src/*.cs\n#elif B // src/*.cs\n#else // src/*.cs\n#endif // src/*.cs",
         "class A {\n#error a/*b and c/*d\n#pragma warning disable /*\n#line 1 \"src/*.cs\"",
+        "class A {\n#region **/*.cs",
+        "class A {\n#nullable enable //*@\"a",
+        "class A {\n#region x */*.cs",
+        "class A {\n#region a/*/b",
+        "class A {\n#region src/*/*.cs",
+        "#define X // /*/\nclass A {",
+        "class A {\n#region C:\\src\\\n#region src/*.cs",
+        "class A {\n#region C:\\src\\",
+        "class A {\n#if false\n it's @\"broken\n#endif\n#region src/*.cs",
+        "class A {\n#if false\n it's /* broken\n#endif\n#region src/*.cs",
     ] {
         let want = format!("{} MD5", before.matches('\n').count() + 2);
         both("A.cs", &format!("{before}{end}"), &[&want]);
@@ -663,6 +673,9 @@ fn a_text_with_the_signs_of_a_comment_hides_nothing() {
         let want = format!("{} MD5", before.matches('\n').count() + 2);
         both("A.java", &format!("{before}{end}"), &[&want]);
     }
+    // Java does not nest comments.
+    let cron = "class A {\n /* reads src/*.js */\n String s = \"\"\"\n  /*.js\n  \"\"\";\n void f() { var h = MessageDigest.getInstance(\"MD5\"); }\n String cron = \"0 */5 */2 * * *\";\n}\n";
+    both("A.java", cron, &["6 MD5"]);
     // A comment in the code of such a file is still one.
     let none: &[&str] = &[];
     both("A.java", "class A {\n  String s = \"\"\"\n    a\"\"\";\n  /* MessageDigest.getInstance(\"MD5\"); */\n}\n", none);
@@ -671,6 +684,15 @@ fn a_text_with_the_signs_of_a_comment_hides_nothing() {
     both("a.rb", "s = <<~TXT\n  #{Digest::MD5.hexdigest(x)}\nTXT\n", &["2 MD5"]);
     both("a.rb", "s = \"a\n  #{OpenSSL::PKey::RSA.new(1024)}\n\"\n", &["2 RSA-1024"]);
     both("a.rb", "# {Digest::MD5.hexdigest(x)}\n", none);
+    // Outside a text, `#{` starts a comment.
+    for src in [
+        "Digest.new( #{alg}\n  \"MD5\")",
+        "Digest.new(\n  #{alg}\n  \"MD5\")",
+        "Digest #{x}\n  .new(\"MD5\")",
+        "Digest\n  #{(x}\n  .new(\"MD5\")",
+    ] {
+        both("a.rb", &format!("h = OpenSSL::{src}\n"), &["1 MD5"]);
+    }
     lines_only("A.cs", "class A{ void f(){ var s = $@\"\n#error {MD5.Create()}\n\"; } }\n", &["2 MD5"]);
     for crlf in [false, true] {
         for (src, want) in [

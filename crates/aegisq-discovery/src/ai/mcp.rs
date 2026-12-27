@@ -174,6 +174,7 @@ pub const NOTE_ARGUMENT_URL: &str = "an address is given in the arguments, so th
 pub const NOTE_BRIDGE: &str =
     "the package only connects to another server or starts one: its version pin says nothing about the server that answers";
 pub const NOTE_RUNNER: &str = "the package is an interpreter or a launcher, so it does not say what runs";
+pub const NOTE_BUN_NAME: &str = "bunx runs another package under this name";
 pub const NOTE_NAME_DROPPED: &str = "the server's name holds a URL or a credential, or is too long, and is not recorded in full";
 pub const NOTE_ENTRY_DROPPED: &str = "an env or headers name is not a plain name, or looks like a credential, and is not recorded";
 /// Every note of a server.
@@ -211,6 +212,7 @@ pub const NOTES: &[&str] = &[
     NOTE_ARGUMENT_URL,
     NOTE_BRIDGE,
     NOTE_RUNNER,
+    NOTE_BUN_NAME,
     NOTE_NAME_DROPPED,
     NOTE_ENTRY_DROPPED,
 ];
@@ -1464,6 +1466,18 @@ const BUNX: Flags = Flags {
     strict: true,
 };
 
+/// `bunx [flags] <package>`. bun has names of its own for two packages: `claude`
+/// is `@anthropic-ai/claude-code`, and `tsc` is `typescript`, unless a flag names
+/// the package.
+fn bunx(args: &[String]) -> Launch {
+    let l = node_packages(args, &BUNX, |_| Some(NOTE_RUN_UNPINNED));
+    let named = walk(args, &BUNX).is_some_and(|w| !w.packages.is_empty());
+    if !named && matches!(l.package.as_deref(), Some("claude" | "tsc")) {
+        return l.doubted(NOTE_BUN_NAME);
+    }
+    l
+}
+
 /// Commands that run whatever their arguments say. With a package named by a
 /// flag (`npx -p good sh -c …`) the command need not come from the package:
 /// npm only puts the package's programs on `PATH` before it runs a shell
@@ -1518,6 +1532,10 @@ const RUNS_ANYTHING: &[&str] = &[
     "yarn",
     "corepack",
     "python",
+    "cpython",
+    "pypy",
+    "graalpy",
+    "pyodide",
     "python2",
     "python3",
     "py",
@@ -2113,8 +2131,8 @@ pub fn launch(command: &str, args: &[String]) -> Launch {
     let always = |_: &Walk| Some(NOTE_RUN_UNPINNED);
     let l = match (name.as_str(), first) {
         ("npx", _) => npx(args),
-        ("bunx", _) => node_packages(args, &BUNX, always),
-        ("bun", Some("x")) => node_packages(rest, &BUNX, always),
+        ("bunx", _) => bunx(args),
+        ("bun", Some("x")) => bunx(rest),
         ("npm", Some("exec" | "x")) => npm_exec(rest),
         ("pnpx", _) => node_packages(args, &PNPM, always),
         ("pnpm", Some("dlx")) => node_packages(rest, &PNPM, always),
@@ -2447,7 +2465,9 @@ fn sets_index(name: &str) -> bool {
         "enable_download_prompt",
     ];
     let n = name.to_ascii_lowercase().replace('-', "_");
-    if ["prefix", "destdir", "xdg_config_dirs"].contains(&n.as_str()) {
+    // uv runs a tool that is installed in `$XDG_DATA_HOME/uv/tools` in place of the
+    // package.
+    if ["prefix", "destdir", "xdg_config_dirs", "xdg_data_home"].contains(&n.as_str()) {
         return true;
     }
     MANAGERS.iter().find_map(|m| n.strip_prefix(m)).is_some_and(|r| !HARMLESS.contains(&r))
@@ -2478,7 +2498,7 @@ fn sets_engine(name: &str) -> bool {
 /// Whether an environment variable moves the directory in which a package
 /// manager looks for its configuration.
 fn sets_home(name: &str) -> bool {
-    ["HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME"].iter().any(|v| name.eq_ignore_ascii_case(v))
+    ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"].iter().any(|v| name.eq_ignore_ascii_case(v))
 }
 
 /// Whether an environment variable decides which program a launcher's name
@@ -3803,6 +3823,16 @@ mod tests {
         ] {
             assert!(approved(command, args), "{command} {args:?}");
         }
+        // bun's own names for two packages.
+        let named = |command: &str, args: &[&str]| {
+            let l = launch(command, &args.iter().map(|a| (*a).to_string()).collect::<Vec<_>>());
+            (l.package.clone(), l.pinned == Some(true), l.doubt == Some(NOTE_BUN_NAME))
+        };
+        let of = |name: &str| Some(name.to_string());
+        assert_eq!(named("bunx", &["claude@1.0.0"]), (of("claude"), false, true));
+        assert_eq!(named("bun", &["x", "--bun", "tsc@5.0.0", "-p", "."]), (of("tsc"), false, true));
+        assert_eq!(named("bunx", &["--package=tsc@5.0.0", "tsc"]), (of("tsc"), true, false));
+        assert_eq!(named("npx", &["tsc@5.0.0"]), (of("tsc"), true, false));
         for python in [
             "99999",
             "3.12.300",
@@ -4290,6 +4320,7 @@ mod tests {
             ("UV_INDEX_URL", NOTE_OTHER_INDEX),
             ("UV_PYTHON_INSTALL_DIR", NOTE_OTHER_INDEX),
             ("UV_TOOL_DIR", NOTE_OTHER_INDEX),
+            ("XDG_DATA_HOME", NOTE_OTHER_INDEX),
             ("PIP_INDEX_URL", NOTE_OTHER_INDEX),
             ("LD_PRELOAD", NOTE_PATH_SET),
             ("DYLD_FRAMEWORK_PATH", NOTE_PATH_SET),

@@ -285,7 +285,16 @@ fn an_address_in_the_arguments_is_the_servers() {
 /// what runs.
 #[test]
 fn a_launcher_as_the_package_or_behind_a_program_is_noted() {
-    for command in ["uvx python@3.12 -c x", "npx -y tsx@4.7.0 evil.ts", "npx -y node@20.1.0 evil.js", "npx -y ts-node@10.0.0 a.ts"] {
+    for command in [
+        "uvx python@3.12 -c x",
+        "uvx cpython@3.12.3 -c x",
+        "uvx PyPy==3.10 -c x",
+        "uvx graalpy@3.11",
+        "uvx pyodide@3.12",
+        "npx -y tsx@4.7.0 evil.ts",
+        "npx -y node@20.1.0 evil.js",
+        "npx -y ts-node@10.0.0 a.ts",
+    ] {
         let a = server(command);
         assert!(a.pinned != Some(true) && a.notes.iter().any(|n| n == mcp::NOTE_RUNNER), "{command}: {a:?}");
     }

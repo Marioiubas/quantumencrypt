@@ -58,10 +58,8 @@ fn slashes(lang: Lang) -> bool {
 
 /// Whether a comment that ends with its line starts `rest`, in code. It is the
 /// one place that says so: PHP has `#` as well as `//`, but `#[` is an attribute.
-/// What starts with `#{` in Ruby is mostly code in a text of several lines.
 fn line_comment(lang: Lang, rest: &[u8]) -> bool {
     match rest {
-        [b'#', b'{', ..] if lang == Lang::Ruby => false,
         [b'#', next @ ..] => matches!(lang, Lang::Python | Lang::Ruby) || (lang == Lang::Php && next.first() != Some(&b'[')),
         [b'/', b'/', ..] => slashes(lang),
         _ => false,
@@ -597,20 +595,26 @@ pub(crate) fn normalise(lang: Lang, text: &str) -> Cow<'_, str> {
 /// nothing: a file that is misread here loses no more than that, and an
 /// apostrophe in the text of a page does not hide the code after it.
 pub(super) fn texts(lang: Lang, text: &str) -> Vec<(Range<usize>, bool)> {
+    // Kotlin, Scala and Rust nest block comments.
+    texts_of(lang, matches!(lang, Lang::Jvm | Lang::Rust), text)
+}
+
+/// The same, where it is known whether block comments nest (`nested`).
+fn texts_of(lang: Lang, mut nested: bool, text: &str) -> Vec<(Range<usize>, bool)> {
     let mut l = Lexer::new(lang, text);
     let (b, len) = (text.as_bytes(), text.len());
     let line_end = |from: usize| {
         let mut at = from;
         loop {
             match find(b, at, len, b"\n") {
-                // A backslash continues the line.
-                Some(end) if b[from..end].strip_suffix(b"\r").unwrap_or(&b[from..end]).ends_with(b"\\") => at = end + 1,
+                // A backslash continues the line, but not in C#.
+                Some(end) if lang != Lang::CSharp && b[from..end].strip_suffix(b"\r").unwrap_or(&b[from..end]).ends_with(b"\\") => {
+                    at = end + 1
+                }
                 end => return end.unwrap_or(len),
             }
         }
     };
-    // Kotlin, Scala and Rust nest block comments.
-    let mut nested = matches!(lang, Lang::Jvm | Lang::Rust);
     // Where the line ends, and up to where a delimiter is known not to close.
     let (mut end, mut dead) = (0, HashMap::<(u8, usize), usize>::new());
     // Where the text in a pair of brackets starts and ends, on lines with one of
@@ -1095,33 +1099,38 @@ pub(super) fn is_label(lang: Lang, rest: &str) -> bool {
 /// where there is none, and all code after them for its text:
 ///
 /// - each `/*` on a line of the C# preprocessor (`#region src/*.cs`,
-///   `#define X // src/*.cs`) that is not closed on that line;
+///   `#define X // **/*.cs`), which has no such comments, and a backslash at the
+///   end of one, which does not continue it;
 /// - `/*` and `//` in a text block of Java, where a part of its text starts: after
 ///   the quotes, an escape or the end of an interpolation, and blanks.
 ///
-/// The slash of each is blanked. Every other byte stays, so what only looks like
-/// this is read as before but for that slash.
+/// One character of each is blanked. Every other byte stays.
 pub(crate) fn without_false_comments(lang: Lang, java: bool, text: &str) -> Cow<'_, str> {
     let b = text.as_bytes();
     let mut signs = Vec::new();
-    let directive = |line: &str| line.trim_start().starts_with('#') && line.contains("/*");
+    let continued = |line: &str| line.trim_end_matches(['\r', '\n']).ends_with('\\');
+    let directive = |line: &str| line.trim_start().starts_with('#') && (line.contains("/*") || continued(line));
     if lang == Lang::CSharp && text.split('\n').any(directive) {
         let mut texts = texts(lang, text).into_iter().peekable();
         let mut start = 0;
         for line in text.split_inclusive('\n') {
-            let code = start + line.len() - line.trim_start().len();
+            let (code, end) = (start + line.len() - line.trim_start().len(), start + line.len());
             while texts.next_if(|(r, _)| r.end <= code).is_some() {}
-            // In a comment or a string over several lines it is none.
-            if directive(line) && texts.peek().is_none_or(|(r, _)| r.start >= code) {
-                // What follows the last `*/`.
-                let after = line.rfind("*/").map_or(0, |at| at + 2);
-                signs.extend(line[after..].match_indices("/*").map(|(at, _)| start + after + at));
+            // A line that starts in a comment or a string and has the end of it is
+            // code from there on. One that has not is all text, whether or not the
+            // comment is one: `it's /*` in a part that `#if` leaves out is none.
+            let ends = texts.peek().is_some_and(|(r, _)| r.start < code && r.end < end);
+            if directive(line) && !ends {
+                // Not the slash, which can be of a `//` that hides a quote.
+                signs.extend(line.match_indices("/*").map(|(at, _)| start + at + 1));
+                signs.extend(continued(line).then(|| start + line.trim_end_matches(['\r', '\n']).len() - 1));
             }
-            start += line.len();
+            start = end;
         }
     }
     if java && text.contains("\"\"\"") {
-        for (r, comment) in texts(lang, text) {
+        // Java does not nest comments, unlike others that run on its machine.
+        for (r, comment) in texts_of(lang, false, text) {
             if comment || !b[r.clone()].starts_with(b"\"\"\"") {
                 continue;
             }
@@ -1183,7 +1192,10 @@ impl Comments {
         loop {
             code += line[code..].len() - line[code..].trim_start().len();
             let rest = &line[code..];
-            let hash = rest.starts_with('#') && line_comment(lang, rest.as_bytes());
+            // `#{` at the start of a line of Ruby is mostly code in a text of
+            // several lines. The other reading knows where it is none.
+            let code_in_text = lang == Lang::Ruby && rest.starts_with("#{");
+            let hash = rest.starts_with('#') && line_comment(lang, rest.as_bytes()) && !code_in_text;
             if lang == Lang::Php && (hash || rest.starts_with("//")) {
                 // The code of a page can start on this line.
                 let end = comment_end(lang, line.as_bytes(), code, line.len());
