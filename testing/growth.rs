@@ -15,13 +15,17 @@ use std::time::{Duration, Instant};
 /// Below this the clock and the scheduler decide, not the code.
 const TOO_SHORT_TO_TELL: Duration = Duration::from_millis(40);
 
+/// Lets other work on the machine end. It is not part of a measurement.
+const PAUSE: Duration = Duration::from_millis(500);
+
 /// Asserts that `run` takes linear time on `make(size)`, measured at `size` and
 /// at four times `size`.
 ///
 /// Choose `size` so that a quadratic run at four times the size takes a second
 /// or more: a run that ends within 40 ms passes without a comparison. The best of
 /// up to sixteen attempts counts, because other work on the machine only adds
-/// time, and can last for several attempts. Quadratic code fails all of them.
+/// time. That can last longer than all attempts together, so from the fifth one on
+/// there is a pause before each. Quadratic code fails all of them.
 #[allow(dead_code)] // Not every crate that includes this file has such a test yet.
 pub fn assert_linear<I>(what: &str, size: usize, make: impl Fn(usize) -> I, run: impl Fn(&I)) {
     let (small, large) = (make(size), make(4 * size));
@@ -31,7 +35,10 @@ pub fn assert_linear<I>(what: &str, size: usize, make: impl Fn(usize) -> I, run:
         start.elapsed()
     };
     let (mut short, mut long) = (Duration::MAX, Duration::MAX);
-    for _ in 0..16 {
+    for attempt in 0..16 {
+        if attempt >= 4 {
+            std::thread::sleep(PAUSE);
+        }
         // One slow run of the small input would let quadratic code pass.
         short = (0..3).fold(short, |best, _| best.min(time(&small)));
         long = long.min(time(&large));
