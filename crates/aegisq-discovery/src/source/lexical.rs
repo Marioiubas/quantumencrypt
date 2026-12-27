@@ -66,22 +66,50 @@ fn line_comment(lang: Lang, rest: &[u8]) -> bool {
     }
 }
 
-/// How far after a `<?` in a comment of PHP is looked for code.
+/// How far around a comment of PHP is looked for its tags.
 const TAG: usize = 256;
 
+/// Whether what stands before `at` in its line is of a page, and not code of PHP:
+/// `<h1>C# <?php` and `// see <?php` have the sign of a comment before a tag.
+/// `None` when nothing tells.
+fn in_page(b: &[u8], at: usize) -> Option<bool> {
+    let before = &b[at.saturating_sub(TAG)..at];
+    let before = before.rsplit(|c| *c == b'\n').next().unwrap_or_default();
+    if let Some(tag) = before.windows(2).rev().find(|w| matches!(*w, b"?>" | b"<?")) {
+        return Some(tag == b"?>".as_slice());
+    }
+    // `<h1>`, `</a>`, `<!--`, but not `"<b>"` or `$i<count(`.
+    let element = |i: usize| i == 0 || matches!(before[i - 1], b' ' | b'\t' | b'>');
+    if before.windows(2).enumerate().any(|(i, w)| w[0] == b'<' && (w[1].is_ascii_alphabetic() || matches!(w[1], b'/' | b'!')) && element(i))
+    {
+        return Some(true);
+    }
+    let last = *before.trim_ascii_end().last()?;
+    Some(!(before.contains(&b'$') || matches!(last, b';' | b'{' | b'}' | b'(' | b')' | b',')))
+}
+
 /// Where the comment that starts at `at` and ends with its line ends. In PHP,
-/// also where its code ends, or starts with something to read: `color: #fff` in
-/// a page is no comment, and `// see <?php` in code is one up to its end.
+/// also where its code ends, or where that of a page starts: `color: #fff` in a
+/// page is no comment, and `// see <?php` in code is one up to its end.
 fn comment_end(lang: Lang, b: &[u8], at: usize, end: usize) -> usize {
     // `#fff`, `//cdn.example`: what goes on without a space can be of the page.
     let of_page = !b.get(at + 1 + usize::from(b[at] == b'/')).is_none_or(u8::is_ascii_whitespace);
+    // Nothing tells where the comment is: whether what follows is code.
     let code = |i: usize| {
         let line = b[i..end.min(i + TAG)].split(|c| *c == b'\n').next().unwrap_or_default();
-        line.windows(2).any(|w| w == b"?>" || of_page && is_ident(w[0]) && w[1] == b'(')
+        let call = || {
+            let blank = |c: &u8| matches!(c, b' ' | b'\t' | b'/');
+            line.iter()
+                .enumerate()
+                .any(|(i, c)| *c == b'(' && line[..i].iter().rev().find(|c| !blank(c)).is_some_and(|c| is_ident(*c) || *c == b'*'))
+        };
+        line.windows(2).any(|w| w == b"?>") || (of_page || line.trim_ascii_end().ends_with(b";")) && call()
     };
-    let tag = |i: usize| match b.get(i..i + 2) {
+    // Asked once for a comment, and only if there is a tag in it.
+    let mut page = None;
+    let mut tag = |i: usize| match b.get(i..i + 2) {
         Some(b"?>") => lang == Lang::Php,
-        Some(b"<?") => lang == Lang::Php && code(i + 2),
+        Some(b"<?") if lang == Lang::Php => page.get_or_insert_with(|| in_page(b, at)).unwrap_or_else(|| code(i + 2)),
         _ => false,
     };
     (at..end).find(|i| b[*i] == b'\n' || tag(*i)).unwrap_or(end)
@@ -998,6 +1026,15 @@ impl Comments {
             code += line[code..].len() - line[code..].trim_start().len();
             let rest = &line[code..];
             let hash = rest.starts_with('#') && line_comment(lang, rest.as_bytes());
+            if lang == Lang::Php && (hash || rest.starts_with("//")) {
+                // The code of a page can start on this line.
+                let end = comment_end(lang, line.as_bytes(), code, line.len());
+                code = Some(end).filter(|end| *end < line.trim_end().len())?;
+                if line[code..].starts_with("?>") {
+                    break;
+                }
+                continue;
+            }
             if rest.is_empty() || hash || is_label(lang, rest) {
                 return None;
             } else if slashes(lang) && rest.starts_with("/*") {
@@ -1235,11 +1272,14 @@ fn joins(lang: Lang, before: &str, after: &str) -> bool {
         || (after.starts_with('(') && before.bytes().last().is_some_and(is_ident))
 }
 
-/// `line` without a block comment at its end, closed or not.
+/// `line` without the block comments at its end, the last one closed or not.
 fn without_comment(lang: Lang, line: &str) -> &str {
     let mut line = line.trim_end();
-    if open_comment(lang, line) || line.ends_with("*/") {
-        line = last_block(line).map_or(line, |at| line[..at].trim_end());
+    let mut open = open_comment(lang, line);
+    while open || slashes(lang) && line.ends_with("*/") {
+        let Some(at) = last_block(line) else { break };
+        line = line[..at].trim_end();
+        open = false;
     }
     line
 }
@@ -1259,7 +1299,13 @@ fn last_block(line: &str) -> Option<usize> {
 
 /// Whether a block comment that `line` opens goes on after it.
 fn open_comment(lang: Lang, line: &str) -> bool {
-    slashes(lang) && last_block(line).is_some_and(|at| !line[at + 2..].contains("*/") && !in_quotes(lang, &line[..at]))
+    // `/[/*]/` in JavaScript is a regular expression.
+    let in_class = |before: &str| {
+        let class = |at: usize| !before[at..].contains(']') && before[..at].contains('/');
+        lang == Lang::Js && before.rfind('[').is_some_and(class)
+    };
+    slashes(lang)
+        && last_block(line).is_some_and(|at| !line[at + 2..].contains("*/") && !in_class(&line[..at]) && !in_quotes(lang, &line[..at]))
 }
 
 /// A line without a comment at its end, or the backslash that continues it. An
@@ -1307,8 +1353,9 @@ pub(super) struct Joined {
     parts: Vec<(usize, usize, usize)>,
     /// How many lines after the first one the lines are to be joined again.
     pub(super) next: usize,
-    /// How many brackets are open where that line starts.
-    pub(super) open: usize,
+    /// How many brackets are open where that line starts, and whether it starts in
+    /// a comment.
+    pub(super) open: (usize, bool),
 }
 
 impl Joined {
@@ -1363,15 +1410,19 @@ impl Joined {
 /// again at most. Joined again from there, with the brackets that are open there
 /// ([`Joined::open`]) as `all`, no call is cut because of the line that it starts
 /// on.
-pub(super) fn joined(lang: Lang, line: &str, raw: usize, rest: &str, arguments: bool, all: Option<usize>) -> Option<Joined> {
+pub(super) fn joined(lang: Lang, line: &str, raw: usize, rest: &str, arguments: bool, all: Option<(usize, bool)>) -> Option<Joined> {
     let next = rest.split_inclusive('\n').next()?.trim();
     // Cheap for the many lines that are not wrapped.
-    let open = all.unwrap_or(0);
+    let (open, middle) = all.unwrap_or_default();
+    // A line that starts in a comment is read with a start of one before it.
+    let started = if middle { format!("/*{line}") } else { String::new() };
+    let line = if middle { &started } else { line };
     let mut brackets = if arguments && (open > 0 || line.contains('(')) { open_brackets(lang, line, false, open).0 } else { 0 };
     if brackets == 0
         && (next.is_empty()
             || !(b".?:-&/#(!".contains(&next.as_bytes()[0])
                 || line.trim_end().ends_with(['.', ':', '>', '\\'])
+                || (line.contains('*') && without_comment(lang, line).ends_with(['.', ':', '>']))
                 || line.contains("//")
                 || (line.contains('#') && matches!(lang, Lang::Php | Lang::Ruby))
                 || open_comment(lang, line)))
@@ -1382,7 +1433,9 @@ pub(super) fn joined(lang: Lang, line: &str, raw: usize, rest: &str, arguments: 
     if first.trim().is_empty() {
         return None;
     }
-    let mut out = Joined { text: first.to_string(), parts: vec![(0, 0, 0)], next: 0, open };
+    let mut out = Joined { text: first.to_string(), parts: vec![(0, 0, 0)], next: 0, open: (open, middle) };
+    out.parts.extend(middle.then_some((2, 0, 0)));
+    let one = out.parts.len();
     let mut offset = raw;
     let mut last = line;
     let times = if all.is_some() { 2 } else { 1 };
@@ -1417,8 +1470,8 @@ pub(super) fn joined(lang: Lang, line: &str, raw: usize, rest: &str, arguments: 
         if i >= JOINED_LINES || size > super::MAX_LINE {
             // From the last line that was within, or from this one if only the
             // first one was: the next text must not start where this one does.
-            if next_start.is_none() && out.parts.len() == 1 {
-                out.open = brackets;
+            if next_start.is_none() && out.parts.len() == one {
+                out.open = (brackets, inside);
             }
             let last = out.parts.last().map_or(0, |p| p.2);
             let (_, until) = *next_start.get_or_insert((if last == 0 { i + 1 } else { last }, out.parts.len() + NAME_LINES));
@@ -1431,7 +1484,7 @@ pub(super) fn joined(lang: Lang, line: &str, raw: usize, rest: &str, arguments: 
             break;
         }
         if next_start.is_none() {
-            out.open = brackets;
+            out.open = (brackets, inside);
         }
         if arguments {
             let least;
@@ -1446,7 +1499,7 @@ pub(super) fn joined(lang: Lang, line: &str, raw: usize, rest: &str, arguments: 
         out.text.push_str(next);
     }
     out.next = next_start.map(|n| n.0).or(out.parts.last().map(|p| p.2)).unwrap_or(0);
-    (out.parts.len() > 1).then_some(out)
+    (out.parts.len() > one).then_some(out)
 }
 
 #[cfg(test)]
@@ -1600,14 +1653,23 @@ mod tests {
                 let _ = in_quotes(lang, &src);
                 let first = src.lines().next().unwrap_or("");
                 let (raw, rest) = (src.split_inclusive('\n').next().unwrap_or("").len(), src.split_once('\n').map_or("", |s| s.1));
-                let each = [(false, None), (true, None), (false, Some(0)), (true, Some(0)), (true, Some(2))];
+                let each = [
+                    (false, None),
+                    (true, None),
+                    (false, Some((0, false))),
+                    (true, Some((0, false))),
+                    (true, Some((2, false))),
+                    (true, Some((1, true))),
+                ];
                 for j in each.into_iter().filter_map(|(arguments, all)| joined(lang, first, raw, rest, arguments, all)) {
                     // Every offset maps to the byte it came from, but for the
-                    // spaces that were put between lines.
+                    // spaces that were put between lines, and the start of a comment.
+                    let started = if j.parts.get(1).is_some_and(|p| *p == (2, 0, 0)) { 2 } else { 0 };
                     for (i, b) in j
                         .text
                         .bytes()
                         .enumerate()
+                        .skip(started)
                         .filter(|(i, _)| !(*i > 0 && j.text.as_bytes()[*i] == b' ' && j.parts.iter().any(|p| p.0 == *i)))
                     {
                         assert_eq!(src.as_bytes()[j.origin(i).0], b, "{lang:?}: {src:?}");

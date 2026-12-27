@@ -428,3 +428,42 @@ fn a_key_that_refers_to_no_algorithm_is_compared_by_its_own_name_and_size() {
     }
     pairs.check();
 }
+
+/// RX-1, RA-2: the number of a standard, or one that no key has, is no size.
+#[test]
+fn a_larger_number_that_is_no_size_is_worse() {
+    let mut pairs = Pairs::default();
+    for (name, before, later) in [
+        ("RSA", "2048", &["PKCS#1 v2.2 (RFC 8017)", "99999"][..]),
+        ("DH", "3072", &["RFC 7919"]),
+        ("AES", "256", &["512", "2048", "ISO/IEC 18033-3"]),
+        ("AES", "128", &["1281", "2026-13-45T99:99:99Z"]),
+        ("SHA-2", "256", &["1024", "2240"]),
+        ("Camellia", "256", &["1024", "1280"]),
+    ] {
+        for later in later {
+            let of = |r: &str, set: &str| vec![algorithm(r, name, &json!({"parameterSetIdentifier": set}))];
+            pairs.add(format!("{name} {before} -> {later}"), Want::Worse, |r| of(r, before), |r| of(r, later));
+        }
+    }
+    let of = |r: &str, set: &str| vec![algorithm(r, "BLAKE2b", &json!({"parameterSetIdentifier": set}))];
+    pairs.add("BLAKE2b 224 -> 256".into(), Want::NotWorse, |r| of(r, "224"), |r| of(r, "256"));
+    pairs.check();
+}
+
+/// RX-2: a key keeps its own name and size beside a reference to something else.
+#[test]
+fn a_key_that_refers_to_something_else_is_compared_by_its_own_name_too() {
+    let mut pairs = Pairs::default();
+    for other in ["openssl", "asymmetric key", "SHA-512"] {
+        let of = |r: &str, size: &u32| {
+            let m = json!({"type": "public-key", "algorithmRef": format!("{r}-alg"), "size": size});
+            vec![
+                algorithm(&format!("{r}-alg"), other, &json!({})),
+                asset(r, "RSA key", json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": m})),
+            ]
+        };
+        pairs.ladder(&format!("RSA key of {other}"), &[512, 1024, 2048, 4096], of, u32::to_string);
+    }
+    pairs.check();
+}

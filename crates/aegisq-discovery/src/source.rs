@@ -1625,7 +1625,7 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
     }
     let mut comments = lexical::Comments::default();
     // The line from which lines are joined again, and the brackets open there.
-    let (mut chain_end, mut open) = (0, 0);
+    let (mut chain_end, mut open) = (0, (0, false));
     let imports = imports::Imports::read(lang, text, syntax);
     let context = Context::new(text);
     for (idx, raw) in text.split_inclusive('\n').enumerate() {
@@ -1790,7 +1790,8 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
         // lines: the lines are read as one, and what lies on more than one of
         // them counts.
         let middle = idx > 0 && idx == chain_end;
-        let brackets = if middle { open } else { 0 };
+        // A comment that the line starts in can be blanked already.
+        let brackets = if middle { (open.0, open.1 && *code == *line) } else { (0, false) };
         let read = (idx >= chain_end).then(|| lexical::joined(lang, &code, raw.len(), &text[offset..], syntax.is_none(), Some(brackets)));
         if let Some(j) = read.flatten() {
             (chain_end, open) = (idx + j.next, j.open);

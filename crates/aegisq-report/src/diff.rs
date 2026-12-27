@@ -841,9 +841,11 @@ impl Strength {
                     less(after.bits.or_else(|| by_size(&after)), by_size(before)) || after.size.is_some() && less(after.size, before.size)
                 }
                 Kind::Curve => less(after.bits, before.bits) || after.size.is_some() && less(after.size, before.size),
-                // Of `BLAKE2b` with 256 no table has the bits; with 224 one has.
+                // Of `BLAKE2b` with 256 no table has the bits; with 224 one has. The
+                // larger number in `PKCS#1 (RFC 8017)` or `2048` beside AES is no size.
                 _ => {
-                    let larger = after.size.zip(before.size).is_some_and(|(a, b)| a > b);
+                    let digest = |a: u64| *kind == Kind::Digest && a <= 512;
+                    let larger = after.size.zip(before.size).is_some_and(|(a, b)| a > b && digest(a));
                     let by_bits = after.bits.is_some() || !larger;
                     by_bits && less(after.bits, before.bits) || less(after.size, before.size)
                 }

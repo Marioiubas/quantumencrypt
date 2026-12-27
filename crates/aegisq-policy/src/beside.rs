@@ -142,17 +142,22 @@ pub fn sized(family: Family, size: u32) -> Option<Algorithm> {
 pub fn sized_by(field: &str, known: &[Algorithm], found: &[Algorithm]) -> Vec<Algorithm> {
     // `1024 SHA-256`: the size stands first where there is more.
     let first = field.split_whitespace().next().unwrap_or_default();
-    let Some(size) = key_size(field).or_else(|| key_size(first)) else { return Vec::new() };
     let mut out: Vec<Algorithm> = Vec::new();
-    // 128 beside `AES-GCM` or `AES/CBC/PKCS5Padding`, whose mode is in the name:
-    // `AES-GCM-128` is no name that a table has (XP-2).
-    let open = known.iter().find(|a| a.family == Family::Aes && a.parameter_set.is_none() && a.mode.is_some());
-    if let (Some(a), Ok(bits @ (128 | 192 | 256))) = (open, u16::try_from(size)) {
-        let text = bits.to_string();
-        if !known.iter().chain(found).any(|a| a.family == Family::Aes && a.parameter_set.as_deref() == Some(&text)) {
-            out.push(aes(Some(bits), a.mode.as_deref()));
+    // 128 beside `AES-GCM`, `AES/CBC/PKCS5Padding` or `Rijndael`: `AES-GCM-128` is
+    // no name that a table has (XP-2). Also each number of `128,256`.
+    if let Some(a) = known.iter().find(|a| a.family == Family::Aes && a.parameter_set.is_none()) {
+        // CycloneDX has `other` for XTS and the key wrap, and the name says which.
+        let own = a.name.strip_prefix("AES-").map(str::to_ascii_lowercase);
+        let mode = a.mode.as_deref().filter(|m| *m != "other").or(own.as_deref());
+        let numbers = |bits: u16| field.split(|c: char| !c.is_ascii_digit()).any(|n| n == bits.to_string());
+        for bits in [128, 192, 256].into_iter().filter(|bits| numbers(*bits)) {
+            let text = bits.to_string();
+            if !known.iter().chain(found).any(|a| a.family == Family::Aes && a.parameter_set.as_deref() == Some(&text)) {
+                out.push(aes(Some(bits), mode));
+            }
         }
     }
+    let Some(size) = key_size(field).or_else(|| key_size(first)) else { return out };
     // Each family once: a long name can have a hundred algorithms of one.
     for family in [Family::Rsa, Family::Dh, Family::Dsa, Family::Ecdsa, Family::Ecdh, Family::EdDsa, Family::Xdh] {
         if known.iter().all(|a| a.family != family) {
@@ -381,7 +386,12 @@ mod tests {
             ("rsaEncryption", "\u{661}024", &[]),
             ("rsaEncryption", "", &[]),
             ("ECDSA", "2048", &[]),
-            ("AES", "256", &[]),
+            ("AES", "256", &["AES-256"]),
+            ("AES-GCM", "128,256", &["AES-128-GCM", "AES-256-GCM"]),
+            ("AES-XTS", "128", &["AES-128-XTS"]),
+            ("AES-KW", "128", &["AES-128-KW"]),
+            ("AES-SIV", "256 bits", &["AES-256-SIV"]),
+            ("AES-128-GCM", "256", &[]),
             ("ML-KEM", "768", &[]),
         ] {
             assert_eq!(sizes(name, field), want, "{name} {field:?}");

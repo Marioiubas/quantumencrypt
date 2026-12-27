@@ -2158,3 +2158,54 @@ fn a_long_name_and_a_long_field_take_linear_time() {
     assert_eq!(d.entries.len(), 1, "one finding");
     assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
 }
+
+/// RX-2: a key called `RSA-1024` is one, whatever its `algorithmRef` leads to.
+#[test]
+fn a_reference_hides_nothing_that_a_key_says_of_itself() {
+    use rules::State::*;
+    let deny = |matcher: &str| format!("[[rule]]\nid = \"d\"\ndescription = \"no\"\naction = \"deny\"\nseverity = \"high\"\n{matcher}\n");
+    let of = |name: &str, size: Option<u32>, target: &str, kind: &str| {
+        let m = json!({"type": kind, "algorithmRef": "alg", "size": size});
+        let other = nowhere(asset("alg", target, json!({"assetType": "algorithm"})));
+        foreign(json!([other, asset("k", name, json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": m}))]))
+    };
+    for target in ["openssl", "asymmetric key", "SHA-512", "AES-256", "RSA", "RSA-4096", "ML-DSA-65"] {
+        for size in [Some(1024), None] {
+            for kind in ["public-key", "private-key"] {
+                let s = of("RSA-1024", size, target, kind);
+                for m in [r#"match.algorithm = ["RSA-1024"]"#, r#"match.status = ["classically-broken"]"#] {
+                    assert!(states(&s, &deny(m)).contains(&Violation), "{target} {size:?} {kind} {m}");
+                }
+            }
+        }
+    }
+    // A name that says less, or something stronger, changes nothing.
+    let status = |s: &Snapshot| s.findings.iter().find(|f| f.finding.location.path.contains('k')).map(|f| f.assessment.status);
+    for (name, target) in [("RSA", "RSA-2048"), ("server key", "RSA-2048"), ("ML-DSA-65", "RSA-2048"), ("SHA-1", "RSA-2048")] {
+        let (s, plain) = (of(name, None, target, "public-key"), of("k", None, target, "public-key"));
+        assert_eq!(status(&s), status(&plain), "{name} {target}");
+        assert!(!states(&s, &deny(r#"match.status = ["classically-broken"]"#)).contains(&Violation), "{name} {target}");
+    }
+}
+
+/// RA-1: `other` is no mode, and a waiver for one key wrap is none for XTS.
+#[test]
+fn the_mode_that_a_name_has_is_the_one_that_counts() {
+    use rules::State::*;
+    let rule = |action: &str, m: &str| {
+        let severity = if action == "deny" { "severity = \"high\"\n" } else { "" };
+        format!("[[rule]]\nid = \"{action}\"\ndescription = \"x\"\naction = \"{action}\"\n{severity}match.algorithm = [\"{m}\"]\n")
+    };
+    let of = |name: &str| foreign(json!([with_fields("a", name, Some("128"), None, None)]));
+    for name in ["XTS", "KW", "OCB", "SIV"] {
+        let s = of(&format!("AES-{name}"));
+        assert!(states(&s, &rule("deny", &format!("AES-128-{name}"))).contains(&Violation), "{name}");
+        let waived = format!("{}{}", rule("waive", "AES-128-OTHER"), rule("deny", "AES-*"));
+        assert!(states(&s, &waived).contains(&Violation), "{name}");
+    }
+    // RX-3: other names of AES, and a list.
+    for (name, set) in [("Rijndael", "128"), ("AES cipher", "128"), ("AES-GCM", "128,256"), ("AES-GCM", "128/192/256")] {
+        let s = foreign(json!([with_fields("a", name, Some(set), None, None)]));
+        assert!(states(&s, &rule("deny", "AES-128*")).contains(&Violation), "{name} {set}");
+    }
+}

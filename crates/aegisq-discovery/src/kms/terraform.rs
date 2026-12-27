@@ -1891,7 +1891,7 @@ module "kms" {
         assert!(scan("a.tf", "a.tf", &expressions(800), &mut s).scanned.is_some());
         let started = std::time::Instant::now();
         assert!(scan("a.tf", "a.tf", &expressions(4_500), &mut s).scanned.is_none());
-        // KX-1: one that is an object is compared with the square of its size.
+        // KX-1: a key with an object in it is only allowed as the first one.
         let nested = |keys: usize, sizes: &[usize]| {
             let key = |last: usize| {
                 sizes.iter().rev().fold(last.to_string(), |inner, n| {
@@ -1901,8 +1901,19 @@ module "kms" {
             };
             format!("locals {{\n  m = {{\n{}  }}\n}}\n", (0..keys).map(|i| format!("    {} = 1\n", key(i))).collect::<String>())
         };
-        assert!(scan("a.tf", "a.tf", &nested(3, &[3, 3]), &mut s).scanned.is_some());
-        assert!(scan("a.tf", "a.tf", &nested(30, &[8, 8, 8, 8]), &mut s).scanned.is_none());
+        assert!(scan("a.tf", "a.tf", &nested(1, &[3, 3]), &mut s).scanned.is_some());
+        for (keys, sizes) in [(2, &[3, 3][..]), (30, &[8, 8, 8, 8])] {
+            assert!(scan("a.tf", "a.tf", &nested(keys, sizes), &mut s).scanned.is_none(), "{keys} {sizes:?}");
+        }
+        let read =
+            |members: &str| scan("a.tf", "a.tf", &format!("locals {{\n  m = {{\n{members}  }}\n}}\n"), &mut session()).scanned.is_some();
+        let lookup = |i: usize| format!("    (lookup({{ a = \"b{i}\" }}, var.x)) = 1\n");
+        assert!(read(&format!("{}    k = 1\n    (var.y) = 2\n", lookup(0))));
+        assert!(!read(&format!("{}{}", lookup(0), lookup(1))));
+        // SA-2: also in the collection of a `for` in a template.
+        let template = |i: usize| format!("    \"%{{ for x in {{ a = {i} }} }}x%{{ endfor }}\" = 1\n");
+        assert!(read(&template(0)));
+        assert!(!read(&format!("{}{}", template(0), template(1))));
         assert!(started.elapsed() < std::time::Duration::from_secs(30), "{:?}", started.elapsed());
     }
 

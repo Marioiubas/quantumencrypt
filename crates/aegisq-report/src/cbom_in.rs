@@ -868,22 +868,46 @@ impl<'a> Index<'a> {
             }
         }
         let mut index = Index { bom, components, algorithms, keys: BTreeMap::new() };
-        let sized = |(r, c): (&&'a str, &&'a Component)| Some((*r, Known::new(index.algorithm_of_key(c)?)));
+        let sized = |(r, c): (&&'a str, &&'a Component)| Some((*r, index.algorithm_of_key(c)?));
         let keys = index.components.iter().filter_map(sized).collect();
         index.keys = keys;
         Ok(index)
     }
 
     /// The algorithm of a key that says more than the component it refers to:
-    /// its size, or its own name and OID where it refers to none, since
-    /// `algorithmRef` is optional (XP-5).
-    fn algorithm_of_key(&self, c: &Component) -> Option<Algorithm> {
+    /// its size, or its own name and OID: `algorithmRef` is optional (XP-5), and it
+    /// can lead to something that is no known algorithm or a stronger one (RX-2).
+    /// Then the weaker of the two counts.
+    fn algorithm_of_key(&self, c: &Component) -> Option<Known> {
         let m = c.crypto.as_ref()?.material.as_ref()?;
         // 0 is no size.
         let size = m.size.and_then(|s| u32::try_from(s).ok()).filter(|s| *s > 0);
-        if m.algorithm.is_some() {
-            return Some(with_size(&self.known(m.algorithm.as_deref())?.algorithm, size?));
+        let own = self.named_key(c, size);
+        if m.algorithm.is_none() {
+            return own.map(|(own, _)| Known::new(own));
         }
+        let of_ref = &self.known(m.algorithm.as_deref())?.algorithm;
+        let by_ref = Known::new(size.map_or_else(|| of_ref.clone(), |s| with_size(of_ref, s)));
+        // `AES` as the name of a key says less than `AES-256`, and nothing worse.
+        let weaker = |own: &Algorithm| {
+            let status = by_ref.algorithm.status;
+            by_ref.names.is_empty()
+                || own.status != QuantumStatus::Unknown && own.status != status && worst_status([own.status, status]) == own.status
+        };
+        match own.filter(|(own, recognised)| *recognised && weaker(own)) {
+            Some((own, _)) => {
+                let mut own = Known::new(own);
+                own.names.extend(by_ref.names);
+                Some(own)
+            }
+            None => size.map(|_| by_ref),
+        }
+    }
+
+    /// The algorithm of a key by its own name and OID, with its size, and whether
+    /// these name one that a key can be of.
+    fn named_key(&self, c: &Component, size: Option<u32>) -> Option<(Algorithm, bool)> {
+        let m = c.crypto.as_ref()?.material.as_ref()?;
         if key_kind(c).is_none() && !is_key(m) {
             return None;
         }
@@ -895,11 +919,13 @@ impl<'a> Index<'a> {
         }
         // The SHA-256 in the name of a public key is no algorithm of the key.
         let of_pair = |a: &Algorithm| matches!(purpose(a.primitive), Some(Purpose::Signature | Purpose::KeyEstablishment));
-        if key_kind(c).is_some() && !found.by_name.iter().chain(&found.by_oid).any(of_pair) {
+        let mut named = found.by_name.iter().chain(&found.by_oid);
+        let recognised = if key_kind(c).is_some() { named.any(of_pair) } else { named.next().is_some() };
+        if key_kind(c).is_some() && !recognised {
             own.status = worst_status([own.status, QuantumStatus::Unknown]);
             own.nist_quantum_level = 0;
         }
-        Some(size.map_or_else(|| own.clone(), |s| with_size(&own, s)))
+        Some((size.map_or_else(|| own.clone(), |s| with_size(&own, s)), recognised))
     }
 
     fn known(&self, r: Option<&str>) -> Option<&Known> {

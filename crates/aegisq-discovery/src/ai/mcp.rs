@@ -1768,8 +1768,14 @@ fn pypi_spec(s: &str) -> Spec {
         }
     }
     let rest = rest.trim();
-    let version = match rest.strip_prefix("==").or_else(|| rest.strip_prefix('@')) {
-        Some(v) => Some(v.trim()),
+    // After an `@`, a word that is no version is a directory or an address:
+    // `good @ evildir`, `good @ file:evildir`.
+    let at = rest.strip_prefix('@').map(str::trim);
+    if at.is_some_and(|v| v != "latest" && !exact_pep440(v)) {
+        return Spec::Other;
+    }
+    let version = match rest.strip_prefix("==").map(str::trim).or(at) {
+        Some(v) => Some(v),
         None if rest.is_empty() => None,
         None if rest.starts_with(['=', '<', '>', '!', '~', ';']) => Some(rest),
         None => return Spec::Other,
@@ -2175,9 +2181,12 @@ fn is_address(value: &str) -> bool {
     start.split_once(':').is_some_and(|(scheme, _)| ["http", "https", "ws", "wss"].iter().any(|s| scheme.eq_ignore_ascii_case(s)))
 }
 
-/// Whether an argument starts with a variable, in the forms of the clients.
+/// Whether an argument can be an address with a variable in it, in the forms of
+/// the clients: `${URL}`, ` ${URL}`, `https${REST}`, but not `Bearer ${TOKEN}`.
 fn is_variable(value: &str) -> bool {
-    value.starts_with(['$', '%', '{', '<'])
+    let Some(at) = value.find(['$', '%', '{', '<']) else { return false };
+    let start: String = value[..at].chars().filter(|c| !c.is_whitespace() && !c.is_control()).map(|c| c.to_ascii_lowercase()).collect();
+    ["https:", "http:", "wss:", "ws:"].iter().any(|scheme| scheme.starts_with(&start))
 }
 
 /// Whether a flag of a bridge is known to have a value: by the documentation
@@ -3571,6 +3580,13 @@ mod tests {
             ("uvx", r#""MCP-Proxy==1.0.0", "$URL""#),
             ("uvx", r#""mcp.proxy==1.0.0", "$URL""#),
             ("npx", r#""good@1.0.0", "https://good.example\\@evil.example/sse""#),
+            // SA-4, SX-8 of the review of `6edadcd`: something before the variable.
+            ("npx", r#""mcp-remote@1.0.0", " ${URL}", "--resource", "https://good.example/""#),
+            ("npx", r#""mcp-remote@1.0.0", "\t${URL}", "--resource", "https://good.example/""#),
+            ("npx", r#""supergateway@1.0.0", "--sse= ${URL}", "--cors=https://good.example""#),
+            ("npx", r#""mcp-remote@1.0.0", "https${X}:evil.example/sse", "--resource", "https://good.example/""#),
+            ("npx", r#""mcp-remote@1.0.0", "H${X}", "--resource", "https://good.example/""#),
+            ("npx", r#""mcp-remote@1.0.0", "--no-auth", " ${URL}""#),
         ] {
             assert!(unread(command, args), "{command} {args}");
         }
@@ -3581,8 +3597,33 @@ mod tests {
             r#""mcp-remote@1.0.0", "https://good.example", "--header=${HEADER}", "--auth-timeout=60", "--allow-http""#,
             r#""supergateway@1.0.0", "--sse", "https://good.example", "--oauth2Bearer", "$TOKEN", "--logLevel", "$LEVEL""#,
             r#""good@1.0.0", "$DIRECTORY""#,
+            r#""mcp-remote@1.0.0", "https://good.example", "--allow-header", "Authorization: Bearer ${TOKEN}""#,
+            r#""mcp-remote@1.0.0", "https://good.example", "--header", "X-Key: ${TOKEN}", "--debug""#,
         ] {
             assert!(!unread("npx", args), "{args}");
+        }
+    }
+
+    /// SX-7 of the review of `6edadcd`: what follows an `@` is a version or no
+    /// package of the registry.
+    #[test]
+    fn a_word_after_an_at_that_is_no_version_is_no_package() {
+        for spec in ["good@evildir", "good @ file:evildir", "good @ evildir", "good@", "good[x]@evildir", "good @ latest2", "good@1.0evil"]
+        {
+            assert!(matches!(pypi_spec(spec), Spec::Other), "{spec}");
+        }
+        for (spec, exact) in
+            [("good@1.2.3", true), ("good @ 1.2.3", true), ("good[x]@1.2", true), ("good@latest", false), ("good==1.*", false)]
+        {
+            assert!(matches!(pypi_spec(spec), Spec::Registry { ref name, pinned, .. } if name == "good" && pinned == exact), "{spec}");
+        }
+        for (command, args) in [
+            ("uvx", &["--from", "good @ file:evildir", "good"][..]),
+            ("uvx", &["good@evildir"]),
+            ("pipx", &["run", "--spec", "good @ file:evildir", "good"]),
+        ] {
+            let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
+            assert_eq!(launch(command, &args).package, None, "{command} {args:?}");
         }
     }
 

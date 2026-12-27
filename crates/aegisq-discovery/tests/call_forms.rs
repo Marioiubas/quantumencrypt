@@ -454,3 +454,53 @@ fn a_bracket_in_a_comment_opens_no_call() {
         lines_only("a.kt", &src, &["4 MD5"]);
     }
 }
+
+/// SX-2, SA-3 of the review of `6edadcd`: what looks like a comment in the page
+/// before `<?php` is none, however the call after it is written.
+#[test]
+fn a_page_with_the_sign_of_a_comment_hides_no_call() {
+    for page in [
+        "<font color=#ff0000>",
+        "<h1>C# ",
+        "<a href=//x.y>",
+        "<td bgcolor=#ffffff>",
+        "bgcolor=#fff>",
+        "<p>Order # ",
+        "Order # ",
+        "<!-- # ",
+        "# ",
+    ] {
+        for (call, want) in [
+            ("md5 ($x)", "MD5"),
+            ("md5/* a */($x)", "MD5"),
+            ("sha1 ($x)", "SHA-1"),
+            ("hash ('md5', $x)", "MD5"),
+            ("hash('md5', $x)", "MD5"),
+        ] {
+            both("a.php", &format!("{page}<?php echo {call};\n?></font>\n"), &[&format!("1 {want}")]);
+        }
+        both("a.php", &format!("{page}<?= md5 ($x) ?>\n"), &["1 MD5"]);
+    }
+    both("a.php", "<p>Order # <?php echo openssl_encrypt($a,\n 'des-ede3-cbc', $k);\n?>\n", &["1 3DES"]);
+    // Where a page before the comment is closed, the comment is one of code.
+    both("a.php", "<p><?php hash( // as in <?php foo(\n 'md5', $x);\n", &["1 MD5"]);
+    both("a.php", "<?php\n$h = hash( # it's <?php foo(\n 'md5', $x);\n", &["2 MD5"]);
+}
+
+/// SX-3, SX-5: a call that is read again from a line that starts in a comment.
+#[test]
+fn a_line_that_starts_in_a_comment_is_read_as_one() {
+    both("a.c", "foo(\n  a, /* we\n  don't care */ b);\nx = EVP_get_digestbyname( /* it's\n  old */ \"md5\");\n", &["4 MD5"]);
+    lines_only("a.kt", "foo(\n  a, /* we\n  don't care */ b)\nval h = MessageDigest.getInstance( /* it's\n  old */ \"MD5\")\n", &["4 MD5"]);
+    both("a.php", "<?php\nfoo(\n  $a, /* we\n  don't care */ $b);\n$x = hash( /* it's\n  old */ 'md5', $x);\n", &["5 MD5"]);
+    both("a.js", "foo(/[/*]/);\nconst h = crypto.createHash( /* a\n b */\n 'md5');\n", &["2 MD5"]);
+}
+
+/// SX-4: a comment after the dot that a call is wrapped at.
+#[test]
+fn a_comment_after_the_dot_of_a_wrapped_call_is_left_out() {
+    for comment in ["/* see (old */", "/* old */", "/* a */ /* b */", "// old", ""] {
+        lines_only("a.kt", &format!("val h = MessageDigest. {comment}\ngetInstance(\"MD5\")\n"), &["1 MD5"]);
+        lines_only("A.java", &format!("h = MessageDigest. {comment}\ngetInstance(\"MD5\");\n"), &["1 MD5"]);
+    }
+}

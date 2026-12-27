@@ -1523,7 +1523,31 @@ fn mask_literals(s: &str, open: usize, named: Named, spans: &mut Vec<Range<usize
 }
 
 /// Rule 3: values of names that say what they are.
+///
+/// Where a text can be read in two ways, both are masked: a rule that decides
+/// for one of them shows what the other would hide.
 fn named_values(s: &str, spans: &mut Vec<Range<usize>>) {
+    if named_values_as(s, Reading::Whole, spans) {
+        named_values_as(s, Reading::Parts, spans);
+    }
+}
+
+/// How [`named_values_as`] reads what can be two things.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// `password: a=b` is the value `b` with the type `a`, `password=a f("b")` is
+    /// the call `a f` with the value `b`, and `SECRETS={"password": "x"}` in a
+    /// literal is one value.
+    Whole,
+    /// `password: a=b` is the value `a=b`, `password=a f("b")` is the value `a`,
+    /// and the names in a value have values of their own.
+    Parts,
+}
+
+/// [`named_values`] in one reading. Returns whether the text can be read in the
+/// other way too: when it is `false`, that one finds the same.
+fn named_values_as(s: &str, reading: Reading, spans: &mut Vec<Range<usize>>) -> bool {
+    let mut two = false;
     let b = s.as_bytes();
     let ident = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'$');
     let mut i = 0;
@@ -1592,16 +1616,20 @@ fn named_values(s: &str, spans: &mut Vec<Range<usize>>) {
         let padding = |eq: usize| {
             let rest = b[eq + 1..].strip_prefix(b"\"").or(b[eq + 1..].strip_prefix(b"'")).unwrap_or(&b[eq + 1..]);
             let blank = rest.iter().take(64).take_while(|c| c.is_ascii_whitespace()).count();
-            // `password: str= "x"` has a type, and `key: str= x`.
-            !starts_with_type(&s[at..eq])
-                && !b[eq - 1].is_ascii_whitespace()
-                && (blank > 0 || rest.is_empty())
-                && !matches!(rest.get(blank), Some(b'"' | b'\''))
+            // `password: str= "x"` has a type.
+            !b[eq - 1].is_ascii_whitespace() && (blank > 0 || rest.is_empty()) && !matches!(rest.get(blank), Some(b'"' | b'\''))
         };
         let typed = (b[at - 1] == b':' && !name.contains('-')).then_some(at).and_then(|t| after_type(b, t));
-        if let Some(eq) = typed.filter(|eq| !padding(*eq) && is_type_before(s, start, at, *eq, named)) {
-            at = eq + 1;
-            colon = false;
+        if let Some(eq) = typed {
+            let whole = !padding(eq);
+            // `key: str= x` has a type too.
+            let parts = (whole || starts_with_type(&s[at..eq])) && is_type_before(s, start, at, eq, named);
+            two |= whole != parts;
+            let is_type = if reading == Reading::Whole { whole } else { parts };
+            if is_type {
+                at = eq + 1;
+                colon = false;
+            }
         }
         at = skip_spaces(b, at);
         // `'?token=' + 'x'`: the quotation mark after the operator closes the
@@ -1629,10 +1657,14 @@ fn named_values(s: &str, spans: &mut Vec<Range<usize>>) {
                 break;
             }
             let own = s[value..call].trim_end();
-            // `password=tigerlily login("bob")`: the word before is the value.
+            // `password=tigerlily login("bob")`: the word before is the value, and
+            // `password => hexdigest String("x")` has it in the call.
             let words = own.trim_end_matches([' ', ':', '&', '[', ']']);
             if words.rsplit_once(' ').is_some_and(|(before, call)| !call.starts_with([':', '.']) && !is_before_call(before)) {
-                break;
+                two = true;
+                if reading == Reading::Parts {
+                    break;
+                }
             }
             let of = last_name(own).to_ascii_lowercase();
             // `os.environ.get("KEY")`, `ENV.fetch("KEY")`, `env::var("KEY")`.
@@ -1778,8 +1810,11 @@ fn named_values(s: &str, spans: &mut Vec<Range<usize>>) {
         // `SECRETS={"password": "x"}` in a literal: the word of a shell ends at
         // the blank, and the names in it have values of their own. So has the
         // one in `secret: password: x`.
-        i = if long || text.ends_with(':') { at } else { end };
+        let inside = long || text.ends_with(':');
+        two |= inside;
+        i = if inside && reading == Reading::Parts { at } else { end };
     }
+    two
 }
 
 /// Whether the text from `at` to the `=` at `eq` is the type of the name at
@@ -1935,6 +1970,7 @@ fn command_values(s: &str, inner: bool, spans: &mut Vec<Range<usize>>) {
     let mysql = commands.mysql;
     // The command that an option at `at` is of, and not a path: `/lib/mysql`,
     // but `/usr/bin/mysql`. Also `$MYSQL` and `$(MYSQL)`.
+    // `Some(true)` after `openssl`, whose options have one hyphen and long names.
     let of_mysql = |at: usize, names: [&str; 2]| {
         let words = s[clip_at(s, at, 256)..at].split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ','));
         let is_one = |w: &str| {
@@ -1949,13 +1985,16 @@ fn command_values(s: &str, inner: bool, spans: &mut Vec<Range<usize>>) {
             let variable = own.strip_prefix('$').map(|v| v.trim_start_matches(['{', '(']).to_ascii_lowercase());
             names.iter().any(|n| own.starts_with(n) || variable.as_ref().is_some_and(|v| v.starts_with(n)))
         };
-        // `mysql -px; openssl s_client -srppass y`: the last command counts.
-        let (mut found, mut ended) = (false, false);
+        // Where one command ends and which is the last is not known for sure
+        // (`mysql -e "a; b" -px`, `mysql x; sudo $DB -px`), so all of them count.
+        let (mut found, mut ended, mut openssl) = (false, false, false);
         for w in words {
-            found = is_one(w) || found && !(ended && w.starts_with("openssl"));
+            let one = is_one(w);
+            openssl = !one && (openssl || ended && w.starts_with("openssl"));
+            found |= one;
             ended = w.ends_with([';', '|', '&']);
         }
-        found
+        found.then_some(openssl)
     };
     let mut i = 0;
     while i < b.len() {
@@ -2000,18 +2039,25 @@ fn command_values(s: &str, inner: bool, spans: &mut Vec<Range<usize>>) {
                     || (c.is_ascii_graphic() || *c >= 0x80)
                         && !matches!(c, b'$' | b'`' | b')' | b';' | b',' | b'|' | b'\\' | b'<' | b'>' | b'-')
             };
-            if b.get(at - 1) == Some(&b'p') && b.get(at).is_some_and(starts) && of_mysql(i, ["mysql", "mariadb"]) {
-                let Some(value) = attached(s, i, at, inner) else {
-                    i = at;
-                    continue;
-                };
-                if ["port", "path", "print", "plugin", "prefix", "package", "profile", "protocol"].contains(&&s[at - 1..value.end]) {
-                    i = value.end;
-                    continue;
+            let of = (b.get(at - 1) == Some(&b'p') && b.get(at).is_some_and(starts)).then(|| of_mysql(i, ["mysql", "mariadb"])).flatten();
+            if let Some(openssl) = of {
+                let len = b[i..].iter().take(64).take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')).count();
+                let option = &s[i..i + len];
+                // `mysql x; tool -passphrase y`: the password `assphrase`, or an
+                // option with one. Both are masked, but after `openssl`.
+                let long = option.len() > 3 && named_secret(option.trim_start_matches('-')) != Named::No
+                    || commands.any() && commands.value(s, i, word_end(i)).is_some();
+                if !(long && openssl) {
+                    let value = attached(s, i, at, inner);
+                    const NAMES: [&str; 8] = ["port", "path", "print", "plugin", "prefix", "package", "profile", "protocol"];
+                    let other = |v: &Range<usize>| NAMES.contains(&&s[at - 1..v.end]) || ["-cipher", "-ciphersuites"].contains(&option);
+                    let end = value.as_ref().map_or(at, |v| v.end.max(at));
+                    spans.extend(value.filter(|v| !other(v)));
+                    if !long {
+                        i = end;
+                        continue;
+                    }
                 }
-                i = value.end.max(at);
-                spans.push(value);
-                continue;
             }
         }
         // An option of one of the commands above.
@@ -2109,7 +2155,7 @@ fn command_values(s: &str, inner: bool, spans: &mut Vec<Range<usize>>) {
                 }
             }
             // `mysqladmin -u root password x`.
-            if word == "password" && mysql && of_word && of_mysql(start, ["mysqladmin", "mariadb-admin"]) {
+            if word == "password" && mysql && of_word && of_mysql(start, ["mysqladmin", "mariadb-admin"]).is_some() {
                 let value = if !before.is_ascii_whitespace() && b.get(i) == Some(&before) {
                     next_argument(s, i + 1)
                 } else {

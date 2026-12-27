@@ -154,7 +154,8 @@ fn has_object(expr: &Expression) -> bool {
 ///
 /// # Errors
 ///
-/// Returns a cut error at `key_start` if the maximum is exceeded.
+/// Returns a cut error at `key_start` if the maximum is exceeded, or if a key after the first one
+/// has an object in it.
 pub(super) fn check_object_key<'i>(
     input: &mut Input<'i>,
     keys: usize,
@@ -162,11 +163,13 @@ pub(super) fn check_object_key<'i>(
     key_len: usize,
     key_start: &<Input<'i> as Stream>::Checkpoint,
 ) -> ModalResult<()> {
-    // Long keys take longer to compare when they are alike: a name or a text as one piece, any other
-    // expression node by node, and with an object in it every member with every other, at each level.
+    // Long keys take longer to compare when they are alike: a name or a text as one piece, and any
+    // other expression node by node. That of two objects has no useful bound, and Terraform takes
+    // only a text, a number or a boolean for a key. So there is at most one with an object in it, the
+    // first, and what it is compared with has none.
     let steps = match key {
         ObjectKey::Ident(_) | ObjectKey::Expression(Expression::String(_)) => key_len / 32,
-        ObjectKey::Expression(expr) if has_object(expr) => (key_len / 8).saturating_pow(2),
+        ObjectKey::Expression(expr) if has_object(expr) => usize::MAX,
         ObjectKey::Expression(_) => key_len / 2,
     };
     let work = keys.saturating_mul(2).saturating_mul(steps.saturating_add(1));
