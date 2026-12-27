@@ -467,5 +467,24 @@ fn a_key_that_refers_to_something_else_is_compared_by_its_own_name_too() {
         };
         pairs.ladder(&format!("RSA key of {other}"), &[512, 1024, 2048, 4096], of, u32::to_string);
     }
+    // RX-1, RX-2 of the review of `51814f5`: no algorithm there, and no `bom-ref`.
+    for target in [Some("library"), Some("itself"), Some("nothing"), Some("rsa"), None] {
+        for named in [true, false] {
+            let of = |r: &str, size: &u32| {
+                let to = target.map(|t| if t == "itself" { r.to_string() } else { format!("{r}-{t}") });
+                let m = json!({"type": "public-key", "algorithmRef": to, "size": size});
+                let mut key = asset(r, "RSA key", json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": m}));
+                if !named {
+                    key.as_object_mut().unwrap().remove("bom-ref");
+                    key["evidence"] = json!({"occurrences": [{"location": format!("bom-ref:{r}")}]});
+                }
+                let library = json!({"type": "library", "bom-ref": format!("{r}-library"), "name": "openssl"});
+                vec![library, algorithm(&format!("{r}-rsa"), "RSA", &json!({})), key]
+            };
+            // The name `RSA` of a reference gets the size of the key.
+            let what = if target == Some("rsa") { "key of RSA" } else { "RSA key of" };
+            pairs.ladder(&format!("{what} {target:?} {named}"), &[512, 1024, 2048, 4096], of, u32::to_string);
+        }
+    }
     pairs.check();
 }

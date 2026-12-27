@@ -2205,6 +2205,94 @@ fn a_reference_hides_nothing_that_a_key_says_of_itself() {
     }
 }
 
+/// RX-1, RX-2, RX-3 of the review of `51814f5`: what a reference leads to that is
+/// no algorithm (a library, another key, the key itself, nothing), a key without
+/// a `bom-ref`, and a reference that is broken for another reason.
+#[test]
+fn a_key_is_read_by_its_own_name_whatever_it_refers_to() {
+    use rules::State::*;
+    let deny = |matcher: &str| format!("[[rule]]\nid = \"d\"\ndescription = \"no\"\naction = \"deny\"\nseverity = \"high\"\n{matcher}\n");
+    let material = |of: Value| json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": of});
+    let targets = || {
+        let certificate = json!({"assetType": "certificate", "certificateProperties": {}});
+        vec![
+            json!({"type": "library", "bom-ref": "library", "name": "openssl"}),
+            json!({"type": "application", "bom-ref": "application", "name": "app"}),
+            nowhere(asset("key", "k2", material(json!({"type": "secret-key"})))),
+            nowhere(asset("certificate", "c", certificate)),
+            nowhere(asset("sha1", "SHA-1", json!({"assetType": "algorithm"}))),
+            nowhere(asset("rc4", "RC4", json!({"assetType": "algorithm"}))),
+        ]
+    };
+    let of = |name: &str, size: Option<u32>, target: Option<&str>, kind: &str, named: bool, user: Option<Value>| {
+        let mut key = asset("k", name, material(json!({"type": kind, "algorithmRef": target, "size": size})));
+        if !named {
+            key.as_object_mut().unwrap().remove("bom-ref");
+        }
+        let mut all = targets();
+        match user {
+            Some(p) => all.extend([nowhere(key), asset("u", "user", p)]),
+            None => all.push(key),
+        }
+        foreign(Value::Array(all))
+    };
+    let packs = ["cnsa-2.0", "eu-pqc-roadmap", "nist-ir-8547"]
+        .map(|p| RuleSet::from_bytes(&std::fs::read(repo().join(format!("examples/policies/{p}.toml"))).unwrap()).unwrap());
+    let violates = |s: &Snapshot, rules: &RuleSet| {
+        let e = rules::evaluate(rules, &s.findings, rules::parse_date("2036-01-02").unwrap()).unwrap();
+        e.entries.iter().any(|e| e.state == Violation)
+    };
+    let references = ["library", "application", "key", "certificate", "k", "nothing", "sha1", "rc4"].map(Some);
+    for target in references.into_iter().chain([None]) {
+        for kind in ["public-key", "private-key"] {
+            for named in [true, false] {
+                for (name, size) in [("RSA-1024", Some(1024)), ("RSA-1024", None), ("RSA", Some(1024))] {
+                    let s = of(name, size, target, kind, named, None);
+                    for m in [r#"match.algorithm = ["RSA-1024"]"#, r#"match.status = ["classically-broken"]"#, r#"match.family = ["rsa"]"#]
+                    {
+                        assert!(states(&s, &deny(m)).contains(&Violation), "{target:?} {kind} {named} {name} {size:?} {m}");
+                    }
+                    for pack in &packs {
+                        assert!(violates(&s, pack), "{target:?} {kind} {named} {name} {size:?}");
+                    }
+                }
+                for (name, size) in [("RSA-2048", Some(2048)), ("RSA-2048", None), ("ECDSA-P256", None)] {
+                    let s = of(name, size, target, kind, named, None);
+                    let m = format!("match.algorithm = [\"{name}\"]");
+                    assert!(states(&s, &deny(&m)).contains(&Violation), "{target:?} {kind} {named} {name} {size:?}");
+                    for pack in &packs {
+                        assert!(violates(&s, pack), "{target:?} {kind} {named} {name} {size:?}");
+                    }
+                }
+            }
+        }
+        for p in [
+            json!({"assetType": "certificate", "certificateProperties": {"subjectPublicKeyRef": "k"}}),
+            json!({"assetType": "protocol", "protocolProperties": {"type": "tls", "version": "1.3", "cryptoRefArray": ["k"]}}),
+        ] {
+            let s = of("RSA-1024", Some(1024), target, "public-key", true, Some(p.clone()));
+            let mut used = s.findings.iter().filter(|f| !f.finding.location.path.starts_with("bom-ref:"));
+            assert!(used.any(|f| f.assessment.status == QuantumStatus::ClassicallyBroken), "{target:?} {p}");
+        }
+    }
+    // One finding for a key whose name says no more than its reference does.
+    let of = |name: &str, target: &str| {
+        let key = asset("k", name, material(json!({"type": "public-key", "algorithmRef": "alg"})));
+        foreign(json!([nowhere(asset("alg", target, json!({"assetType": "algorithm"}))), key])).findings.len()
+    };
+    for (name, target) in [
+        ("RSA", "RSA-1024"),
+        ("RSA", "RSA-2048"),
+        ("server key", "SHA-1"),
+        ("ML-DSA-65", "RSA-1024"),
+        ("EC", "ECDSA-P256"),
+        ("EC", "secp256r1"),
+        ("ECDH", "X25519"),
+    ] {
+        assert_eq!(of(name, target), of("k", target), "{name} {target}");
+    }
+}
+
 /// RA-1: `other` is no mode, and a waiver for one key wrap is none for XTS.
 #[test]
 fn the_mode_that_a_name_has_is_the_one_that_counts() {

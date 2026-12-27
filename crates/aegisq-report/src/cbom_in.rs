@@ -71,6 +71,7 @@ use aegisq_policy::{assess, worst_status, AssessedFinding, Assessment, DeclaredS
 use serde::de::{IgnoredAny, IntoDeserializer};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// CBOMs larger than this are refused before they are parsed.
@@ -834,6 +835,7 @@ struct Index<'a> {
 }
 
 /// An algorithm component, and the names of everything recognised in it.
+#[derive(Clone)]
 struct Known {
     algorithm: Algorithm,
     names: Vec<String>,
@@ -873,7 +875,7 @@ impl<'a> Index<'a> {
         let sized = |(r, c): (&&'a str, &&'a Component)| Some((*r, Known::new(index.algorithm_of_key(c)?)));
         let keys = index.components.iter().filter_map(sized).collect();
         index.keys = keys;
-        let own = index.components.iter().filter_map(|(r, c)| Some((*r, index.own_algorithm_of_key(r, c)?))).collect();
+        let own = index.components.iter().filter_map(|(r, c)| Some((*r, index.own_algorithm_of_key(c)?))).collect();
         index.own = own;
         Ok(index)
     }
@@ -890,24 +892,44 @@ impl<'a> Index<'a> {
         key_size(m).map(|size| with_size(by_ref, size))
     }
 
+    /// The algorithm of the key `c`, with its size, whether or not it has a
+    /// `bom-ref` to look it up by: CycloneDX does not ask for one.
+    fn key(&self, c: &Component) -> Option<Cow<'_, Known>> {
+        let m = c.crypto.as_ref()?.material.as_ref()?;
+        if c.bom_ref.is_none() {
+            if let Some(a) = self.algorithm_of_key(c) {
+                return Some(Cow::Owned(Known::new(a)));
+            }
+        }
+        self.of_key(c.bom_ref.as_deref(), m).map(Cow::Borrowed)
+    }
+
     /// What a key says of itself beside an `algorithmRef` that leads to
-    /// something else (RX-2): to no known algorithm, or to a stronger one, or
-    /// to one of the same status where the key names a size or a curve that
-    /// the reference does not have. It counts besides what the reference
-    /// says, and never in the place of it.
-    fn own_algorithm_of_key(&self, r: &str, c: &Component) -> Option<Known> {
+    /// something else (RX-2): to no known algorithm, which a library, another
+    /// key or nothing at all is too, or to one that is not worse for having
+    /// another family, size or curve. It counts besides what the reference
+    /// says, and never in the place of it. What is safe by its name alone is
+    /// left out: it can take nothing back.
+    fn own_algorithm_of_key(&self, c: &Component) -> Option<Known> {
         let m = c.crypto.as_ref()?.material.as_ref()?;
         m.algorithm.as_ref()?;
         let (own, recognised) = self.named_key(c, key_size(m))?;
-        let by_ref = self.of_key(Some(r), m)?;
-        let status = by_ref.algorithm.status;
-        if !recognised || own.status == QuantumStatus::Unknown || worst_status([own.status, status]) != own.status {
+        let by_ref = self.key(c);
+        let (status, names) = by_ref.as_ref().map_or((QuantumStatus::Unknown, &[][..]), |k| (k.algorithm.status, &k.names));
+        let worse = own.status != status && worst_status([own.status, status]) == own.status;
+        if !recognised || own.status == QuantumStatus::Unknown || (own.status.is_pq_safe() && own.status != status && !worse) {
             return None;
         }
         let own = Known::new(own);
-        // `RSA` as the name of a key says nothing that `RSA-2048` does not.
-        let says_more = |n: &String| !by_ref.names.contains(n) && named(n).iter().any(|a| a.parameter_set.is_some() || a.curve.is_some());
-        (own.algorithm.status != status || own.names.iter().any(says_more)).then_some(own)
+        // `RSA` as the name of a key says nothing that `RSA-2048` does not, but
+        // it does beside `SHA-1`. `EC` is said of every curve.
+        let elliptic = |f: Family| matches!(f, Family::Ecdsa | Family::Ecdh | Family::Xdh | Family::EdDsa);
+        let families: Vec<Family> = names.iter().flat_map(|n| named(n)).map(|a| a.family).collect();
+        let other_family = |f: Family| !families.iter().any(|g| *g == f || (elliptic(*g) && elliptic(f)));
+        let says_more = |n: &String| {
+            !names.contains(n) && named(n).iter().any(|a| a.parameter_set.is_some() || a.curve.is_some() || other_family(a.family))
+        };
+        (worse || own.names.iter().any(says_more)).then_some(own)
     }
 
     /// The algorithm of a key by its own name and OID, with its size, and whether
@@ -1431,10 +1453,7 @@ fn primary_algorithm(c: &Component, asset: &AssetKind, index: &Index) -> Option<
     match asset {
         AssetKind::Algorithm => index.algorithm(c.bom_ref.as_deref()).or_else(|| Some(algorithm_of(c))),
         AssetKind::Certificate(info) => info.public_key_algorithm.clone().or_else(|| info.signature_algorithm.clone()),
-        AssetKind::KeyMaterial { .. } => {
-            let known = c.crypto.as_ref().and_then(|p| p.material.as_ref()).and_then(|m| index.of_key(c.bom_ref.as_deref(), m));
-            known.map(|k| k.algorithm.clone())
-        }
+        AssetKind::KeyMaterial { .. } => index.key(c).map(|k| k.algorithm.clone()),
         AssetKind::Protocol(_) | AssetKind::Library(_) => None,
     }
 }
@@ -1445,10 +1464,13 @@ fn by_own_name(c: &Component, asset: &AssetKind, index: &Index) -> Option<(Asset
     let p = c.crypto.as_ref()?;
     let key = match asset {
         AssetKind::KeyMaterial { .. } => c.bom_ref.as_deref(),
-        AssetKind::Certificate(_) => p.certificate.as_ref().and_then(|cp| cp.public_key.as_deref()),
-        _ => None,
+        AssetKind::Certificate(_) => Some(p.certificate.as_ref()?.public_key.as_deref()?),
+        _ => return None,
     };
-    let own = index.own.get(key?)?.algorithm.clone();
+    let own = match key {
+        Some(r) => index.own.get(r)?.algorithm.clone(),
+        None => index.own_algorithm_of_key(c)?.algorithm,
+    };
     let mut asset = asset.clone();
     if let AssetKind::Certificate(info) = &mut asset {
         info.public_key_algorithm = Some(own.clone());
@@ -1472,7 +1494,9 @@ impl Budget {
     fn take(&mut self, n: usize, of: &Finding) -> Result<(), CbomError> {
         self.findings += n;
         if self.findings > MAX_FINDINGS {
-            return Err(CbomError::Unsupported(format!("the CBOM has more than {MAX_FINDINGS} occurrences, the limit for CBOM input")));
+            return Err(CbomError::Unsupported(format!(
+                "the occurrences of the CBOM give more than {MAX_FINDINGS} findings, the limit for CBOM input"
+            )));
         }
         self.hold(serde_json::to_string(of).map_or(usize::MAX, |s| s.len()).saturating_mul(n))
     }

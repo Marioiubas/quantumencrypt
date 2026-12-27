@@ -1617,7 +1617,7 @@ const DLX: Flags =
 /// `name[@version]` or `@scope/name[@version]`. An archive is a local file,
 /// `owner/repo` a repository or a directory, and a version with a colon or a
 /// slash an alias (`good@npm:evil@1.0.0`) or an address
-/// (`git@host:owner/repo`).
+/// (`git@host:owner/repo`). A variable in it (`good@${V}`) can stand for either.
 fn npm_spec(s: &str) -> Spec {
     if s.contains("://") {
         return Spec::Other;
@@ -1634,7 +1634,7 @@ fn npm_spec(s: &str) -> Spec {
         Some(scoped) => scoped.split_once('/').is_some_and(|(scope, n)| registry_name(scope) && registry_name(n)),
         None => registry_name(name),
     };
-    if !known || name.len() > 214 || version.is_some_and(|v| v.contains([':', '/', '@'])) {
+    if !known || name.len() > 214 || version.is_some_and(|v| v.contains([':', '/', '@', '$', '%'])) {
         return Spec::Other;
     }
     Spec::Registry {
@@ -1682,13 +1682,14 @@ const UVX_INDEX: &[&str] = &["--index", "--index-url", "--extra-index-url", "--d
 fn uvx(args: &[String]) -> Launch {
     let Some(mut w) = walk(args, &UVX) else { return dropped("pypi") };
     let one = |s: &str| package("pypi", s, pypi_spec, Some(NOTE_UVX_UNPINNED));
+    let beside = |s: &str| package("pypi", s, requirement, Some(NOTE_UVX_UNPINNED));
     // What `--from` names, beside the command it is for.
     let named = Walk { packages: w.packages.clone(), positional: w.positional.clone(), ..Walk::default() };
     let mut all: Vec<Launch> = w.specs().iter().map(|s| one(s)).collect();
     for (flag, value) in &w.flags {
         let Some(v) = value.as_deref() else { continue };
         match flag.as_str() {
-            "--with" => all.extend(v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(one)),
+            "--with" => all.extend(v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(beside)),
             // A directory, and a file that lists packages.
             "--with-editable" | "--with-requirements" => all.push(Launch { note: Some(NOTE_PACKAGE_PATH), ..Launch::default() }),
             _ => {}
@@ -1715,9 +1716,10 @@ const PIPX: Flags = Flags {
 fn pipx(args: &[String]) -> Launch {
     let Some(mut w) = walk(args, &PIPX) else { return dropped("pypi") };
     let one = |s: &str| package("pypi", s, pypi_spec, Some(NOTE_RUN_UNPINNED));
+    let beside = |s: &str| package("pypi", s, requirement, Some(NOTE_RUN_UNPINNED));
     let named = Walk { packages: w.packages.clone(), positional: w.positional.clone(), ..Walk::default() };
     let mut all: Vec<Launch> = w.specs().iter().map(|s| one(s)).collect();
-    all.extend(w.flags.iter().filter(|(f, _)| f == "--with").filter_map(|(_, v)| v.as_deref()).map(one));
+    all.extend(w.flags.iter().filter(|(f, _)| f == "--with").filter_map(|(_, v)| v.as_deref()).map(beside));
     let mut l = run_with(packages(all), false, &named);
     // The arguments of pip may name an index.
     if w.has(&["-i", "--index-url", "--pip-args"]) {
@@ -1748,7 +1750,14 @@ fn other_python(w: &Walk) -> bool {
 /// `name[extras]`, with `==version` or uv's `@version`; any other
 /// requirement (`>=1.0`, `==1.*`) is a range. A name with a slash or an
 /// archive's ending is a local path.
+///
+/// What follows an `@` is a version only in the package that is run, and not
+/// with a blank in it: for uv, `good @ 1.2.3` and ` good@1.2.3` are the directory
+/// `1.2.3`, as `good@1.2.3` is for `--with` ([`requirement`]).
 fn pypi_spec(s: &str) -> Spec {
+    if s.contains('@') && s.contains(char::is_whitespace) {
+        return Spec::Other;
+    }
     let s = s.trim();
     if s.contains("://") {
         return Spec::Other;
@@ -1769,8 +1778,8 @@ fn pypi_spec(s: &str) -> Spec {
     }
     let rest = rest.trim();
     // After an `@`, a word that is no version is a directory or an address:
-    // `good @ evildir`, `good @ file:evildir`.
-    let at = rest.strip_prefix('@').map(str::trim);
+    // `good@evildir`, `good@file:evildir`.
+    let at = rest.strip_prefix('@');
     if at.is_some_and(|v| v != "latest" && !exact_pep440(v)) {
         return Spec::Other;
     }
@@ -1784,6 +1793,16 @@ fn pypi_spec(s: &str) -> Spec {
         name: name.to_string(),
         version: version.filter(|v| super::manifests::plausible_version(v)).map(str::to_string),
         pinned: version.is_some_and(exact_pep440),
+    }
+}
+
+/// A requirement as PEP 508 has it: what follows an `@` is where the
+/// package is, and never its version.
+fn requirement(s: &str) -> Spec {
+    if s.contains('@') {
+        Spec::Other
+    } else {
+        pypi_spec(s)
     }
 }
 
@@ -3608,12 +3627,26 @@ mod tests {
     /// package of the registry.
     #[test]
     fn a_word_after_an_at_that_is_no_version_is_no_package() {
-        for spec in ["good@evildir", "good @ file:evildir", "good @ evildir", "good@", "good[x]@evildir", "good @ latest2", "good@1.0evil"]
-        {
+        for spec in [
+            "good@evildir",
+            "good @ file:evildir",
+            "good @ evildir",
+            "good@",
+            "good[x]@evildir",
+            "good@latest2",
+            "good@1.0evil",
+            // Seen with uvx: each of these runs the directory `1.2.3`.
+            "good @ 1.2.3",
+            "good @1.2.3",
+            " good@1.2.3",
+            "good[x] @ 1.2.3",
+            "good\t@1.2.3",
+            "good @ latest",
+        ] {
             assert!(matches!(pypi_spec(spec), Spec::Other), "{spec}");
         }
         for (spec, exact) in
-            [("good@1.2.3", true), ("good @ 1.2.3", true), ("good[x]@1.2", true), ("good@latest", false), ("good==1.*", false)]
+            [("good@1.2.3", true), ("good[x]@1.2", true), ("good@latest", false), ("good==1.*", false), (" good == 1.2.3 ", true)]
         {
             assert!(matches!(pypi_spec(spec), Spec::Registry { ref name, pinned, .. } if name == "good" && pinned == exact), "{spec}");
         }
@@ -3621,9 +3654,31 @@ mod tests {
             ("uvx", &["--from", "good @ file:evildir", "good"][..]),
             ("uvx", &["good@evildir"]),
             ("pipx", &["run", "--spec", "good @ file:evildir", "good"]),
+            // SX-2 of the review of `51814f5`.
+            ("uvx", &["--from", "good @ 1.2.3", "good"]),
+            ("uvx", &["--from", "good[x] @ 1.2.3", "good"]),
+            ("uvx", &["good @ 1.2.3"]),
+            ("uv", &["tool", "run", "--from", "good @ 1.2.3", "good"]),
+            ("uvx", &["--with", "good@1.2.3", "good==1.0"]),
+            ("uvx", &["--with", "good[x]@1.2.3", "--from", "good==1.0", "good"]),
+            ("pipx", &["run", "--with", "good@1.2.3", "good==1.0"]),
+            ("npx", &["good@${V}"]),
+            ("npx", &["-y", "@scope/good@$V"]),
+            ("bunx", &["good@%V%"]),
         ] {
             let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
-            assert_eq!(launch(command, &args).package, None, "{command} {args:?}");
+            let l = launch(command, &args);
+            assert!(l.package.is_none() || l.more.iter().any(|l| l.package.is_none()), "{command} {args:?}");
+        }
+        for (command, args) in [
+            ("uvx", &["--from", "good@1.2.3", "good"][..]),
+            ("uvx", &["--with", "good==1.2.3", "good==1.2.3"]),
+            ("pipx", &["run", "--spec", "good==1.2.3", "good"]),
+            ("pipx", &["run", "good@1.2.3"]),
+            ("npx", &["good@1.2.3"]),
+        ] {
+            let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
+            assert_eq!(launch(command, &args).pinned, Some(true), "{command} {args:?}");
         }
     }
 

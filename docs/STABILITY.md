@@ -168,8 +168,10 @@ to what an existing command answers. From 1.1 on:
   rate the algorithm. A stated level of `AES` without a size, whose status is
   `unknown`, is not kept and not compared, and a level of 0 counts as none
   given. A key with an `algorithmRef` is also
-  read by its own name and OID: where these say something weaker, or a size
-  that the reference does not have, the key has a second finding (RX-2). A
+  read by its own name and OID: where these say something weaker, or name a
+  family, size or curve that the reference does not have, the key has a second
+  finding (RX-2), whatever kind of component the reference leads to. What a
+  key says is safe by its own name only is left out. A
   larger number that is no size of the algorithm (`RFC 8017` for 2048 bits of
   RSA) is "worsened" (RX-1).
 - `diff` can call less information "improved": where the mode `ecb`, the OID

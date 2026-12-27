@@ -482,9 +482,31 @@ fn a_page_with_the_sign_of_a_comment_hides_no_call() {
         both("a.php", &format!("{page}<?= md5 ($x) ?>\n"), &["1 MD5"]);
     }
     both("a.php", "<p>Order # <?php echo openssl_encrypt($a,\n 'des-ede3-cbc', $k);\n?>\n", &["1 3DES"]);
+    // SX-1 of the review of `51814f5`: a page that ends like code.
+    for page in [
+        "Order&nbsp;#",
+        "  Order (#",
+        "Ticket (#",
+        "Invoice, #",
+        "  Total $5, #",
+        "Section 1) # ",
+        ".a { background:url(//cdn.x/",
+        ".a { top: 0 } #",
+        "var a = 1; // ",
+    ] {
+        for call in ["md5 ($x)", "md5($x)", "md5/* a */($x)", "hash ('md5', $x)"] {
+            both("a.php", &format!("{page}<?php echo {call}; ?>)\n"), &["1 MD5"]);
+            both("a.php", &format!("{page}<?= {call} ?>.png); }}\n"), &["1 MD5"]);
+        }
+        // With a space after it, `#` can as well be a comment in code.
+        if !page.ends_with(' ') {
+            both("a.php", &format!("{page}<?php echo openssl_encrypt($a,\n  'des-ede3-cbc', $k); ?>)\n"), &["1 3DES"]);
+        }
+    }
     // Where a page before the comment is closed, the comment is one of code.
     both("a.php", "<p><?php hash( // as in <?php foo(\n 'md5', $x);\n", &["1 MD5"]);
     both("a.php", "<?php\n$h = hash( # it's <?php foo(\n 'md5', $x);\n", &["2 MD5"]);
+    both("a.php", "<?php\n$h = hash( // see <?php foo();\n 'md5', $x);\n", &["2 MD5"]);
 }
 
 /// SX-3, SX-5: a call that is read again from a line that starts in a comment.
@@ -494,6 +516,17 @@ fn a_line_that_starts_in_a_comment_is_read_as_one() {
     lines_only("a.kt", "foo(\n  a, /* we\n  don't care */ b)\nval h = MessageDigest.getInstance( /* it's\n  old */ \"MD5\")\n", &["4 MD5"]);
     both("a.php", "<?php\nfoo(\n  $a, /* we\n  don't care */ $b);\n$x = hash( /* it's\n  old */ 'md5', $x);\n", &["5 MD5"]);
     both("a.js", "foo(/[/*]/);\nconst h = crypto.createHash( /* a\n b */\n 'md5');\n", &["2 MD5"]);
+    // SX-3 of the review of `51814f5`: a slash before a list is no regular expression.
+    both("a.js", "const u = base + '/x'; const h = [crypto.createHash /* old\n one */ ('md5')];\n", &["1 MD5"]);
+    // SA-3: an apostrophe in a comment before the one that goes on.
+    lines_only("a.kt", "foo(\n  a, /* we\n  don't care */ b); val h = MessageDigest./* a\n */getInstance(\"MD5\")\n", &["3 MD5"]);
+    lines_only("a.kt", "foo(/* don't */); val h = MessageDigest./* a\n */getInstance(\"MD5\")\n", &["1 MD5"]);
+    both("a.c", "foo(/* don't */); x = EVP_md5 /* a\n */ ();\n", &["1 MD5"]);
+    both("a.php", "<?php\nfoo(/* don't */); $h = md5 /* a\n */ ($x);\n", &["2 MD5"]);
+    // SX-4: the line that ends a comment has one of its own.
+    both("a.c", "x = EVP_get_digestbyname( /* see\n above */ // weak\n \"md5\");\n", &["1 MD5"]);
+    both("a.php", "<?php\n$h = hash( /* see\n above */ // weak\n 'md5', $x);\n", &["2 MD5"]);
+    lines_only("a.kt", "val h = MessageDigest.getInstance( /* see\n above */ // weak\n \"MD5\")\n", &["1 MD5"]);
 }
 
 /// SX-4: a comment after the dot that a call is wrapped at.

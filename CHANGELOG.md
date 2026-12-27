@@ -16,6 +16,14 @@ Decided by the owner on 2026-12-23 (docs/REVIEW_GATES.md). The reviewer must be 
 
 `aegisq scan` starts itself once more, as the hidden command `parser-process`, to run the C parsers for source code. When they crash, use too much memory (over 1 GiB of address space; Linux only) or do not answer within 5 seconds, that one file is scanned with line rules only and the scan is incomplete. Before, such a file could end the whole scan, or use all memory of the machine. The findings are the same. A scan of many source files takes longer: 2.8 s instead of 2.0 s for AegisQ's own code. The process is not a sandbox. Library users choose with the new `ScanOptions::parser`; the default parses in the caller's process as before (docs/THREAT_MODEL.md, T5b).
 
+### Fixes after the AI review of `51814f5` (2026-12-27)
+
+The review and the author's answer are in [docs/review/ai/2026-12-27-51814f5](docs/review/ai/2026-12-27-51814f5/SUMMARY.md). What changes for a user:
+
+- **Source code**: `Order (#<?= md5 ($id) ?>)` and other text of a page that ends like code before `#` or `//` hides no call of PHP any more. A call wrapped at a comment is found also where a comment before it has an apostrophe, or where the line that ends the comment has a `//` comment of its own.
+- **MCP servers (security)**: `uvx --from "good @ 1.2.3" good` and `uvx --with good@1.2.3 …` run a directory called `1.2.3`, and are no longer taken for the package `good`. A version with a variable in it (`npx good@${V}`) names no package either.
+- **CBOMs of other tools (security)**: a key is read by its own name and size also where its `algorithmRef` leads to a library, another key, itself or nothing, where it has no `bom-ref`, and where the reference is broken for another reason (`RSA-2048` beside SHA-1).
+
 ### Fixes after the AI review of `6edadcd` (2026-12-27)
 
 The review and the author's answer are in [docs/review/ai/2026-12-27-6edadcd](docs/review/ai/2026-12-27-6edadcd/SUMMARY.md). Most of what it found had come in with the fixes before. What changes for a user:

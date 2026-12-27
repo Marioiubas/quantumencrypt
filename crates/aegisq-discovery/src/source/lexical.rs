@@ -85,7 +85,9 @@ fn in_page(b: &[u8], at: usize) -> Option<bool> {
         return Some(true);
     }
     let last = *before.trim_ascii_end().last()?;
-    Some(!(before.contains(&b'$') || matches!(last, b';' | b'{' | b'}' | b'(' | b')' | b',')))
+    // `Total $5, #<?php`, `Order&nbsp;#<?php` and `url(//<?=` end like code: what
+    // follows has to tell.
+    (!(before.contains(&b'$') || matches!(last, b';' | b'{' | b'}' | b'(' | b')' | b','))).then_some(true)
 }
 
 /// Where the comment that starts at `at` and ends with its line ends. In PHP,
@@ -94,6 +96,9 @@ fn in_page(b: &[u8], at: usize) -> Option<bool> {
 fn comment_end(lang: Lang, b: &[u8], at: usize, end: usize) -> usize {
     // `#fff`, `//cdn.example`: what goes on without a space can be of the page.
     let of_page = !b.get(at + 1 + usize::from(b[at] == b'/')).is_none_or(u8::is_ascii_whitespace);
+    // `$h = hash( // see <?php foo();` goes on after its line. With nothing
+    // before the comment, there is nothing that could.
+    let alone = || b[..at].iter().rev().take(TAG).take_while(|c| **c != b'\n').all(u8::is_ascii_whitespace);
     // Nothing tells where the comment is: whether what follows is code.
     let code = |i: usize| {
         let line = b[i..end.min(i + TAG)].split(|c| *c == b'\n').next().unwrap_or_default();
@@ -103,7 +108,7 @@ fn comment_end(lang: Lang, b: &[u8], at: usize, end: usize) -> usize {
                 .enumerate()
                 .any(|(i, c)| *c == b'(' && line[..i].iter().rev().find(|c| !blank(c)).is_some_and(|c| is_ident(*c) || *c == b'*'))
         };
-        line.windows(2).any(|w| w == b"?>") || (of_page || line.trim_ascii_end().ends_with(b";")) && call()
+        line.windows(2).any(|w| w == b"?>") || (of_page || alone() && line.trim_ascii_end().ends_with(b";")) && call()
     };
     // Asked once for a comment, and only if there is a tag in it.
     let mut page = None;
@@ -1299,13 +1304,16 @@ fn last_block(line: &str) -> Option<usize> {
 
 /// Whether a block comment that `line` opens goes on after it.
 fn open_comment(lang: Lang, line: &str) -> bool {
-    // `/[/*]/` in JavaScript is a regular expression.
+    // `/[/*]/` in JavaScript is a regular expression, and `a + '/x'; [b /*` is not.
     let in_class = |before: &str| {
-        let class = |at: usize| !before[at..].contains(']') && before[..at].contains('/');
+        let regex = |r: &str| !r.starts_with([' ', '\t']) && !r.contains(['"', '\'', '`', ';']);
+        let class = |at: usize| !before[at..].contains(']') && before[..at].rfind('/').is_some_and(|slash| regex(&before[slash + 1..at]));
         lang == Lang::Js && before.rfind('[').is_some_and(class)
     };
-    slashes(lang)
-        && last_block(line).is_some_and(|at| !line[at + 2..].contains("*/") && !in_class(&line[..at]) && !in_quotes(lang, &line[..at]))
+    // The apostrophe in a comment before it opens no string. JavaScript has
+    // regular expressions with the signs of a comment in them.
+    let in_text = |before: &str| if lang == Lang::Js { in_quotes(lang, before) } else { in_text(lang, before) };
+    slashes(lang) && last_block(line).is_some_and(|at| !line[at + 2..].contains("*/") && !in_class(&line[..at]) && !in_text(&line[..at]))
 }
 
 /// A line without a comment at its end, or the backslash that continues it. An
@@ -1450,7 +1458,11 @@ pub(super) fn joined(lang: Lang, line: &str, raw: usize, rest: &str, arguments: 
         let before = std::mem::replace(&mut last, raw);
         // The rest of a comment between the parts, up to its line's code.
         let inside = open_comment(lang, &out.text);
-        let next = if inside { raw.trim_end() } else { without_tail(lang, raw) };
+        let next = match raw.find("*/").filter(|_| inside) {
+            Some(end) => &raw[..end + 2 + without_tail(lang, &raw[end + 2..]).len()],
+            None if inside => raw.trim_end(),
+            None => without_tail(lang, raw),
+        };
         let from = offset + (next.len() - next.trim_start().len());
         let next = next.trim_start();
         offset += raw.len();
