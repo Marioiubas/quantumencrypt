@@ -12,7 +12,7 @@ Commit `6edadcd89b45b1300cdddece6585d4f21763fe262724ff4a622ca6cbc8620b46`, compa
 
 `material.rs` and `material/shapes.rs` are unchanged and were approved earlier.
 
-**In short:** the reported inputs of the last review are masked now, and on 3.5 million lines of real source no real secret is lost (MB). But the four fixes each show secrets that the old program hid. All three reviewers came to this without knowing of each other, and the lead repeated every finding of list A.
+**In short:** the reported inputs of the last review are masked now, and on 3.5 million lines of real source no real secret is lost (MB). But three of the fixes each show secrets that the old program hid. All three reviewers came to this without knowing of each other, and the lead repeated every finding of list A.
 
 ## Read and checked
 
@@ -49,7 +49,7 @@ Cause: quotation marks are counted from the start of the line to the start of th
 
 ## List B
 
-MB-4 (`auth_token: method=HMAC-SHA1` hides the name; the safe side), MA-6 (`-cipher` becomes `-cip[REDACTED]`; goes with MA-1), MX-4 (`.\mysql.exe`, `../mysql`; older), MX-5 (double quotes in backticks; older), MX-6 (slower, in proportion). From the lead: names in a map that are no secret names (`DB_PASSWORDS={"bob": "…"}`), a second item in a list, a value before `and` or `or`, and what is left of XU-3 (`; sudo openssl`, `/usr/bin/openssl`, ` ;openssl`). All but the last are as in the old program. A line on each in the text at the head of the module is enough.
+MB-4 (`auth_token: method=HMAC-SHA1` hides the name; the safe side), MA-6 (`-cipher` becomes `-cip[REDACTED]`; goes with MA-1), MX-4 (`.\mysql.exe`, `../mysql`; older), MX-5 (double quotes in backticks; older), MX-6 (slower, in proportion). From the lead: names in a map that are no secret names (`DB_PASSWORDS={"bob": "…"}`), a second item in a list, a value before `and` or `or`, and what is left of XU-3 (`; sudo openssl`, `/usr/bin/openssl`, ` ;openssl`). All are as in the old program; `7691e3b` hid the first and last form of XU-3. A line on each in the text at the head of the module is enough.
 
 ## Old findings
 

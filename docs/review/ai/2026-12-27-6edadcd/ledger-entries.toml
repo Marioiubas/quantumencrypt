@@ -1,0 +1,15 @@
+# Proposed ledger entry from the AI review of 2026-12-27 of commit 6edadcd.
+# PROPOSED ONLY: the owner decides. It is an AI review, not a human one, and
+# holds for the exact SHA-256. Paths with changes requested have no entry.
+# The 52 unchanged paths that were approved earlier have theirs in the ledger
+# or in the ledger-entries.toml of the earlier reviews; they are not repeated.
+
+[[review]]
+path = "crates/aegisq-discovery/src/kms/terraform.rs"
+sha256 = "8390a14e86844b5dbd457de5b24ef707be65cc588bf744cb53088ca1fec348dc"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-27 (branch claude/ai-review-6edadcd)"
+date = 2026-12-27
+scope = "The changes since the content approved before, which are one test; the rest was not read again and rests on that review. Excludes the vendored parser it calls (changes requested there), third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-27-6edadcd/U4-terraform-kms.md. Reviewers: SA; adversary SX; V. Open there: SA-6 info. Reviewers and author are AI models, possibly of the same family."
