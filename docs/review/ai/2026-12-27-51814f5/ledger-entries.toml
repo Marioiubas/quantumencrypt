@@ -1,0 +1,55 @@
+# Proposed ledger entries from the AI review of 2026-12-27 of commit 51814f5.
+# PROPOSED ONLY: the owner decides. It is an AI review, not a human one, and
+# holds for the exact SHA-256. Paths with changes requested have no entry.
+# The 52 unchanged paths that were approved earlier have theirs in the ledger
+# or in the ledger-entries.toml of the earlier reviews; they are not repeated.
+
+[[review]]
+path = "crates/aegisq-core/src/untrusted.rs"
+sha256 = "b202ba30c131f713d2f0fc044d7d15d0003c9ee0addeceb22dfb9a02e60e505b"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-27 (branch claude/ai-review-51814f5)"
+date = 2026-12-27
+scope = "The product code of the file, with most care for the changes since 6edadcd, and generated and real lines compared with the two candidates before. Excludes its tests, the callers in other crates, third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-27-51814f5/U1-material.md. Reviewers: MA, MB; adversary MX; V. Open there: MA13-1 = MB-1 = MX-1, MA13-2 = MB-2, MX-3, MB-4 low; MA13-3, MA13-4, MB-3, MX-2, MX-4 info. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/kms/terraform.rs"
+sha256 = "3381b9195f319e39a895d25c896d53b6098f6b32e7c034d02d99fcac30006a46"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-27 (branch claude/ai-review-51814f5)"
+date = 2026-12-27
+scope = "The changes since the content approved before, which are one test; the rest was not read again and rests on that review. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-27-51814f5/U4-terraform-kms.md. Reviewers: SA; adversary SX; V. Open there: none. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "vendor/hcl-edit/src/parser/nesting.rs"
+sha256 = "da1bd3a49a442e1a09cde360f846f48c237954916858acb2dc89dcc46b5e0fad"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-27 (branch claude/ai-review-51814f5)"
+date = 2026-12-27
+scope = "The whole file, with the places of the vendored parser that call it. The withheld input of the last review was not available; its class was tested. Excludes the rest of the vendored parser, long fuzzing, memory, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-27-51814f5/U4-terraform-kms.md. Reviewers: SA; adversary SX; V. Open there: SX-6 = SA-6 low. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-report/src/diff.rs"
+sha256 = "522a5d1a7aeb3e50e0f9d32e8d508c0a2b0da1a656eb21e03eea79a4af2e6047"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-27 (branch claude/ai-review-51814f5)"
+date = 2026-12-27
+scope = "The whole file (RA) and lines 1-1560 (RX), with generated pairs of CBOMs. Excludes cbom_in.rs, for which changes are requested, signed input, AI assets, third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-27-51814f5/U7-reports.md. Reviewers: RA; adversary RX; V. Open there: RX-5, RA-6n info. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-policy/src/beside.rs"
+sha256 = "3d2613f1f9b66096c187ef67a205791707c46b0a0d941e0061eb3d12b9d5ed82"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-27 (branch claude/ai-review-51814f5)"
+date = 2026-12-27
+scope = "The whole file, with deny rules and waivers on generated components. Excludes rules.rs and data policies (unchanged), third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-27-51814f5/U9-policy-rules.md. Reviewers: RA; adversary RX; V. Open there: RX-6 = RA-3n low. Reviewers and author are AI models, possibly of the same family."
