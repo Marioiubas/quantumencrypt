@@ -2344,6 +2344,45 @@ fn a_safe_name_of_a_key_is_kept_for_the_rules() {
     }
 }
 
+/// C-1 of the review of `97dccee`: the same for a name with more in it, and for
+/// one with an OID that is not known. A key does not pass for having a reference.
+#[test]
+fn a_reference_takes_no_name_from_a_key() {
+    use rules::State::*;
+    let cnsa = RuleSet::from_bytes(&std::fs::read(repo().join("examples/policies/cnsa-2.0.toml")).unwrap()).unwrap();
+    let violates = |name: &str, oid: Option<&str>, target: Option<&str>| {
+        let mut p = json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": {"type": "public-key"}});
+        if let Some(t) = target {
+            p["relatedCryptoMaterialProperties"]["algorithmRef"] = json!(t);
+        }
+        if let Some(o) = oid {
+            p["oid"] = json!(o);
+        }
+        let mut all = vec![json!({"type": "library", "bom-ref": "library", "name": "openssl"}), asset("k", name, p)];
+        for (r, name) in [("rsa", "RSA-2048"), ("mlkem", "ML-KEM-1024"), ("mldsa", "ML-DSA-87"), ("other", "frobnicate")] {
+            all.push(nowhere(asset(r, name, json!({"assetType": "algorithm"}))));
+        }
+        let s = foreign(Value::Array(all));
+        let e = rules::evaluate(&cnsa, &s.findings, rules::parse_date("2036-01-02").unwrap()).unwrap();
+        let on = |f: &str| e.entries.iter().any(|e| e.state == Violation && e.rule_id.contains(f));
+        (on("ml-kem"), on("ml-dsa"))
+    };
+    let unknown = Some("1.3.6.1.4.1.22554.5.6.1");
+    for (name, oid, want) in [
+        ("server-ML-KEM-512", None, (true, false)),
+        ("ML-KEM-512 public key", None, (true, false)),
+        ("ML-KEM-512 (server)", None, (true, false)),
+        ("ML-KEM-512", unknown, (true, false)),
+        ("foo-ML-DSA-44-key", None, (false, true)),
+        ("ML-DSA-44", unknown, (false, true)),
+        ("server key", None, (false, false)),
+    ] {
+        for target in [None, Some("library"), Some("k"), Some("nothing"), Some("mlkem"), Some("mldsa"), Some("rsa"), Some("other")] {
+            assert_eq!(violates(name, oid, target), want, "{name} {oid:?} {target:?}");
+        }
+    }
+}
+
 /// RA-1: `other` is no mode, and a waiver for one key wrap is none for XTS.
 #[test]
 fn the_mode_that_a_name_has_is_the_one_that_counts() {

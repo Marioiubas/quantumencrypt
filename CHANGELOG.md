@@ -16,6 +16,15 @@ Decided by the owner on 2026-12-23 (docs/REVIEW_GATES.md). The reviewer must be 
 
 `aegisq scan` starts itself once more, as the hidden command `parser-process`, to run the C parsers for source code. When they crash, use too much memory (over 1 GiB of address space; Linux only) or do not answer within 5 seconds, that one file is scanned with line rules only and the scan is incomplete. Before, such a file could end the whole scan, or use all memory of the machine. The findings are the same. A scan of many source files takes longer: 2.8 s instead of 2.0 s for AegisQ's own code. The process is not a sandbox. Library users choose with the new `ScanOptions::parser`; the default parses in the caller's process as before (docs/THREAT_MODEL.md, T5b).
 
+### Fixes after the AI review of `97dccee` (2026-12-27)
+
+The review and the author's answer are in [docs/review/ai/2026-12-27-97dccee](docs/review/ai/2026-12-27-97dccee/SUMMARY.md). What changes for a user:
+
+- **Time (security)**: a long line that repeats `/**/`, `%q(`, `$@` or, in C#, an apostrophe took the square of its length to read, and a megabyte of it more than a minute. A test now repeats every sign and every pair of signs, in every language.
+- **Source code**: found now is a call after `#region src/*.cs`, `#define X // src/*.cs` and other C# lines of that kind; in Java after a text block that starts with `/*` or `//`; in Ruby in `#{…}` at the start of a line of a text; in C with a directive (`#ifdef`) between its name and its bracket, and in files with Windows line ends after a string that goes on over a line; in Python with a `\` at the end of a line before `new(`.
+- **MCP servers (security)**: `npx --bun good@1.0.0 --package=./evil x`, `npx --no good@1.0.0 --package=./evil x`, `npx -w --package=./evil good@1.0.0`, `uvx --python 3.13,<4 good==1.0.0` (a directory can have that name) and `pipx run good@1.2.3` are no longer taken for the approved package. The flags of `npx`, `bunx`, `pnpm dlx` and `yarn dlx` are kept apart. `pipx run good@1.2.3` has to be written `good==1.2.3`.
+- **CBOMs of other tools (security)**: the second finding for the own name of a key is there also for a name with more in it (`server-ML-KEM-512`) and beside an OID that is not known, so that such a key does not pass a rule for having an `algorithmRef`.
+
 ### Fixes after the AI review of `22909f2` (2026-12-27)
 
 The review and the author's answer are in [docs/review/ai/2026-12-27-22909f2](docs/review/ai/2026-12-27-22909f2/SUMMARY.md). What changes for a user:

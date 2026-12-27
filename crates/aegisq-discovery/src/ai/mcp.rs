@@ -1292,6 +1292,9 @@ struct Flags {
     value: &'static [&'static str],
     /// Flags that take no value.
     boolean: &'static [&'static str],
+    /// Whether a value that starts with a `-` has to be written with a `=`. Not
+    /// in `pipx run --pip-args '-i https://…'` and `docker run --cpus -1`.
+    strict: bool,
 }
 
 /// A launcher's arguments up to the first positional.
@@ -1335,6 +1338,12 @@ fn walk(args: &[String], f: &Flags) -> Option<Walk> {
             Some((flag, v)) if a.starts_with("--") => (flag, Some(v)),
             _ => (a.as_str(), None),
         };
+        // npm and bun do not take what starts with a `-` for a value: they read
+        // `-w --package=./x good` as a flag without one, and then another.
+        let missing = inline.is_none() && f.strict && it.clone().next().is_none_or(|v| v.starts_with('-'));
+        if missing && (f.package.contains(&flag) || f.value.contains(&flag)) {
+            return None;
+        }
         let mut value = || inline.map(str::to_string).or_else(|| it.next().cloned());
         if f.package.contains(&flag) {
             w.packages.extend(value());
@@ -1419,6 +1428,9 @@ fn registry_name(s: &str) -> bool {
         && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
+/// The flags of `npx` and `npm exec`, as npm 10 reads them. It takes what
+/// follows a flag that it does not know for its value, so no flag of another
+/// launcher is here.
 const NPX: Flags = Flags {
     package: &["-p", "--package"],
     value: &["-c", "--call", "-w", "--workspace"],
@@ -1426,6 +1438,7 @@ const NPX: Flags = Flags {
         "-y",
         "--yes",
         "--no",
+        "--no-install",
         "-q",
         "--quiet",
         "--silent",
@@ -1437,8 +1450,18 @@ const NPX: Flags = Flags {
         "--workspaces",
         "--include-workspace-root",
         "--ignore-existing",
-        "--bun",
+        "--ignore-scripts",
     ],
+    strict: true,
+};
+
+/// The flags of `bunx` and `bun x` (<https://bun.sh/docs/cli/bunx>). Those of
+/// `npx` that it does not have it ignores. With `-c` nothing is approved.
+const BUNX: Flags = Flags {
+    package: &["-p", "--package"],
+    value: &["-c", "--call"],
+    boolean: &["--bun", "--no-install", "--ignore-scripts", "--verbose", "--silent", "-y", "--yes", "-q", "--quiet"],
+    strict: true,
 };
 
 /// Commands that run whatever their arguments say. With a package named by a
@@ -1577,6 +1600,11 @@ fn run_with(l: Launch, calls: bool, w: &Walk) -> Launch {
 /// `npx [flags] <package>[@version] …`: the packages, and whether `-y` runs
 /// one without a version pin. With `-c` or `--call` a shell runs that text.
 fn npx(args: &[String]) -> Launch {
+    // `npx` takes the package after `--no` for the value of that, and leaves
+    // the flags after the package to npm.
+    if walk(args, &NPX).is_some_and(|w| w.has(&["--no"])) && npm_reads_on(args) {
+        return dropped("npm");
+    }
     node_packages(args, &NPX, |w| w.has(&["-y", "--yes"]).then_some(NOTE_NPX_UNPINNED))
 }
 
@@ -1595,24 +1623,33 @@ fn node_packages(args: &[String], flags: &Flags, unpinned: fn(&Walk) -> Option<&
     run_with(packages_of(&w.packages), false, &w)
 }
 
-/// `npm exec [flags] <package> [-- args]`. Unlike `npx`, npm reads its own
-/// flags after the package too, up to a `--`: one there may name another
-/// package or registry.
+/// `npm exec [flags] <package> [-- args]`.
 fn npm_exec(args: &[String]) -> Launch {
-    let after = walk(args, &NPX).map(|w| w.rest).unwrap_or_default();
-    let own = |a: &String| a.starts_with('-') && !NPX.boolean.contains(&a.as_str());
-    let ended = args.iter().any(|a| a == "--") && !after.iter().any(|a| a == "--");
-    if !ended && after.iter().take_while(|a| *a != "--").any(own) {
+    // `--ignore-existing` is one of `npx` alone.
+    let unknown = walk(args, &NPX).is_some_and(|w| w.has(&["--ignore-existing"]));
+    if unknown || npm_reads_on(args) {
         return dropped("npm");
     }
     npx(args)
 }
 
+/// Whether a flag of npm itself stands after the package. Unlike `npx`, npm
+/// reads those too, up to a `--`: one there may name another package or registry.
+fn npm_reads_on(args: &[String]) -> bool {
+    let after = walk(args, &NPX).map(|w| w.rest).unwrap_or_default();
+    let own = |a: &String| a.starts_with('-') && !NPX.boolean.contains(&a.as_str());
+    let ended = args.iter().any(|a| a == "--") && !after.iter().any(|a| a == "--");
+    !ended && after.iter().take_while(|a| *a != "--").any(own)
+}
+
 /// `pnpm dlx` and `yarn dlx` (<https://pnpm.io/cli/dlx>,
 /// <https://yarnpkg.com/cli/dlx>). `-c` has no value: the text that a shell
 /// runs is the first positional.
-const DLX: Flags =
-    Flags { package: &["-p", "--package"], value: &["--allow-build"], boolean: &["-c", "--shell-mode", "-q", "--quiet", "-s", "--silent"] };
+///
+/// pnpm 9 takes any flag here for the name of a package, so `-q` and `-s` are
+/// flags of `yarn` alone.
+const PNPM: Flags = Flags { package: &["-p", "--package"], value: &["--allow-build"], boolean: &["-c", "--shell-mode"], strict: true };
+const DLX: Flags = Flags { package: &["-p", "--package"], value: &[], boolean: &["-q", "--quiet"], strict: true };
 
 /// Whether npm reads what follows the `@` of a package as a version of it that
 /// the registry has: a version, a range of versions, or a tag. All else is
@@ -1695,6 +1732,7 @@ const UVX: Flags = Flags {
         "--no-progress",
         "--no-config",
     ],
+    strict: true,
 };
 /// The flags of [`UVX`] that add or replace a package index.
 const UVX_INDEX: &[&str] = &["--index", "--index-url", "--extra-index-url", "--default-index", "--find-links", "-f"];
@@ -1733,15 +1771,16 @@ const PIPX: Flags = Flags {
     package: &["--spec"],
     value: &["--with", "--python", "-i", "--index-url", "--pip-args"],
     boolean: &["-q", "--quiet", "-v", "--verbose", "--no-cache", "--system-site-packages"],
+    strict: false,
 };
 
 fn pipx(args: &[String]) -> Launch {
     let Some(mut w) = walk(args, &PIPX) else { return dropped("pypi") };
-    let one = |s: &str| package("pypi", s, pypi_spec, Some(NOTE_RUN_UNPINNED));
-    let beside = |s: &str| package("pypi", s, requirement, Some(NOTE_RUN_UNPINNED));
+    // pip takes `good@1.2.3` for the directory `1.2.3`, with `--spec` or without.
+    let one = |s: &str| package("pypi", s, requirement, Some(NOTE_RUN_UNPINNED));
     let named = Walk { packages: w.packages.clone(), positional: w.positional.clone(), ..Walk::default() };
     let mut all: Vec<Launch> = w.specs().iter().map(|s| one(s)).collect();
-    all.extend(w.flags.iter().filter(|(f, _)| f == "--with").filter_map(|(_, v)| v.as_deref()).map(beside));
+    all.extend(w.flags.iter().filter(|(f, _)| f == "--with").filter_map(|(_, v)| v.as_deref()).map(one));
     let mut l = run_with(packages(all), false, &named);
     // The arguments of pip may name an index.
     if w.has(&["-i", "--index-url", "--pip-args"]) {
@@ -1753,20 +1792,19 @@ fn pipx(args: &[String]) -> Launch {
     l
 }
 
-/// Whether `--python` may name a program: anything but a version, with or
-/// without the name of an implementation (`3.12`, `>=3.11`, `cpython@3.12`).
-/// A path, a directory and the name of an executable are allowed there too
-/// (<https://docs.astral.sh/uv/concepts/python-versions/>).
+/// Whether `--python` may name a program: anything but a version of Python 3,
+/// with or without the name of an implementation (`3.12`, `cpython@3.12`), or a
+/// list of ranges (`>=3.11,<3.13`). A path, a directory and the name of an
+/// executable are allowed there too, and what is almost a version is one of
+/// those (`3.13,<4`, `3.12.300`, `python-3`, `99999`;
+/// <https://docs.astral.sh/uv/concepts/python-versions/>).
 fn other_python(w: &Walk) -> bool {
     static VERSION: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r"^(?:(?:cpython|python|cp|pypy|pp|graalpy|gp)[@-]?)?(?:[<>=~!]{0,3}[0-9]+(?:\.[0-9]+)*(?:\.\*)?(?:(?:a|b|rc)[0-9]+)?t?,?)*$",
-        )
-        .expect("python version regex")
+        let range = r"(?:(?:[=!]=3\.[0-9]{1,2}\.\*)|~=3(?:\.[0-9]{1,2}){1,2}|(?:==|!=|[<>]=?)3(?:\.[0-9]{1,2}){0,2})";
+        let one = r"(?:(?:cpython|python|pypy|graalpy)@?|cp|pp|gp)?(?:3(?:\.[0-9]{1,2}){0,2}|3[0-9]{2})(?:(?:a|b|rc)[0-9]{1,2})?t?";
+        Regex::new(&format!("^(?:{one}|{range}(?:,{range})*)$")).expect("python version regex")
     });
-    w.flags
-        .iter()
-        .any(|(f, v)| matches!(f.as_str(), "--python" | "-p") && !v.as_deref().is_some_and(|v| !v.is_empty() && VERSION.is_match(v)))
+    w.flags.iter().any(|(f, v)| matches!(f.as_str(), "--python" | "-p") && !v.as_deref().is_some_and(|v| VERSION.is_match(v)))
 }
 
 /// `name[extras]`, with `==version` or uv's `@version`; any other
@@ -1900,6 +1938,7 @@ const DOCKER_RUN: Flags = Flags {
         "--quiet",
         "--no-healthcheck",
     ],
+    strict: false,
 };
 
 /// The flags of `docker` and `podman` themselves, before the command.
@@ -1907,6 +1946,7 @@ const DOCKER: Flags = Flags {
     package: &[],
     value: &["--context", "-c", "--config", "-H", "--host", "-l", "--log-level", "--url", "--connection", "--runtime"],
     boolean: &["-D", "--debug", "--tls", "--tlsverify", "--remote", "-r"],
+    strict: false,
 };
 
 /// `docker [flags] run [flags] <image> …`, also `docker container run`, and
@@ -2073,11 +2113,12 @@ pub fn launch(command: &str, args: &[String]) -> Launch {
     let always = |_: &Walk| Some(NOTE_RUN_UNPINNED);
     let l = match (name.as_str(), first) {
         ("npx", _) => npx(args),
-        ("bunx", _) => node_packages(args, &NPX, always),
-        ("bun", Some("x")) => node_packages(rest, &NPX, always),
+        ("bunx", _) => node_packages(args, &BUNX, always),
+        ("bun", Some("x")) => node_packages(rest, &BUNX, always),
         ("npm", Some("exec" | "x")) => npm_exec(rest),
-        ("pnpx", _) => node_packages(args, &DLX, always),
-        ("pnpm" | "yarn", Some("dlx")) => node_packages(rest, &DLX, always),
+        ("pnpx", _) => node_packages(args, &PNPM, always),
+        ("pnpm", Some("dlx")) => node_packages(rest, &PNPM, always),
+        ("yarn", Some("dlx")) => node_packages(rest, &DLX, always),
         ("uvx", _) => uvx(args),
         ("uv", Some("tool")) if rest.first().is_some_and(|a| a == "run") => uvx(&rest[1..]),
         ("pipx", Some("run")) => pipx(rest),
@@ -2122,10 +2163,13 @@ fn launcher_flags(command: &str, args: &[String]) -> Option<(&'static Flags, usi
     let base = base_name(command)?;
     let first = args.first().map(String::as_str);
     Some(match (program(&base).to_ascii_lowercase().as_str(), first) {
-        ("npx" | "bunx", _) => (&NPX, 0),
-        ("bun", Some("x")) | ("npm", Some("exec" | "x")) => (&NPX, 1),
-        ("pnpx", _) => (&DLX, 0),
-        ("pnpm" | "yarn", Some("dlx")) => (&DLX, 1),
+        ("npx", _) => (&NPX, 0),
+        ("npm", Some("exec" | "x")) => (&NPX, 1),
+        ("bunx", _) => (&BUNX, 0),
+        ("bun", Some("x")) => (&BUNX, 1),
+        ("pnpx", _) => (&PNPM, 0),
+        ("pnpm", Some("dlx")) => (&PNPM, 1),
+        ("yarn", Some("dlx")) => (&DLX, 1),
         ("uvx", _) => (&UVX, 0),
         ("uv", Some("tool")) => (&UVX, 2),
         ("uv", Some("run")) => (&UVX, 1),
@@ -3691,6 +3735,9 @@ mod tests {
             ("uvx", &["--with", "good@1.2.3", "good==1.0"]),
             ("uvx", &["--with", "good[x]@1.2.3", "--from", "good==1.0", "good"]),
             ("pipx", &["run", "--with", "good@1.2.3", "good==1.0"]),
+            // M-3 of the review of `97dccee`: pip installs the directory `1.2.3`.
+            ("pipx", &["run", "good@1.2.3"]),
+            ("pipx", &["run", "--spec", "good@1.2.3", "good"]),
             ("npx", &["good@${V}"]),
             ("npx", &["-y", "@scope/good@$V"]),
             ("bunx", &["good@%V%"]),
@@ -3703,11 +3750,83 @@ mod tests {
             ("uvx", &["--from", "good@1.2.3", "good"][..]),
             ("uvx", &["--with", "good==1.2.3", "good==1.2.3"]),
             ("pipx", &["run", "--spec", "good==1.2.3", "good"]),
-            ("pipx", &["run", "good@1.2.3"]),
             ("npx", &["good@1.2.3"]),
         ] {
             let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
             assert_eq!(launch(command, &args).pinned, Some(true), "{command} {args:?}");
+        }
+    }
+
+    /// M-1 and M-2 of the review of `97dccee`: a flag that the launcher does not
+    /// have, or that takes the package for its value, can make it run what a later
+    /// flag names. Each was seen with npm 10.9.9, bun 1.4.4 and uv 0.11.32.
+    #[test]
+    fn a_flag_of_another_launcher_does_not_name_the_package() {
+        let approved = |command: &str, args: &[&str]| {
+            let l = launch(command, &args.iter().map(|a| (*a).to_string()).collect::<Vec<_>>());
+            l.package.as_deref() == Some("good") && l.pinned == Some(true) && l.more.is_empty() && l.command.is_none()
+        };
+        let (good, evil) = ("good@1.0.0", "--package=./evil");
+        for (command, args) in [
+            ("npx", &["-y", "--bun", good, evil, "x"][..]),
+            ("npx", &["--no", good, "--yes", evil, "x"]),
+            ("npx", &["--no", good, "x", "--", "x", evil]),
+            ("npx", &["--trust", good, evil, "x"]),
+            ("npx", &["-n", good, "./evil"]),
+            ("npx", &["-w", evil, good]),
+            ("npx", &["--workspace", evil, good]),
+            ("npx", &["-w"]),
+            ("npm", &["exec", "--bun", good, "./evil"]),
+            ("npm", &["exec", "--ignore-existing", good, "./evil"]),
+            ("npm", &["exec", "--no", good, evil]),
+            ("bunx", &["-w", "./evil", good]),
+            ("bunx", &["--workspace", good, "./evil"]),
+            ("pnpm", &["dlx", "-q", good]),
+        ] {
+            // The one with a `--` after the package is safe, and is approved.
+            let ended = args.contains(&"--");
+            assert_eq!(approved(command, args), ended, "{command} {args:?}");
+        }
+        for (command, args) in [
+            ("npx", &["-y", good, evil][..]),
+            ("npx", &["--no", "--", good, evil]),
+            ("npx", &["--no", good, "x"]),
+            ("npx", &["--no-install", good, evil]),
+            ("npx", &["--ignore-existing", good, evil]),
+            ("npx", &["-w", "a", good, evil]),
+            ("npm", &["exec", "--no", "--", good, evil]),
+            ("npm", &["exec", "-y", good, "--", evil]),
+            ("bunx", &["--bun", good, evil]),
+            ("bun", &["x", "-y", "--no-install", good, evil]),
+            ("yarn", &["dlx", "-q", good]),
+            ("pnpm", &["dlx", good]),
+        ] {
+            assert!(approved(command, args), "{command} {args:?}");
+        }
+        for python in [
+            "99999",
+            "3.12.300",
+            "3.300",
+            "1.2.3.4.5",
+            "python",
+            "python-3",
+            "cpython-3.12",
+            "3.13,<4",
+            ">=3.11,3.12",
+            ">=3.11,",
+            "=3.12",
+            "python3.13.13.13",
+            "3.",
+            "3.12.*",
+            ">=3.12.*",
+            "~=3",
+            "==3.12.*,",
+            "",
+        ] {
+            assert!(!approved("uvx", &["--python", python, "good==1.0.0"]), "{python}");
+        }
+        for python in ["3", "3.12.1", "312", "cp313", "python@3.12", "pypy3.10", "3.14.0rc1", "~=3.12.1", "!=3.12.*,>3", "==3.12"] {
+            assert!(approved("uvx", &["--python", python, "good==1.0.0"]), "{python}");
         }
     }
 

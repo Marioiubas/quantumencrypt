@@ -939,7 +939,7 @@ mod lexical;
 pub use helpers::{module_name, CallSite, CrossFile, Helper, SourceScan, MAX_ALGORITHMS};
 #[cfg(feature = "ast")]
 pub(crate) use lexical::blank;
-pub(crate) use lexical::{java_escapes, line_ends, without_comments_in_titles};
+pub(crate) use lexical::{java_escapes, line_ends, without_false_comments};
 mod versions;
 mod vocab;
 

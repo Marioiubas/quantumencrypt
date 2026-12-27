@@ -910,7 +910,8 @@ impl<'a> Index<'a> {
     /// another family, size or curve. It counts besides what the reference
     /// says, and never in the place of it, so it can take nothing back: what is
     /// safe by its name alone is `unknown` here, with the name that the rules ask
-    /// for (`ML-KEM-512` in `cnsa-2.0`). Of a key whose name says nothing, and
+    /// for (`ML-KEM-512` in `cnsa-2.0`), and so is a name with more in it than
+    /// that (`server-ML-KEM-512`). Of a key whose name says nothing, and
     /// that refers to no known algorithm, it is the size.
     fn own_algorithm_of_key(&self, c: &Component) -> Option<Known> {
         let m = c.crypto.as_ref()?.material.as_ref()?;
@@ -923,9 +924,12 @@ impl<'a> Index<'a> {
         }
         let (status, names) = by_ref.as_ref().map_or((QuantumStatus::Unknown, &[][..]), |k| (k.algorithm.status, &k.names));
         let worse = own.status != status && worst_status([own.status, status]) == own.status;
-        if !recognised || own.status == QuantumStatus::Unknown {
+        if !recognised {
             return None;
         }
+        // `server-ML-KEM-512`, or `ML-KEM-512` with an OID that is not known. It
+        // hides nothing, so whatever the reference does not say is kept.
+        let unknown = own.status == QuantumStatus::Unknown;
         if own.status.is_pq_safe() && own.status != status && !worse {
             own.status = QuantumStatus::Unknown;
             own.nist_quantum_level = 0;
@@ -939,7 +943,7 @@ impl<'a> Index<'a> {
         let says_more = |n: &String| {
             !names.contains(n) && named(n).iter().any(|a| a.parameter_set.is_some() || a.curve.is_some() || other_family(a.family))
         };
-        (worse || own.names.iter().any(says_more)).then_some(own)
+        (worse || own.names.iter().any(|n| says_more(n) || unknown && !names.contains(n))).then_some(own)
     }
 
     /// The algorithm of a key by its own name and OID, with its size, and whether

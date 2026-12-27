@@ -127,7 +127,7 @@ impl Code {
             let line = line_at(at);
             let code = self.text[line.clone()].trim();
             // Nothing, or a comment, or a line of the preprocessor in the arguments.
-            if code.is_empty() || open > 0 && lang == Lang::C && code.starts_with('#') {
+            if code.is_empty() || lang == Lang::C && code.starts_with('#') && (open > 0 || conditional(code)) {
                 at = line.end + 1;
                 continue;
             }
@@ -164,6 +164,12 @@ impl Code {
             out.push(code, piece.start - start, n, space);
         }
     }
+}
+
+/// Whether `line` is one of the preprocessor of C that chooses what is compiled:
+/// it can stand in the middle of a call.
+fn conditional(line: &str) -> bool {
+    ["if", "el", "endif"].iter().any(|w| line[1..].trim_start().starts_with(w))
 }
 
 /// The strings of a file of PHP and what in it is no code (comments, and the text

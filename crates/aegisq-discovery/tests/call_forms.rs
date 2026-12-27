@@ -638,6 +638,53 @@ fn what_stands_before_a_call_does_not_hide_it() {
     }
 }
 
+/// S-1 to S-4 of the review of `97dccee`, and what of its list B is read now:
+/// texts that were taken for comments, and calls in parts that were not joined.
+#[test]
+fn a_text_with_the_signs_of_a_comment_hides_nothing() {
+    let end = "\n  void f() { var h = MD5.Create(); }\n  /* x */\n}\n";
+    for before in [
+        "class A {\n  #region src/*.cs and lib/*.cs",
+        "#define X // see src/*.cs\nclass A {",
+        "#undef X // see src/*.cs and */ and src/*.cs\nclass A {",
+        "#:package a@/*\nclass A {",
+        "class A {\n#if DEBUG // src/*.cs\n#elif B // src/*.cs\n#else // src/*.cs\n#endif // src/*.cs",
+        "class A {\n#error a/*b and c/*d\n#pragma warning disable /*\n#line 1 \"src/*.cs\"",
+    ] {
+        let want = format!("{} MD5", before.matches('\n').count() + 2);
+        both("A.cs", &format!("{before}{end}"), &[&want]);
+    }
+    // A line in a comment that starts like one is none.
+    both("A.cs", "h = MD5./* a\n   #1 */Create/* b\n  */();\n", &["1 MD5"]);
+    both("A.cs", "h = MD5./* a\n   #region */Create/* b\n  */();\n", &["1 MD5"]);
+    let end = "\n  void f() { var h = MessageDigest.getInstance(\"MD5\"); }\n  /* x */\n  String t = \"\"\"\n    a\"\"\";\n}\n";
+    for text in ["/*.js", "/* a", "// a", "a\\n /*.js", "a\\101/*", "a\\u002f/*", "a \\{b} /* c", "a\n    /* b", "\\\"\"\"/* a"] {
+        let before = format!("class A {{\n  String s = \"\"\"\n    {text}\"\"\";");
+        let want = format!("{} MD5", before.matches('\n').count() + 2);
+        both("A.java", &format!("{before}{end}"), &[&want]);
+    }
+    // A comment in the code of such a file is still one.
+    let none: &[&str] = &[];
+    both("A.java", "class A {\n  String s = \"\"\"\n    a\"\"\";\n  /* MessageDigest.getInstance(\"MD5\"); */\n}\n", none);
+    both("A.cs", "#define X /* a */ // b\nclass A {\n/* MD5.Create(); */ }\n", none);
+
+    both("a.rb", "s = <<~TXT\n  #{Digest::MD5.hexdigest(x)}\nTXT\n", &["2 MD5"]);
+    both("a.rb", "s = \"a\n  #{OpenSSL::PKey::RSA.new(1024)}\n\"\n", &["2 RSA-1024"]);
+    both("a.rb", "# {Digest::MD5.hexdigest(x)}\n", none);
+    lines_only("A.cs", "class A{ void f(){ var s = $@\"\n#error {MD5.Create()}\n\"; } }\n", &["2 MD5"]);
+    for crlf in [false, true] {
+        for (src, want) in [
+            ("const char *t = \"text/html, \\\nimage/*\";\nx = EVP_md5 // the old one\n\n    ();\nchar *a = \"*/*\";\n", "3 MD5"),
+            ("const char *u = \"a \\\n src/*.c, it won't\";\nx = EVP_md5(/* don't ( */\n    );\n", "3 MD5"),
+            ("x = EVP_md5\n#ifdef OLD\n#else\n#endif\n    ();\n", "1 MD5"),
+        ] {
+            both("a.c", &if crlf { src.replace('\n', "\r\n") } else { src.to_string() }, &[want]);
+        }
+    }
+    both("a.py", "import hashlib\nh = hashlib.\\\n  new(\n  \"md5\", b\"x\")\n", &["2 MD5"]);
+    both("a.py", "import hashlib\nh = hashlib \\\n  .new( \\\n  \"md5\", b\"x\")\n", &["2 MD5"]);
+}
+
 /// What the second reading must not take for code.
 #[test]
 fn a_comment_stays_one_in_both_readings() {

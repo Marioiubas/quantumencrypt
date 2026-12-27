@@ -1,0 +1,71 @@
+# The author's answer to the review of `97dccee`
+
+Written 2026-12-27 by the implementing agent. The owner had allowed it on 2026-12-25 to fix what a review finds and to pin new candidates without asking each time. **This is not a review.** "What was done" says what the author changed; where a test is named, it passes. Whether a finding is really closed is for the next reviewer to say, who must not be the author. The reports of the review are unchanged; this file is the author's.
+
+The changes made the sixteenth candidate. Of the gated files `report/src/cbom_in.rs`, `discovery/src/ai/mcp.rs` and `discovery/src/ast/mod.rs` changed. Of those without a gate `source.rs`, `source/lexical.rs`, `source/code.rs` and one line of `lib.rs` of `discovery` changed. The other 56 gated files are byte for byte the same ([CANDIDATE.md](../../../CANDIDATE.md)).
+
+## What the summary says about the last answer
+
+- **"Time: 50 kinds of file … none takes more than in proportion"** was true of those 50 and said too much: T-1, T-2 and T-3 were not among them. The new test does what the summary proposes. It repeats every sign, every pair of signs and the tokens the reader knows, on one line, in 11 kinds of file.
+- **"A key's safe own name is a second finding", so "rules on the name see it"** did not hold for a name with more in it, nor beside an unknown OID. It does now.
+
+## Open
+
+- **EXT-F3 is not fixed here.** It concerns published software of others, and its details stay out of this repository. The details of SA-1 of the review of `6edadcd` are with the owner.
+- **List B, written down and not changed:** the forms of Ruby, C++, Kotlin, Groovy and JavaScript in which a call is still missed, more than some 30 lines of comments in a call, and lines of a text that are reported as code, all in [SECURITY_ASSUMPTIONS.md](../../../SECURITY_ASSUMPTIONS.md); the project's own `node_modules`, and `pipx run good` where a file or directory `good` is there, in [POLICY.md](../../../POLICY.md).
+- **A comment of Ruby that starts with `#{`** and has a call in it is reported now. A line that starts so is more often part of a text than a comment, and what is in the braces of a text runs.
+- **Which further files are gated** is for the owner. The review lead would gate `source/lexical.rs` and `source/code.rs`; the author has nothing against it.
+- **What the last answers listed as open** is still open ([22909f2](../2026-12-27-22909f2/RESPONSE.md) and those it names).
+- **The mutation run was not repeated.**
+
+## Findings
+
+"Fails without the fix": the new tests were run on the code of `97dccee`, and failed.
+
+| ID | What was done | Test | Fails without the fix |
+|---|---|---|---|
+| T-1, T-2, T-3 | A line of C# is asked first whether it is a directive; what does not close in Ruby is remembered for each bracket; a run of `@` and `$` is counted once. The reader looks at the clock at each step, so a file that takes too long counts as not analysed | `a_sign_repeated_on_one_line_is_read_in_linear_time` (all pairs, 60 KB) and `a_sign_repeated_on_a_very_long_line_is_read_in_linear_time` (single signs and tokens, 600 KB) | yes: T-2 and T-3 in both tests, T-1 in the second |
+| Found by the author with that test | A run of apostrophes or backticks in C# took the square of its length too. It had come in with `97dccee`; the review did not name it | the second | yes |
+| S-1, S-2 | What the grammars of C# and Java get has no sign of a comment where there is none: every open `/*` on a line of C# that starts with `#`, and `/*` or `//` at the start of a part of a text block of Java | `a_text_with_the_signs_of_a_comment_hides_nothing` | yes |
+| S-3, S-4 | `#{` starts no comment in Ruby; a line of C can go on after `\` and CRLF | the same | the same |
+| List B: `#ifdef` in a call of C, `\` at the end of a line in a call of Python | The first is left out as a comment is; the second in `ast/mod.rs` | the same | the same |
+| M-1 | Each launcher has its own list of flags. Each flag was tried in the real `npx`, `npm exec`, `bunx`, `uvx`, `pnpm dlx` and `pipx run`, with programs that say which one runs. A flag that is not on the list leaves the package unknown | `a_flag_of_another_launcher_does_not_name_the_package` | yes |
+| M-2 | `--python` may be a version in a known form only | the same | the same |
+| M-3 | A package of pipx, and what its `--spec` and `--with` name, are read as pip reads them | the same | the same |
+| C-1 | The second finding is there whenever the reference does not have the name | `a_reference_takes_no_name_from_a_key` | yes |
+| `docs/SECURITY_ASSUMPTIONS.md:60` | The sentence names the known cases as examples | | |
+
+**M-3 changes what is approved.** `pipx run good@1.2.3` is no longer the package `good`, though pipx with uv behind it does read it as a version. With pip behind it, and in older versions, it is a directory, and the configuration does not say which it is. `good==1.2.3` is approved with both.
+
+## One fault of the first version of these fixes
+
+Before the candidate was pinned, the generator with known answers found that a line inside a block comment of C# that starts with `#` was taken for a directive. Three calls of 22,366 were lost, which `97dccee` finds. It is fixed, with a test. Each fix of S-1 so far has brought something of this kind, so a reviewer should look here first.
+
+The first version of the timing test did not fail on `97dccee` for T-1, whose square has a cheap step. The second test, with a line ten times as long, was added for that.
+
+## Checked against others
+
+- **The launchers themselves:** 286 commands: each flag of npm, bun and uv, given to `npx`, `npm exec`, `bunx` and `uvx`, and what the real program ran in each case. AegisQ names another package than the one that ran in none of those that it approves; in 6 it names the one that ran as a file or as a command of its own, beside the other. In 164 it names no package for certain, also in many where the program does run the first one: that is the safe side.
+- **uv's `--python`:** the forms of a value that are accepted here were tried with a directory of that name beside them; uv takes none of them for the directory.
+
+## Compared with earlier candidates
+
+"The eleventh" is `b6f67ba` and "the fifteenth" `97dccee`.
+
+- **Source code with a known answer:** 42,000 generated files with 105,087 calls in eight languages. The generator has the new texts now (directives of C#, text blocks of Java, `%(…)` in Ruby), and 8,000 of the files have CRLF. This candidate misses none, with and without syntax analysis; the fifteenth misses 1,830 with it and 15 without. In the 34,000 of these files that have no call in a comment, one finding is at the wrong place or of the wrong algorithm, with the fifteenth as well.
+- **Calls that are only in comments:** in the other 8,000 files this one reports 1,554 findings that should not be there with syntax analysis (the fifteenth 1,645) and 2,588 without (the same).
+- **Random pieces:** 40,000 files of random pieces of C#, Java, Ruby, C and Python, nearly all of them no valid code. With syntax analysis 65 files lost a finding and 4,881 have more; without it 4 and 2,669. All that was lost without it, and 39 of the 65, are on a line of C# that starts with `#`, which is no code. The other 26 are files of C# and Java that are no valid code, where the grammar recovers in another place.
+- **Source code, noise:** 12,000 files against the fifteenth: the same findings. 12,000 against the eleventh: 10 to 13 files lost one and about 1,100 have more; the lost ones were not looked at again.
+- **`diff`:** 40,000 generated pairs of CBOMs against the fifteenth: 168 have another result, all for a key with a second finding. In 46 of them a gate fails that did not: such a key lost its size or got a smaller one. No gate that failed passes now.
+- **Rules:** 40,000 generated assets, with and without waivers: no violation is gone, and there are new ones for keys that have a second finding now.
+- **MCP:** 256 generated servers. All 11 that differ are commands of pipx with `@`, and none of them names a package for certain any more.
+- **Real code:** 922 Rust crates, the Go, Perl and Python libraries of the test machine, the libraries of npm and two repositories: 14,188 findings with syntax analysis and 13,465 without (not counted there: the Python library), the same with the fifteenth and this one. 1,031 files with PHP: the same.
+- **Time:** every sign and pair of signs, on one line of 300 KB, in ten languages without syntax analysis: none takes more than 0.6 seconds. 737 pieces of code from the tests, cut in 4,669 ways, each repeated to 200 KB: the slowest takes 4.4 seconds. 50 kinds of file, each grown to several sizes: none takes more than in proportion.
+- The gates on the corpus, main and AI, pass with the same numbers as before. The recall on the sources held out is still 11.4 percent (5 of 44).
+
+## Limits of this answer
+
+- The author of the fixes also wrote the tests and the generators. What is not among their languages, calls and texts was not tried.
+- The test of time repeats one sign, two signs or one token. A longer piece that takes the square of its length would not be seen by it, only by the clock.
+- The flags were tried with the versions of the launchers on the test machine: npm 10.9, bun 1.4, uv 0.11, pnpm 9 and 10. Other versions can differ. yarn was not tried.
+- Nobody independent has read the changes.

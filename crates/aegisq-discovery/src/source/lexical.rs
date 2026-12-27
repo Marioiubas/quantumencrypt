@@ -58,8 +58,10 @@ fn slashes(lang: Lang) -> bool {
 
 /// Whether a comment that ends with its line starts `rest`, in code. It is the
 /// one place that says so: PHP has `#` as well as `//`, but `#[` is an attribute.
+/// What starts with `#{` in Ruby is mostly code in a text of several lines.
 fn line_comment(lang: Lang, rest: &[u8]) -> bool {
     match rest {
+        [b'#', b'{', ..] if lang == Lang::Ruby => false,
         [b'#', next @ ..] => matches!(lang, Lang::Python | Lang::Ruby) || (lang == Lang::Php && next.first() != Some(&b'[')),
         [b'/', b'/', ..] => slashes(lang),
         _ => false,
@@ -602,7 +604,7 @@ pub(super) fn texts(lang: Lang, text: &str) -> Vec<(Range<usize>, bool)> {
         loop {
             match find(b, at, len, b"\n") {
                 // A backslash continues the line.
-                Some(end) if end > from && b[end - 1] == b'\\' => at = end + 1,
+                Some(end) if b[from..end].strip_suffix(b"\r").unwrap_or(&b[from..end]).ends_with(b"\\") => at = end + 1,
                 end => return end.unwrap_or(len),
             }
         }
@@ -611,23 +613,39 @@ pub(super) fn texts(lang: Lang, text: &str) -> Vec<(Range<usize>, bool)> {
     let mut nested = matches!(lang, Lang::Jvm | Lang::Rust);
     // Where the line ends, and up to where a delimiter is known not to close.
     let (mut end, mut dead) = (0, HashMap::<(u8, usize), usize>::new());
+    // Where the text in a pair of brackets starts and ends, on lines with one of
+    // Ruby's `%(` that does not close.
+    let mut pairs = HashMap::new();
     let (mut i, mut prev) = (0, b'\n');
     while i < len {
         let from = i;
+        aegisq_core::clock::tick();
         if i >= end {
             end = line_end(i);
         }
         let (c, next) = (b[i], b.get(i + 1).copied().unwrap_or(b' '));
         match c {
-            b'#' if prev == b'\n' && is_text_directive(lang, &text[i..end]) => i = end,
+            b'#' if prev == b'\n' && lang == Lang::CSharp => i = end,
             b'/' | b'#' if line_comment(lang, &b[i..]) => i = comment_end(lang, b, i, len),
-            b'%' if lang == Lang::Ruby => match percent_end(b, i, prev, end) {
-                Some(after) => {
-                    l.texts.push((i..after, false));
-                    i = after;
+            b'%' if lang == Lang::Ruby => {
+                let close = percent(b, i, prev).filter(|(at, _)| *at < end).and_then(|(at, open)| {
+                    if dead.get(&(open, PERCENT)).is_some_and(|d| *d > i) {
+                        return pairs.get(&at).copied();
+                    }
+                    let closed = percent_end(b, at, open, end, &mut pairs);
+                    if closed.is_none() {
+                        dead.insert((open, PERCENT), end);
+                    }
+                    closed
+                });
+                match close {
+                    Some(after) => {
+                        l.texts.push((i..after, false));
+                        i = after;
+                    }
+                    None => i += 1,
                 }
-                None => i += 1,
-            },
+            }
             b'/' if slashes(lang) && next == b'*' && !dead.contains_key(&(b'/', 0)) => {
                 let whole = nested.then(|| nested_end(b, i)).flatten();
                 // Java does not nest them; and what does not balance here is not
@@ -671,7 +689,13 @@ pub(super) fn texts(lang: Lang, text: &str) -> Vec<(Range<usize>, bool)> {
                     b'"' | b'\'' | b'`' => Some(i),
                     b'@' | b'$' if lang == Lang::CSharp => {
                         let quote = i + b[i..].iter().take_while(|c| matches!(c, b'@' | b'$')).count();
-                        Some(quote).filter(|q| b.get(*q) == Some(&b'"'))
+                        // The run is counted once, and not again from each sign of it.
+                        if b.get(quote) != Some(&b'"') {
+                            i = quote;
+                            prev = b[i - 1];
+                            continue;
+                        }
+                        Some(quote)
                     }
                     _ => l.prefix(i, i + word, len),
                 };
@@ -682,7 +706,10 @@ pub(super) fn texts(lang: Lang, text: &str) -> Vec<(Range<usize>, bool)> {
                 };
                 let q = b[quote];
                 let verbatim = lang == Lang::CSharp && b[i..quote].contains(&b'@');
-                let triple = b[quote..].starts_with(&[q, q, q]) && !verbatim && matches!(lang, Lang::Python | Lang::Jvm | Lang::CSharp);
+                // `'''` is no quote of C#: counted from each sign of a run of them, it
+                // would take the square of its length.
+                let known = matches!((lang, q), (Lang::Python | Lang::Jvm, b'"' | b'\'') | (Lang::CSharp, b'"'));
+                let triple = known && !verbatim && b[quote..].starts_with(&[q, q, q]);
                 // C# closes a raw string with as many quotes as open it.
                 let run = match triple {
                     true if lang == Lang::CSharp => l.quotes(quote, len),
@@ -726,18 +753,28 @@ pub(super) fn texts(lang: Lang, text: &str) -> Vec<(Range<usize>, bool)> {
     texts
 }
 
-/// The end of the literal of Ruby that starts at `i` (`%q(a)`, `%w[a b]`,
-/// `%(a)`), if it is one and ends on its line. `prev` is what stands before it:
-/// after a value, `%` divides.
-fn percent_end(b: &[u8], i: usize, prev: u8, end: usize) -> Option<usize> {
+/// The kind of a delimiter in [`texts`] that is one of a `%` literal.
+const PERCENT: usize = usize::MAX;
+
+/// Where the text of the literal of Ruby starts whose `%` is at `i` (`%q(a)`,
+/// `%w[a b]`, `%(a)`), and its delimiter, if it can be one. `prev` is what stands
+/// before it: after a value, `%` divides.
+fn percent(b: &[u8], i: usize, prev: u8) -> Option<(usize, u8)> {
     let kind = b.get(i + 1).is_some_and(|c| b"qQwWiIrxs".contains(c));
     let value = is_ident(prev) || matches!(prev, b')' | b']' | b'}');
     let at = i + 1 + usize::from(kind);
-    let open = *b[..end].get(at).filter(|c| c.is_ascii_punctuation())?;
+    let open = *b.get(at).filter(|c| c.is_ascii_punctuation())?;
     // `puts %q(a)`: a name that is no value, with a blank before the sign only.
     if value && !(kind && i > 0 && matches!(b[i - 1], b' ' | b'\t')) || !kind && !matches!(open, b'(' | b'[' | b'{' | b'<') {
         return None;
     }
+    Some((at + 1, open))
+}
+
+/// The end of that literal, if it is before `end`. If not, `pairs` gets where the
+/// text of each pair of the same brackets after it starts and where it ends, so
+/// that none of them is looked for again.
+fn percent_end(b: &[u8], mut at: usize, open: u8, end: usize, pairs: &mut HashMap<usize, usize>) -> Option<usize> {
     let close = match open {
         b'(' => b')',
         b'[' => b']',
@@ -745,21 +782,23 @@ fn percent_end(b: &[u8], i: usize, prev: u8, end: usize) -> Option<usize> {
         b'<' => b'>',
         _ => open,
     };
-    let (mut depth, mut at) = (1usize, at + 1);
+    let (mut starts, mut closed) = (vec![at], Vec::new());
     while at < end {
         match b[at] {
             b'\\' => at += 1,
             c if c == close => {
-                depth -= 1;
-                if depth == 0 {
+                let start = starts.pop()?;
+                if starts.is_empty() {
                     return Some(at + 1);
                 }
+                closed.push((start, at + 1));
             }
-            c if c == open => depth += 1,
+            c if c == open => starts.push(at + 1),
             _ => {}
         }
         at += 1;
     }
+    pairs.extend(closed);
     None
 }
 
@@ -1044,37 +1083,78 @@ pub(crate) fn line_ends(text: &str) -> Cow<'_, str> {
 
 /// Whether `rest`, the start of a line of code, is a C# preprocessor line
 /// that holds only text (`#region`, `#error`). Not if it has a quote: it may
-/// then end a string that spans lines, with code after it.
+/// then end a string that spans lines, with code after it; nor with a brace,
+/// which has code in it in such a string.
 pub(super) fn is_label(lang: Lang, rest: &str) -> bool {
-    !rest.contains('"') && is_text_directive(lang, rest)
-}
-
-/// The same for a line that is known to start in code.
-fn is_text_directive(lang: Lang, rest: &str) -> bool {
     let Some(d) = rest.strip_prefix('#').filter(|_| lang == Lang::CSharp) else { return false };
     let word: &str = d.trim_start().split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or("");
-    matches!(word, "region" | "endregion" | "error" | "warning" | "pragma" | "nullable" | "line")
+    matches!(word, "region" | "endregion" | "error" | "warning" | "pragma" | "nullable" | "line") && !rest.contains(['"', '{'])
 }
 
-/// `text` with each `/*` blanked that a C# line such as `#region it's /*` has and
-/// does not close. It opens no comment there, but the grammar takes it for one,
-/// and all code after it for the text of that. Every other byte stays, so a
-/// line that only looks like this, in a string, is read as before.
-pub(crate) fn without_comments_in_titles(lang: Lang, text: &str) -> Cow<'_, str> {
-    if lang != Lang::CSharp || !text.contains("/*") {
+/// `text` without the signs that the grammar takes for the start of a comment
+/// where there is none, and all code after them for its text:
+///
+/// - each `/*` on a line of the C# preprocessor (`#region src/*.cs`,
+///   `#define X // src/*.cs`) that is not closed on that line;
+/// - `/*` and `//` in a text block of Java, where a part of its text starts: after
+///   the quotes, an escape or the end of an interpolation, and blanks.
+///
+/// The slash of each is blanked. Every other byte stays, so what only looks like
+/// this is read as before but for that slash.
+pub(crate) fn without_false_comments(lang: Lang, java: bool, text: &str) -> Cow<'_, str> {
+    let b = text.as_bytes();
+    let mut signs = Vec::new();
+    let directive = |line: &str| line.trim_start().starts_with('#') && line.contains("/*");
+    if lang == Lang::CSharp && text.split('\n').any(directive) {
+        let mut texts = texts(lang, text).into_iter().peekable();
+        let mut start = 0;
+        for line in text.split_inclusive('\n') {
+            let code = start + line.len() - line.trim_start().len();
+            while texts.next_if(|(r, _)| r.end <= code).is_some() {}
+            // In a comment or a string over several lines it is none.
+            if directive(line) && texts.peek().is_none_or(|(r, _)| r.start >= code) {
+                // What follows the last `*/`.
+                let after = line.rfind("*/").map_or(0, |at| at + 2);
+                signs.extend(line[after..].match_indices("/*").map(|(at, _)| start + after + at));
+            }
+            start += line.len();
+        }
+    }
+    if java && text.contains("\"\"\"") {
+        for (r, comment) in texts(lang, text) {
+            if comment || !b[r.clone()].starts_with(b"\"\"\"") {
+                continue;
+            }
+            // Whether a part of the text starts here.
+            let (mut start, mut i) = (true, r.start + 3);
+            while i < r.end {
+                match b[i] {
+                    b'\\' => (start, i) = (true, i + 1),
+                    b'}' => start = true,
+                    b'/' if start && matches!(b.get(i + 1), Some(b'/' | b'*')) => signs.push(i),
+                    // An octal escape has up to three digits, and `\uuuu0041` four.
+                    c if start && (c == b'u' || c.is_ascii_hexdigit()) && escaped(b, i) => {}
+                    c => start &= c.is_ascii_whitespace(),
+                }
+                i += 1;
+            }
+        }
+    }
+    if signs.is_empty() {
         return Cow::Borrowed(text);
     }
-    let mut out = None;
-    let mut start = 0;
-    for line in text.split_inclusive('\n') {
-        let code = line.trim_start();
-        if let Some(at) = last_block(code).filter(|at| is_text_directive(lang, code) && !code[*at + 2..].contains("*/")) {
-            let at = start + line.len() - code.len() + at;
-            out.get_or_insert_with(|| text.to_string()).replace_range(at..at + 2, "  ");
-        }
-        start += line.len();
+    let mut out = b.to_vec();
+    for at in signs {
+        out[at] = b' ';
     }
-    out.map_or(Cow::Borrowed(text), Cow::Owned)
+    String::from_utf8(out).map_or(Cow::Borrowed(text), Cow::Owned)
+}
+
+/// Whether the digit or `u` at `i` is of an escape: a backslash is a few bytes
+/// before it, with nothing but such between them.
+fn escaped(b: &[u8], i: usize) -> bool {
+    let run = b[i.saturating_sub(12)..i].iter().rev().take_while(|c| **c == b'u' || c.is_ascii_hexdigit()).count();
+    i > run && b[i - run - 1] == b'\\'
 }
 
 /// Tracks block comments from line to line, for files scanned without a

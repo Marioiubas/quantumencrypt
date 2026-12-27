@@ -1237,7 +1237,8 @@ mod engine {
                     return None;
                 }
                 let kind = n.kind();
-                if self.spec.is_comment(kind) {
+                // The backslash at the end of a line of Python has a node of its own.
+                if self.spec.is_comment(kind) || kind == "line_continuation" {
                     continue;
                 }
                 let atomic = (self.spec.is_string(kind) && self.spec.is_text(n)) || n.child_count() == 0;
