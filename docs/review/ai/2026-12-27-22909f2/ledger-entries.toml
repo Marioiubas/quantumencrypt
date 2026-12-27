@@ -1,0 +1,5 @@
+# Proposed ledger entries from the AI review of 2026-12-27 of commit 22909f2.
+# There are none. Both gated paths that were reviewed (cbom_in.rs, mcp.rs) have
+# changes requested, and a path with changes requested has no entry.
+# The 57 unchanged paths that were approved earlier have theirs in the ledger
+# or in the ledger-entries.toml of the earlier reviews; they are not repeated.
