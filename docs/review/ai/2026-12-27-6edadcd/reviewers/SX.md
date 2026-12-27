@@ -2,7 +2,7 @@
 > AI review. No human reviewed anything recorded here.
 
 ## Read
-- `vendor/hcl-edit/src/parser/nesting.rs` 1-187; `expr.rs` 593-640; `visit.rs` 60-560; the equality of `expr/object.rs`, and of the map it uses (vecmap-rs 0.3.1, `keyed/impls.rs` 155-168).
+- `vendor/hcl-edit/src/parser/nesting.rs` 1-187; `expr.rs` 593-640; `visit.rs` 60-560; the equality of the types used as keys.
 - `kms/terraform.rs` 1840-1910 only (the changed test and those around it).
 - `ai/mcp.rs` 1130-2860 (one part of about 80 lines before `walk` was cut from my view), `docs/POLICY.md` 217-262, the MCP paragraph of `docs/SECURITY_ASSUMPTIONS.md`.
 - `source/lexical.rs` 1-1450. Not its callers, so causes in the calling loop are from reading `joined` alone.
