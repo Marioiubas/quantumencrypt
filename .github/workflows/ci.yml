@@ -256,10 +256,15 @@ jobs:
   # dependencies without default features. `cargo xtask feature-matrix` reads the
   # features from Cargo.toml, so a new one joins the job without a change
   # here, and fails when there is none or when default features enable one.
+  # Two jobs, since both halves in one take a slow runner more than 45 minutes.
   experimental:
-    name: Experimental features (all at once)
+    name: Experimental features (all at once, ${{ matrix.defaults }} default features)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        defaults: [with, without]
     steps:
       # This repository uses Git's SHA-256 object format, which actions/checkout
       # cannot fetch. The script is .github/actions/checkout-sha256/action.yml,
@@ -300,19 +305,25 @@ jobs:
           echo "EXPERIMENTAL=$experimental" >> "$GITHUB_ENV"
           echo "EXPERIMENTAL_CLI=$experimental_cli" >> "$GITHUB_ENV"
       - run: cargo clippy --locked --workspace --all-targets --features "$EXPERIMENTAL" -- -D warnings
+        if: matrix.defaults == 'with'
       # nothing_runs.rs traces a scan's system calls (Linux only).
       - name: strace, for the tests that a scan runs nothing and connects nowhere
+        if: matrix.defaults == 'with'
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             command -v strace || { sudo apt-get update -q && sudo apt-get install -y -q strace; }
           fi
       - run: cargo test --locked --workspace --features "$EXPERIMENTAL"
+        if: matrix.defaults == 'with'
         env:
           AEGISQ_REQUIRE_INTEROP: "1"
           AEGISQ_REQUIRE_STRACE: "1"
       - run: cargo clippy --locked --workspace --exclude aegisq-probe --exclude aegisq-bench --all-targets --no-default-features --features "$EXPERIMENTAL" -- -D warnings
+        if: matrix.defaults == 'without'
       - run: cargo test --locked --workspace --exclude aegisq-probe --exclude aegisq-bench --no-default-features --features "$EXPERIMENTAL"
+        if: matrix.defaults == 'without'
       - name: No C dependencies with every experimental feature
+        if: matrix.defaults == 'without'
         run: |
           ! cargo tree -p aegisq-cli --no-default-features --features "$EXPERIMENTAL_CLI" -e normal --locked | grep -E ' (tree-sitter[a-z-]*|aws-lc-[a-z]+|ring|cc) v'
 
