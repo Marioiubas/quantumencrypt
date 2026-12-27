@@ -74,6 +74,8 @@ The changes made the twelfth candidate. Every changed file has a new hash, so ap
 ## Compared with the eleventh candidate
 
 - 922 Rust crates, the Go and Python libraries of the test machine and two repositories: 14,141 findings, the same with both programs. The time for one of the repositories is the same within what the machine varies.
+- After the pin: 26,000 generated assets of CBOMs under 22 rules, twice with waivers. No finding lost a violation of a rule on a name but where a waiver for `AES-256*` now covers an AES with 256 beside it. Keys that name a post-quantum algorithm no longer have the status "unknown".
+- After the pin: 22,000 generated source files with comments and weak calls, mostly PHP. 20 files lost a finding, each of a call in a comment; 14 have one more.
 - 69 lines of results for the inputs of earlier reviews, and 20 inputs of the last one: the same with both programs.
 - 50 kinds of file, each grown to several sizes: none takes more than in proportion. A crafted line with both kinds of quotation mark can take up to twice the work of masking, because a call in a literal is read once more. Of the shapes tried, 200 KB of `openssl_pkey_new(['…' => 1024]);` in PHP took about 10 seconds instead of 6.
 - The gates on the corpus, main and AI, pass with the same numbers as before. The recall on the sources held out is still 11.4 percent (5 of 44).
