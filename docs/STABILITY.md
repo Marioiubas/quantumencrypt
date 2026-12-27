@@ -167,7 +167,17 @@ to what an existing command answers. From 1.1 on:
   (`classicalSecurityLevel` or `nistQuantumSecurityLevel`), where AegisQ can
   rate the algorithm. A stated level of `AES` without a size, whose status is
   `unknown`, is not kept and not compared, and a level of 0 counts as none
-  given.
+  given. A key with an `algorithmRef` is also
+  read by its own name and OID: where these say something weaker, or a size
+  that the reference does not have, the key has a second finding (RX-2). A
+  larger number that is no size of the algorithm (`RFC 8017` for 2048 bits of
+  RSA) is "worsened" (RX-1).
+- `diff` can call less information "improved": where the mode `ecb`, the OID
+  or the TLS version of a broken algorithm is no longer given, the later CBOM
+  has nothing that is broken (RA-3, RX-4). A smaller size is "worsened" also
+  where something broken went away with the same change (RA-4). A key without
+  `algorithmRef` whose size stands in its name only is another asset under
+  another name: resolved and new (RA-5).
 - A CBOM with a reference that names no component is incomplete, and one with
   a component of a `type` that CycloneDX does not have is refused (exit 2).
 

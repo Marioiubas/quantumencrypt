@@ -479,7 +479,5 @@ where
         v.visit_ident(key_var);
     }
     v.visit_ident(&node.value_var);
-    // AegisQ patch: left out in the published version.
-    v.visit_expr(&node.collection_expr);
     v.visit_template(&node.template);
 }

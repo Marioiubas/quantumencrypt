@@ -87,11 +87,13 @@ impl Pairs {
             // `RSA` with a key of 1024 bits is called RSA-1024, and one of 2048
             // bits is a new finding: that fails a build as well.
             let renamed = got == [Change::New, Change::Resolved];
+            let only = |of: &[Change]| !got.is_empty() && got.iter().all(|c| of.contains(c));
             let ok = match want {
                 Want::Worse | Want::NotWorse if renamed => what.starts_with("key of"),
-                Want::Worse => got == [Change::Worsened],
-                Want::Same => got == [Change::Unchanged],
-                Want::NotWorse => got == [Change::Unchanged] || got == [Change::Improved],
+                // A key can have two findings: by its reference and by its name.
+                Want::Worse => got.contains(&Change::Worsened) && only(&[Change::Worsened, Change::Unchanged]),
+                Want::Same => only(&[Change::Unchanged]),
+                Want::NotWorse => only(&[Change::Unchanged, Change::Improved]),
             };
             if !ok {
                 wrong.push(format!("{what}: {got:?}, not {want:?}"));

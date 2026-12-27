@@ -2179,6 +2179,23 @@ fn a_reference_hides_nothing_that_a_key_says_of_itself() {
             }
         }
     }
+    // What the reference says still counts, for a certificate and a protocol too.
+    let s = of("RSA-1024", Some(1024), "AES-128-GCM", "public-key");
+    assert!(states(&s, &deny(r#"match.algorithm = ["AES-128*"]"#)).contains(&Violation));
+    let m = json!({"type": "public-key", "algorithmRef": "alg", "size": 1024});
+    let user = |p: Value| {
+        let key = nowhere(asset("k", "RSA-1024", json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": m})));
+        foreign(json!([nowhere(asset("alg", "openssl", json!({"assetType": "algorithm"}))), key, asset("u", "user", p)]))
+    };
+    for p in [
+        json!({"assetType": "certificate", "certificateProperties": {"subjectPublicKeyRef": "k"}}),
+        json!({"assetType": "protocol", "protocolProperties": {"type": "tls", "version": "1.3", "cryptoRefArray": ["k"]}}),
+    ] {
+        let s = user(p.clone());
+        let used = s.findings.iter().filter(|f| !f.finding.location.path.starts_with("bom-ref:"));
+        assert!(used.clone().any(|f| f.assessment.status == QuantumStatus::ClassicallyBroken), "{p}");
+        assert!(states(&s, &deny(r#"match.algorithm = ["RSA-1024"]"#)).contains(&Violation), "{p}");
+    }
     // A name that says less, or something stronger, changes nothing.
     let status = |s: &Snapshot| s.findings.iter().find(|f| f.finding.location.path.contains('k')).map(|f| f.assessment.status);
     for (name, target) in [("RSA", "RSA-2048"), ("server key", "RSA-2048"), ("ML-DSA-65", "RSA-2048"), ("SHA-1", "RSA-2048")] {

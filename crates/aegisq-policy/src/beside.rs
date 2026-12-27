@@ -149,7 +149,7 @@ pub fn sized_by(field: &str, known: &[Algorithm], found: &[Algorithm]) -> Vec<Al
         // CycloneDX has `other` for XTS and the key wrap, and the name says which.
         let own = a.name.strip_prefix("AES-").map(str::to_ascii_lowercase);
         let mode = a.mode.as_deref().filter(|m| *m != "other").or(own.as_deref());
-        let numbers = |bits: u16| field.split(|c: char| !c.is_ascii_digit()).any(|n| n == bits.to_string());
+        let numbers = |bits: u16| field.split(|c: char| !c.is_ascii_digit()).any(|n| n.trim_start_matches('0') == bits.to_string());
         for bits in [128, 192, 256].into_iter().filter(|bits| numbers(*bits)) {
             let text = bits.to_string();
             if !known.iter().chain(found).any(|a| a.family == Family::Aes && a.parameter_set.as_deref() == Some(&text)) {
@@ -390,7 +390,7 @@ mod tests {
             ("AES-GCM", "128,256", &["AES-128-GCM", "AES-256-GCM"]),
             ("AES-XTS", "128", &["AES-128-XTS"]),
             ("AES-KW", "128", &["AES-128-KW"]),
-            ("AES-SIV", "256 bits", &["AES-256-SIV"]),
+            ("AES-SIV", "0256 bits", &["AES-256-SIV"]),
             ("AES-128-GCM", "256", &[]),
             ("ML-KEM", "768", &[]),
         ] {

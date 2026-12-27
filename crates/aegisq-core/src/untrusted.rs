@@ -113,8 +113,10 @@
 //! user), and a value that starts with `$` is a variable. A value without
 //! quotation marks ends at `;`, `)` or an escaped quotation mark: of `-p
 //! tiger\'lily` the end is shown. Not read are a comment on the same line
-//! between `-k` and its value, literals in more than four others, and a command
-//! whose quotation marks do not pair up. A call that takes a user and a
+//! between `-k` and its value, literals in more than four others, a command
+//! whose quotation marks do not pair up, `-p` after `mysql` by a path that does
+//! not end in `bin` (`../mysql`, `.\mysql.exe`), and a call with `"` in a
+//! literal between backticks. A call that takes a user and a
 //! password is known only if `PASSWORD_AT` has it (not `pymysql.connect`,
 //! `load_cert_chain`, `UsmUserData`), and so is one on the result of another
 //! call (`PBKDF2HMAC(..).derive(b"x")`). A salt or pepper that is hashed with

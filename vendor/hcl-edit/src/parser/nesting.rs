@@ -4,7 +4,8 @@
 use super::prelude::*;
 
 use crate::expr::{Expression, Object, ObjectKey};
-use crate::visit::Visit;
+use crate::template::ForTemplateExpr;
+use crate::visit::{visit_for_template_expr, Visit};
 
 use winnow::combinator::{cut_err, fail};
 
@@ -141,6 +142,12 @@ fn has_object(expr: &Expression) -> bool {
     impl Visit for Finder {
         fn visit_object(&mut self, _: &Object) {
             self.0 = true;
+        }
+
+        // The function that this stands for leaves the collection out.
+        fn visit_for_template_expr(&mut self, node: &ForTemplateExpr) {
+            self.visit_expr(&node.collection_expr);
+            visit_for_template_expr(self, node);
         }
     }
 

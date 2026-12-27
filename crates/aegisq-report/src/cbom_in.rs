@@ -829,6 +829,8 @@ struct Index<'a> {
     /// The algorithms of keys that say their size, with it, and of those that
     /// refer to none.
     keys: BTreeMap<&'a str, Known>,
+    /// The keys that say something of themselves which their reference does not.
+    own: BTreeMap<&'a str, Known>,
 }
 
 /// An algorithm component, and the names of everything recognised in it.
@@ -867,41 +869,45 @@ impl<'a> Index<'a> {
                 algorithms.insert(r, Known::new(algorithm_of(c)));
             }
         }
-        let mut index = Index { bom, components, algorithms, keys: BTreeMap::new() };
-        let sized = |(r, c): (&&'a str, &&'a Component)| Some((*r, index.algorithm_of_key(c)?));
+        let mut index = Index { bom, components, algorithms, keys: BTreeMap::new(), own: BTreeMap::new() };
+        let sized = |(r, c): (&&'a str, &&'a Component)| Some((*r, Known::new(index.algorithm_of_key(c)?)));
         let keys = index.components.iter().filter_map(sized).collect();
         index.keys = keys;
+        let own = index.components.iter().filter_map(|(r, c)| Some((*r, index.own_algorithm_of_key(r, c)?))).collect();
+        index.own = own;
         Ok(index)
     }
 
     /// The algorithm of a key that says more than the component it refers to:
-    /// its size, or its own name and OID: `algorithmRef` is optional (XP-5), and it
-    /// can lead to something that is no known algorithm or a stronger one (RX-2).
-    /// Then the weaker of the two counts.
-    fn algorithm_of_key(&self, c: &Component) -> Option<Known> {
+    /// its size. A key that refers to none has its own name and OID, since
+    /// `algorithmRef` is optional (XP-5).
+    fn algorithm_of_key(&self, c: &Component) -> Option<Algorithm> {
         let m = c.crypto.as_ref()?.material.as_ref()?;
-        // 0 is no size.
-        let size = m.size.and_then(|s| u32::try_from(s).ok()).filter(|s| *s > 0);
-        let own = self.named_key(c, size);
         if m.algorithm.is_none() {
-            return own.map(|(own, _)| Known::new(own));
+            return self.named_key(c, key_size(m)).map(|(own, _)| own);
         }
-        let of_ref = &self.known(m.algorithm.as_deref())?.algorithm;
-        let by_ref = Known::new(size.map_or_else(|| of_ref.clone(), |s| with_size(of_ref, s)));
-        // `AES` as the name of a key says less than `AES-256`, and nothing worse.
-        let weaker = |own: &Algorithm| {
-            let status = by_ref.algorithm.status;
-            by_ref.names.is_empty()
-                || own.status != QuantumStatus::Unknown && own.status != status && worst_status([own.status, status]) == own.status
-        };
-        match own.filter(|(own, recognised)| *recognised && weaker(own)) {
-            Some((own, _)) => {
-                let mut own = Known::new(own);
-                own.names.extend(by_ref.names);
-                Some(own)
-            }
-            None => size.map(|_| by_ref),
+        let by_ref = &self.known(m.algorithm.as_deref())?.algorithm;
+        key_size(m).map(|size| with_size(by_ref, size))
+    }
+
+    /// What a key says of itself beside an `algorithmRef` that leads to
+    /// something else (RX-2): to no known algorithm, or to a stronger one, or
+    /// to one of the same status where the key names a size or a curve that
+    /// the reference does not have. It counts besides what the reference
+    /// says, and never in the place of it.
+    fn own_algorithm_of_key(&self, r: &str, c: &Component) -> Option<Known> {
+        let m = c.crypto.as_ref()?.material.as_ref()?;
+        m.algorithm.as_ref()?;
+        let (own, recognised) = self.named_key(c, key_size(m))?;
+        let by_ref = self.of_key(Some(r), m)?;
+        let status = by_ref.algorithm.status;
+        if !recognised || own.status == QuantumStatus::Unknown || worst_status([own.status, status]) != own.status {
+            return None;
         }
+        let own = Known::new(own);
+        // `RSA` as the name of a key says nothing that `RSA-2048` does not.
+        let says_more = |n: &String| !by_ref.names.contains(n) && named(n).iter().any(|a| a.parameter_set.is_some() || a.curve.is_some());
+        (own.algorithm.status != status || own.names.iter().any(says_more)).then_some(own)
     }
 
     /// The algorithm of a key by its own name and OID, with its size, and whether
@@ -964,20 +970,22 @@ impl<'a> Index<'a> {
     /// there. Nothing is copied: a file can refer to one component a million
     /// times.
     fn referenced(&self, r: &str) -> impl Iterator<Item = Option<&Known>> {
-        let (one, two) = match self.crypto(r) {
-            None => (Some(self.known(Some(r))), None),
+        let own = |r: Option<&str>| r.and_then(|r| self.own.get(r)).map(Some);
+        let all = match self.crypto(r) {
+            None => [Some(self.known(Some(r))), None, None],
             Some(p) => match (p.asset_type.as_str(), &p.certificate, &p.material) {
-                ("algorithm", ..) => (Some(self.known(Some(r))), None),
+                ("algorithm", ..) => [Some(self.known(Some(r))), None, None],
                 ("certificate", Some(c), _) => {
-                    (Some(self.known(c.signature_algorithm.as_deref())), Some(self.public_key(c.public_key.as_deref()).0))
+                    let key = c.public_key.as_deref();
+                    [Some(self.known(c.signature_algorithm.as_deref())), Some(self.public_key(key).0), own(key)]
                 }
-                (_, _, Some(m)) if m.algorithm.is_some() || is_key(m) => (Some(self.of_key(Some(r), m)), None),
+                (_, _, Some(m)) if m.algorithm.is_some() || is_key(m) => [Some(self.of_key(Some(r), m)), own(Some(r)), None],
                 // A nonce or a tag is no algorithm.
-                (_, _, Some(_)) => (None, None),
-                _ => (Some(None), None),
+                (_, _, Some(_)) => [None, None, None],
+                _ => [Some(None), None, None],
             },
         };
-        one.into_iter().chain(two)
+        all.into_iter().flatten()
     }
 }
 
@@ -1322,6 +1330,11 @@ fn check_kinds(bom: &Bom, c: &Component) -> Result<(), CbomError> {
     }
 }
 
+/// The size of a key, if it is given: 0 is none.
+fn key_size(m: &MaterialProperties) -> Option<u32> {
+    m.size.and_then(|s| u32::try_from(s).ok()).filter(|s| *s > 0)
+}
+
 /// Whether the type of a material says that it is a key.
 fn is_key(m: &MaterialProperties) -> bool {
     matches!(m.kind.as_deref(), Some(PRIVATE_KEY | "public-key" | "secret-key" | "key"))
@@ -1426,6 +1439,23 @@ fn primary_algorithm(c: &Component, asset: &AssetKind, index: &Index) -> Option<
     }
 }
 
+/// The same asset as its key describes itself, where the reference of the key
+/// says something else ([`Index::own_algorithm_of_key`]).
+fn by_own_name(c: &Component, asset: &AssetKind, index: &Index) -> Option<(AssetKind, Algorithm)> {
+    let p = c.crypto.as_ref()?;
+    let key = match asset {
+        AssetKind::KeyMaterial { .. } => c.bom_ref.as_deref(),
+        AssetKind::Certificate(_) => p.certificate.as_ref().and_then(|cp| cp.public_key.as_deref()),
+        _ => None,
+    };
+    let own = index.own.get(key?)?.algorithm.clone();
+    let mut asset = asset.clone();
+    if let AssetKind::Certificate(info) = &mut asset {
+        info.public_key_algorithm = Some(own.clone());
+    }
+    Some((asset, own))
+}
+
 fn location(o: &Occurrence) -> Location {
     Location { path: clean(&o.location), line: o.line.and_then(|l| usize::try_from(l).ok()) }
 }
@@ -1510,6 +1540,14 @@ fn of_component(c: &Component, placed: bool, best_effort: Option<&Finding>) -> O
     OfComponent { id: component_id(c), by_ref: c.bom_ref.is_some(), placed, content: best_effort.and_then(content) }
 }
 
+/// The component of each of [`best_effort_findings`]. All occurrences of one
+/// algorithm say the same.
+fn of_component_each(c: &Component, found: &[(String, AssessedFinding)]) -> Vec<OfComponent> {
+    let n = occurrences(c).len();
+    let of = |f: &[(String, AssessedFinding)]| std::iter::repeat_n(of_component(c, n > 0, f.first().map(|(_, f)| &f.finding)), f.len());
+    found.chunks(n.max(1)).flat_map(of).collect()
+}
+
 /// The components that the findings of `of` hold already: the algorithms
 /// they refer to, and the key of a certificate. An algorithm refers to
 /// nothing, and a key only to an algorithm, so nothing covers itself.
@@ -1548,7 +1586,8 @@ fn nowhere_note(of: &[&Component], index: &Index) -> Option<String> {
 
 /// The findings of one component read best effort, one per occurrence, each
 /// with its identity. An asset without an occurrence is one finding, at the
-/// component's `bom-ref`.
+/// component's `bom-ref`. A key that says something else of itself than its
+/// reference has as many again.
 fn best_effort_findings(
     c: &Component,
     asset: AssetKind,
@@ -1556,8 +1595,24 @@ fn best_effort_findings(
     policy: &Policy,
     budget: &mut Budget,
 ) -> Result<Vec<(String, AssessedFinding)>, CbomError> {
-    let occurrences = occurrences(c);
     let algorithm = primary_algorithm(c, &asset, index);
+    let own = by_own_name(c, &asset, index);
+    let mut out = findings_of(c, asset, algorithm, policy, budget)?;
+    if let Some((asset, algorithm)) = own {
+        out.extend(findings_of(c, asset, Some(algorithm), policy, budget)?);
+    }
+    Ok(out)
+}
+
+/// The findings of `c` as `asset` with `algorithm`, one per occurrence.
+fn findings_of(
+    c: &Component,
+    asset: AssetKind,
+    algorithm: Option<Algorithm>,
+    policy: &Policy,
+    budget: &mut Budget,
+) -> Result<Vec<(String, AssessedFinding)>, CbomError> {
+    let occurrences = occurrences(c);
     let identity = Identity::new(c, algorithm.as_ref());
     // No path: `crypto/**` does not select `crypto/algorithm/rsa-1024@1.2.840`.
     let nowhere = Location { path: format!("bom-ref:{}", component_ref(c)), line: None };
@@ -1719,7 +1774,7 @@ fn exact(all: &[&Component], index: &Index, notes: &mut Vec<String>, from_cbom: 
     for c in &listed {
         let Some(asset) = asset_of(c, index) else { continue };
         let found = best_effort_findings(c, asset, index, &Policy::default(), &mut budget)?;
-        from_cbom.components.push(of_component(c, false, found.first().map(|(_, f)| &f.finding)));
+        from_cbom.components.extend(of_component_each(c, &found));
         nowhere.extend(found);
         from_cbom.unplaced.insert(component_id(c));
     }
@@ -1782,8 +1837,7 @@ fn best_effort(
             nowhere.push(*c);
         }
         let found = best_effort_findings(c, asset, index, &policy, &mut budget)?;
-        let of = of_component(c, !occurrences(c).is_empty(), found.first().map(|(_, f)| &f.finding));
-        from_cbom.components.extend(std::iter::repeat_n(of, found.len()));
+        from_cbom.components.extend(of_component_each(c, &found));
         out.extend(found);
     }
     notes.extend(nowhere_note(&nowhere, index));

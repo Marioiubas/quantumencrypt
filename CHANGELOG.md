@@ -16,6 +16,17 @@ Decided by the owner on 2026-12-23 (docs/REVIEW_GATES.md). The reviewer must be 
 
 `aegisq scan` starts itself once more, as the hidden command `parser-process`, to run the C parsers for source code. When they crash, use too much memory (over 1 GiB of address space; Linux only) or do not answer within 5 seconds, that one file is scanned with line rules only and the scan is incomplete. Before, such a file could end the whole scan, or use all memory of the machine. The findings are the same. A scan of many source files takes longer: 2.8 s instead of 2.0 s for AegisQ's own code. The process is not a sandbox. Library users choose with the new `ScanOptions::parser`; the default parses in the caller's process as before (docs/THREAT_MODEL.md, T5b).
 
+### Fixes after the AI review of `6edadcd` (2026-12-27)
+
+The review and the author's answer are in [docs/review/ai/2026-12-27-6edadcd](docs/review/ai/2026-12-27-6edadcd/SUMMARY.md). Most of what it found had come in with the fixes before. What changes for a user:
+
+- **Secrets in evidence (security)**: a text that can be read in two ways is read in both, and what either finds is hidden. So an option such as `-passphrase` after a `mysql` command on the same line, `signing_key: &[u8] = match base64::decode("x")`, `password: list[str]=x` and `"password": value="x"` are hidden again. `-cipher` after `mysql` is no longer cut in the middle.
+- **Source code**: `<font color=#ff0000><?php echo md5($x);` is found again, and so is a call over several lines with a comment in it that has an apostrophe or a bracket, or that starts on the line before.
+- **Terraform (security)**: an object with an object in more than one of its keys, and one of that kind in a `for` of a template, are refused before they are compared. The file counts as not analysed.
+- **MCP servers (security)**: an address such as `" ${URL}"` or `"https${X}:host"` counts as one that is not read. `uvx good@directory` is no package `good`: after the `@` only a version or `latest` is one.
+- **CBOMs of other tools (security)**: a key with an `algorithmRef` is also read by its own name, object identifier and size. Where these say something weaker, or a size that the reference does not have, the key has a second finding. The size beside `AES-XTS`, `AES-KW`, `Rijndael` or `AES-CMAC`, and each one of `128,256`, counts for rules; a waiver for `AES-128-OTHER` no longer covers AES-XTS.
+- **`diff` (security)**: a larger number that is no size (`RFC 8017` for RSA with 2048 bits) is "worsened".
+
 ### Fixes after the AI review of `b6f67ba` (2026-12-26)
 
 The review and the author's answer are in [docs/review/ai/2026-12-26-b6f67ba](docs/review/ai/2026-12-26-b6f67ba/SUMMARY.md). What changes for a user:
