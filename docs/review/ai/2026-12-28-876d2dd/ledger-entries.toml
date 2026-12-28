@@ -1,0 +1,9 @@
+# Proposed ledger entries from the AI review of 2026-12-28 of commit 876d2dd.
+# PROPOSED ONLY: the owner decides. It is an AI review, not a human one, and
+# holds for the exact SHA-256.
+#
+# There is no new entry. The one gated path that changed,
+# crates/aegisq-core/src/untrusted.rs, has changes requested (A-1), and a path
+# with changes requested has no entry. The 58 unchanged paths that were approved
+# earlier have theirs in the ledger or in the ledger-entries.toml of the earlier
+# reviews; they are not repeated.
