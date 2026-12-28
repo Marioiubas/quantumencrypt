@@ -5686,7 +5686,7 @@ fn random_runs(s: &str, runs: &[Range<usize>], keep_digests: bool, spans: &mut V
                 .any(|(p, n)| (s[..r.start].ends_with(p) && r.len() == *n) || (r.len() == n + p.len() && s[r.clone()].starts_with(p)))
     };
     for r in runs {
-        if r.len() >= MIN_RANDOM && !digest(r) && !is_go_version(&s[r.clone()]) && is_random(&plain(r)) {
+        if r.len() >= MIN_RANDOM && !digest(r) && !is_go_version(&s[r.clone()]) && (is_random(&plain(r)) || has_long_hex(&s[r.clone()])) {
             // In a path of words with one random part, only that part.
             let (mut at, mut parts) = (r.start, Vec::new());
             let path = s[r.clone()].split('/').all(|p| {
@@ -6371,6 +6371,14 @@ fn is_uuid(s: &str) -> bool {
     b.len() == 36 && b.iter().enumerate().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { *c == b'-' } else { c.is_ascii_hexdigit() })
 }
 
+/// Whether `s` holds [`MIN_RANDOM`] hexadecimal digits in a row, with a letter
+/// and a digit. A run is asked as it is written too: in `\u002f` and twelve
+/// such digits the slash is short of it, but what a report shows is not.
+fn has_long_hex(s: &str) -> bool {
+    s.split(|c: char| !c.is_ascii_hexdigit())
+        .any(|h| h.len() >= MIN_RANDOM && h.bytes().any(|c| c.is_ascii_digit()) && h.bytes().any(|c| c.is_ascii_alphabetic()))
+}
+
 /// Whether a run looks like key material. The thresholds were chosen on
 /// random base64, base64url, base32 and hexadecimal text and on the
 /// identifiers and paths of this repository; the tests hold both sides.
@@ -6390,10 +6398,7 @@ fn is_random(s: &str) -> bool {
     if letters == 0 {
         return digits >= 20;
     }
-    if digits > 0
-        && s.split(|c: char| !c.is_ascii_hexdigit())
-            .any(|h| h.len() >= MIN_RANDOM && h.bytes().any(|c| c.is_ascii_digit()) && h.bytes().any(|c| c.is_ascii_alphabetic()))
-    {
+    if digits > 0 && has_long_hex(s) {
         return true;
     }
     if is_algorithm_text(s) {

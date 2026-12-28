@@ -28,6 +28,8 @@ pub(super) struct Code {
     shape: Vec<u8>,
     /// What was blanked, in order and apart from each other.
     gaps: Vec<Range<usize>>,
+    /// Its strings, in order.
+    strings: Vec<Range<usize>>,
 }
 
 impl Code {
@@ -39,6 +41,89 @@ impl Code {
             None if lang == Lang::Php => php(text.as_bytes()),
             None => lexical::texts(lang, text),
         };
+        Code::without(lang, text, &texts)
+    }
+
+    /// Readings of a file of C# with `#if`, in which each part between two
+    /// directives is read from its start: what a part leaves open (`@"`, `/*`) is
+    /// closed where it ends, since a directive is none in a string or a comment.
+    ///
+    /// One reading takes the first of the parts that exclude each other, and one
+    /// the last, so that a call around them is read as the compiler does. Empty
+    /// for another file.
+    pub(super) fn branches(lang: Lang, text: &str) -> Vec<Code> {
+        if lang != Lang::CSharp || !text.contains('#') {
+            return Vec::new();
+        }
+        // The parts, each with the choices around it: which `#if`, and the
+        // number of the branch. The directives are parts that no reading takes.
+        let mut parts: Vec<(Range<usize>, Option<usize>)> = Vec::new();
+        // Each branch: the one around its `#if`, that `#if`, and its number.
+        let mut branches: Vec<(Option<usize>, usize, usize)> = Vec::new();
+        // How many branches each `#if` has.
+        let mut sizes: Vec<usize> = Vec::new();
+        let mut now: Option<usize> = None;
+        let (mut from, mut end) = (0, 0);
+        for line in text.split_inclusive('\n') {
+            let start = end;
+            end += line.len();
+            let Some(word) = directive(line) else { continue };
+            parts.push((from..start, now));
+            parts.push((start..end, Some(usize::MAX)));
+            from = end;
+            now = match (word, now) {
+                ("if", _) => {
+                    sizes.push(1);
+                    branches.push((now, sizes.len() - 1, 0));
+                    Some(branches.len() - 1)
+                }
+                ("endif", Some(n)) => branches[n].0,
+                (_, Some(n)) => {
+                    let (around, of, _) = branches[n];
+                    branches.push((around, of, sizes[of]));
+                    sizes[of] += 1;
+                    Some(branches.len() - 1)
+                }
+                // Without its `#if`.
+                (_, None) => None,
+            };
+        }
+        if parts.is_empty() {
+            return Vec::new();
+        }
+        parts.push((from..text.len(), now));
+        let mut texts = Vec::new();
+        for (r, _) in parts.iter().filter(|(r, n)| *n != Some(usize::MAX) && !r.is_empty()) {
+            texts.extend(lexical::texts(lang, &text[r.clone()]).into_iter().map(|(t, c)| (t.start + r.start..t.end + r.start, c)));
+        }
+        let choices = if sizes.iter().any(|n| *n > 1) { 2 } else { 1 };
+        let reading = |last: bool| {
+            // A branch stands before those in it.
+            let mut taken: Vec<bool> = Vec::with_capacity(branches.len());
+            for (around, of, n) in &branches {
+                taken.push(*n == if last { sizes[*of] - 1 } else { 0 } && around.is_none_or(|a| taken[a]));
+            }
+            let out = |n: &Option<usize>| n.is_some_and(|n| !taken.get(n).is_some_and(|t| *t));
+            let mut all: Vec<(Range<usize>, bool)> = Vec::with_capacity(texts.len() + parts.len());
+            let mut inner = texts.iter().peekable();
+            for (r, n) in &parts {
+                let left_out = out(n);
+                if left_out && !r.is_empty() {
+                    all.push((r.clone(), true));
+                }
+                while let Some(t) = inner.next_if(|(t, _)| t.start < r.end) {
+                    if !left_out {
+                        all.push(t.clone());
+                    }
+                }
+            }
+            Code::without(lang, text, &all)
+        };
+        (0..choices).filter_map(|n| reading(n == 1)).collect()
+    }
+
+    /// `text` with its strings and comments as `texts` has them.
+    fn without(lang: Lang, text: &str, texts: &[(Range<usize>, bool)]) -> Option<Code> {
         let mut gaps: Vec<Range<usize>> = Vec::new();
         let mut out = text.as_bytes().to_vec();
         for (r, _) in texts.iter().filter(|(r, comment)| *comment && !r.is_empty()) {
@@ -64,7 +149,14 @@ impl Code {
             fill(&mut shape, r, b'_');
         }
         // Whole characters were blanked.
-        Some(Code { text: String::from_utf8(out).ok()?, shape, gaps })
+        let strings = texts.iter().filter(|(_, comment)| !comment).map(|(r, _)| r.clone()).collect();
+        Some(Code { text: String::from_utf8(out).ok()?, shape, gaps, strings })
+    }
+
+    /// Where the string starts that byte `at` of the file is in.
+    pub(super) fn string_at(&self, at: usize) -> Option<usize> {
+        let i = self.strings.partition_point(|r| r.end <= at);
+        self.strings.get(i).map(|r| r.start).filter(|start| *start <= at)
     }
 
     /// The code of the line at `line`, in its place in the line.
@@ -164,6 +256,14 @@ impl Code {
             out.push(code, piece.start - start, n, space);
         }
     }
+}
+
+/// The word of a line of C# that chooses what is compiled: `#if`, `#elif`,
+/// `#else` or `#endif`.
+fn directive(line: &str) -> Option<&str> {
+    let rest = line.trim_start_matches('\u{feff}').trim_start().strip_prefix('#')?.trim_start();
+    let word = &rest[..rest.bytes().take_while(u8::is_ascii_alphabetic).count()];
+    matches!(word, "if" | "elif" | "else" | "endif").then_some(word)
 }
 
 /// Whether `line` is one of the preprocessor of C that chooses what is compiled:

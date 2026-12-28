@@ -464,6 +464,8 @@ pub fn scan(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::
     let mut offset = 0;
     let mut comments = lexical::Comments::default();
     let whole = super::code::Code::read(lang, text, syntax);
+    // As in `super::scan_source_full`.
+    let branches = super::code::Code::branches(lang, text);
     for (idx, raw) in text.split_inclusive('\n').enumerate() {
         aegisq_core::clock::tick();
         let line_start = offset;
@@ -493,12 +495,17 @@ pub fn scan(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::
         // As `super::scan_source_full` does: both readings of the line.
         let own = whole.as_ref().map(|w| w.line(lang, line_start..offset)).filter(|own| !own.is_empty());
         let same = code.as_ref().zip(own).is_some_and(|(code, own)| code.starts_with(own));
-        for (by_file, code) in [(false, code), (true, own.map(Cow::Borrowed))] {
+        let parts = branches.iter().map(|w| (Some(w), Some(w.line(lang, line_start..offset)).filter(|own| !own.is_empty())));
+        let readings = [(None, code), (whole.as_ref(), own.map(Cow::Borrowed))];
+        for (n, (by_file, code)) in readings.into_iter().chain(parts.map(|(w, own)| (w, own.map(Cow::Borrowed)))).enumerate() {
             let Some(code) = code else { continue };
-            let again = by_file && same;
+            let part = by_file.filter(|_| n > 1);
+            let again = n == 1 && same;
             // Read once for the line, however many calls it holds.
             let quotes = OnceCell::new();
             let live = |s: usize| match syntax {
+                _ if part.is_some_and(|w| w.string_at(line_start + s).is_none()) => true,
+                _ if part.is_some() => false,
                 Some(a) => !a.is_inert(line_start + s),
                 None => !quotes.get_or_init(|| lexical::Quotes::new(lang, &code)).inside(s),
             };
@@ -515,9 +522,9 @@ pub fn scan(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::
             // Wrapped at the dot: the call starts on this line, and what starts on
             // a later one is read there.
             let wrapped = line.len() <= super::MAX_LINE && (!imports.is_empty() || may_call(lang, &code));
-            let joined = match &whole {
+            let joined = match by_file {
                 _ if !wrapped => None,
-                Some(w) if by_file => syntax.is_none().then(|| w.joined(lang, line_start)).flatten(),
+                Some(w) => (syntax.is_none() || part.is_some()).then(|| w.joined(lang, line_start)).flatten(),
                 _ => lexical::joined(lang, &code, raw.len(), &text[offset..], syntax.is_none(), None),
             };
             if let Some(j) = joined {

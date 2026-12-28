@@ -1310,6 +1310,25 @@ struct Reported {
     places: HashSet<(usize, String)>,
 }
 
+impl Reported {
+    /// What `findings` of the same file say.
+    fn of(findings: &[Finding]) -> Reported {
+        let mut out = Reported::default();
+        for f in findings {
+            let Some(line) = f.location.line.and_then(|l| l.checked_sub(1)) else { continue };
+            let state = out.lines.entry(line).or_default();
+            if let Some(a) = &f.algorithm {
+                state.names.insert(a.name.clone());
+                state.seen.push(a.clone());
+            }
+            if let AssetKind::Protocol(p) = &f.asset {
+                state.names.extend(p.weak_versions.iter().cloned());
+            }
+        }
+        out
+    }
+}
+
 /// Whether the value of a constant can be shown: a size, or a string that
 /// only names algorithms, and the name is not one of a secret. Any other value can be the key of the call it is
 /// an argument of (a call of `hmac.new(SIGNING_KEY, ...)` is a finding).
@@ -1611,6 +1630,27 @@ pub fn scan_source_with(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
 /// returned for following across files.
 pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::Analysis>) -> SourceScan {
     let text: &str = &line_ends(text);
+    let mut scan = scan_lines(lang, rel_path, text, syntax, None, &[]);
+    // A tree and a text read from its start know nothing of `#if`: a part that is
+    // left out can hold anything, and a call can have a directive in it.
+    for part in code::Code::branches(lang, text) {
+        let more = scan_lines(lang, rel_path, text, None, Some(part), &scan.findings);
+        scan.findings.extend(more.findings);
+        scan.incomplete |= more.incomplete;
+    }
+    scan
+}
+
+/// [`scan_source_full`] for one reading of the file: with `only`, no other than
+/// that one is made, and what `before` has is not reported again.
+fn scan_lines(
+    lang: Lang,
+    rel_path: &str,
+    text: &str,
+    syntax: Option<&crate::ast::Analysis>,
+    only: Option<code::Code>,
+    before: &[Finding],
+) -> SourceScan {
     let mut out = Vec::new();
     let mut offset = 0;
     // Rendered calls and option bags that reported findings, with the
@@ -1618,7 +1658,7 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
     let mut rendered: Vec<(&str, Vec<Algorithm>)> = Vec::new();
     // What the lines from this one on report already: a call that spans
     // lines reports on the line its algorithm is on.
-    let mut states = Reported::default();
+    let mut states = Reported::of(before);
     let mut starts = Vec::new();
     if syntax.is_some() {
         starts.push(0);
@@ -1627,7 +1667,8 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
     let mut comments = lexical::Comments::default();
     // Each line is read twice: by itself, and as what comes before it, or the
     // tree, says (module `code`). What either reading finds counts.
-    let whole = code::Code::read(lang, text, syntax);
+    let alone = only.is_some();
+    let whole = only.or_else(|| code::Code::read(lang, text, syntax));
     // For each reading, the line from which lines are joined again, and the
     // brackets open there.
     let (mut chain_ends, mut open) = ([0, 0], (0, false));
@@ -1705,6 +1746,7 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
             // The grammar reads `#pragma warning disable A.B()` as code.
             Some(_) if lexical::is_label(lang, trimmed) => None,
             Some(_) => Some(Cow::Borrowed(line)),
+            None if alone => None,
             None => comments.strip(lang, line),
         };
         let own = whole.as_ref().map(|w| w.line(lang, line_start..offset)).filter(|own| !own.is_empty());
@@ -1721,6 +1763,11 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
             // inside a longer literal (a template string that quotes "RS256");
             // comments and documentation stay inert for every rule.
             let live = |s: usize, literal: bool| match syntax {
+                None if alone => {
+                    let o = line_start + s;
+                    let start = whole.as_ref().and_then(|w| w.string_at(o));
+                    start.is_none_or(|start| literal && opens_at(start, text.as_bytes(), o))
+                }
                 None => true,
                 Some(a) => {
                     let o = line_start + s;
@@ -1910,6 +1957,11 @@ fn opens_literal(a: &crate::ast::Analysis, src: &[u8], o: usize) -> bool {
     let Some(start) = a.literal_start(o) else {
         return !a.is_inert(o) && a.in_string_literal(o + 1);
     };
+    opens_at(start, src, o)
+}
+
+/// The same for the string literal that starts at `start`.
+fn opens_at(start: usize, src: &[u8], o: usize) -> bool {
     let opener = |c: u8| c.is_ascii_alphabetic() || matches!(c, b'@' | b'$' | b'#') || Some(&c) == src.get(o);
     // Quotes, prefix and the `#` of Rust: no more than this. A long string of
     // letters and quotes must not be read back to its start for each match.

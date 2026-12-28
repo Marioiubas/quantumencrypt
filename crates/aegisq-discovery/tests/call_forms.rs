@@ -791,3 +791,37 @@ fn no_comment_between_the_parts_of_a_call_changes_what_is_found() {
     }
     assert!(wrong.is_empty(), "{}:\n{}", wrong.len(), wrong[..wrong.len().min(30)].join("\n"));
 }
+
+/// R-1, R-2 and X-1 of the review of `c2c2a5e`: a directive between the parts of
+/// a call, and what a part that is left out leaves open.
+#[test]
+fn a_part_of_csharp_that_is_left_out_hides_nothing() {
+    for (code, want) in [
+        ("var h = MD5\n#if NET\n // c\n#endif\n .Create();", &["3 MD5"][..]),
+        ("var h = SHA1\n#if NET\n .HashData(d);\n#else\n .Create().ComputeHash(d);\n#endif", &["3 SHA-1"]),
+        ("var h = HashAlgorithm.Create(\n#if NET\n\"MD5\"\n#else\n\"SHA1\"\n#endif\n);", &["3 MD5", "3 SHA-1"]),
+        (
+            "var h = HashAlgorithm\n# if A\n#if B\n .Create(\"MD5\")\n#endif\n#elif C\n#else\n .Create(\"DES\")\n#endif\n;",
+            &["3 DES", "3 MD5"],
+        ),
+        ("var h = HashAlgorithm\n#if A\n#endif\n .Create(name);", &["3 ?"]),
+        ("#if false\n p = @\"c:\\old\n#endif\n s = \"src/*.cs\";\n h = MD5.Create();\n /* e */\n t = \"x\";", &["7 MD5"]),
+        ("#if false\nsay \"\"\" now\n#endif\nvar g = CryptoConfig.CreateFromName(\n\"MD5\");", &["6 MD5"]),
+        ("#if false\nsee src/* and so\n#endif\nvar s = $\"{ MD5.Create() } t\";\nvar g = SHA1\n .Create();", &["6 MD5", "7 SHA-1"]),
+        // No `#if` for this one.
+        ("#endif\n#else\nvar h = MD5\n#if A\n .Create();", &["5 MD5"]),
+    ] {
+        both("A.cs", &format!("class A {{\nvoid F() {{\n{code}\n}} }}\n"), want);
+    }
+}
+
+/// What the tree knows better is not said again from the lines, and a text or a
+/// comment is still none of the code.
+#[test]
+fn a_file_of_csharp_with_directives_has_no_more_findings_than_calls() {
+    let code = "const string N = \"SHA1\";\nconst int B = 1024;\n#if NET\nint q;\n#endif\nvoid F() {\n\
+        a = HashAlgorithm.Create(\n N);\nr = RSA.Create(B);\nr = RSA.Create(\n B);\nlog(\"MD5.Create() failed\");\n\
+        // MD5.Create()\n/* x\nMD5.Create()\n*/\nx = @\"y\nMD5.Create();\n\";\ny = \"\"\"\nMD5.Create();\n\"\"\";\n\
+        c = new HMACMD5(\n key);\n}";
+    analysed("A.cs", &format!("class A {{\n{code}\n}}\n"), &["8 SHA-1", "10 RSA-1024", "11 RSA-1024", "24 HMAC-MD5"]);
+}
