@@ -1,14 +1,14 @@
 # The frozen implementation candidate
 
-Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the **fifteenth candidate**, of 2026-12-27. The tenth AI review read the fourteenth, `22909f2`, and asked for changes in two of 59 gated files and in one that is not gated ([its summary](review/ai/2026-12-27-22909f2/SUMMARY.md)). This one holds the fixes ([RESPONSE.md](review/ai/2026-12-27-22909f2/RESPONSE.md)). The changes have not been reviewed yet. Written by the implementing agent. Freezing a candidate is not a review.
+Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the **sixteenth candidate**, of 2026-12-28. The eleventh AI review read the fifteenth, `97dccee`, and asked for changes in two of 59 gated files and in one that is not gated ([its summary](review/ai/2026-12-27-97dccee/SUMMARY.md)). This one holds the fixes ([RESPONSE.md](review/ai/2026-12-27-97dccee/RESPONSE.md)). The changes have not been reviewed yet. Written by the implementing agent. Freezing a candidate is not a review.
 
 | | |
 |---|---|
-| Implementation commit | `97dccee2a2c90303b4ee8993548f062bebf993a1e3f2fd49a5ef43bdd372f68e` (`dev/2.x`) |
-| Implementation digest | `6ead7a8ca937003a1c32f2f0484af62c39e96b8ed4f1118f0521b428b0f6d9d1` |
+| Implementation commit | `c2c2a5e2e8f4c20e617528899ebcd86f115cbb5447d6b2654553a9ea82fc3855` (`dev/2.x`) |
+| Implementation digest | `add0078d70e1ef3b495d3ae65e0147c286acc1fb8d7aca0c2fdc546ad5b304a0` |
 | Files | 215 (51 of them the vendored HCL parser), listed with their SHA-256 in [review/CANDIDATE.sha256](review/CANDIDATE.sha256) |
 
-This is the candidate that qualification evidence is about: fuzzing hours ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), and a review of its hashes. The [review packages](review/packages/) pin this one, `97dccee`. It is not a release and has no tag. `release/1.0` and its candidate rc.1 (`f64be83`) are not touched by it.
+This is the candidate that qualification evidence is about: fuzzing hours ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), and a review of its hashes. The [review packages](review/packages/) pin this one, `c2c2a5e`. It is not a release and has no tag. `release/1.0` and its candidate rc.1 (`f64be83`) are not touched by it.
 
 ## What is frozen
 
@@ -26,7 +26,7 @@ cargo xtask candidate
 
 It compares every frozen file with the list, and exits 1 on a changed, added or missing one. `scripts/verify.sh` and the CI lint job run it, so a change to the implementation fails both.
 
-The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by path, without the comments). It was recomputed on 2026-12-27 without the tool, from the files as committed at `97dccee`, with `git show` and `sha256sum` only, and is the same.
+The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by path, without the comments). It was recomputed on 2026-12-28 without the tool, from the files as committed at `c2c2a5e`, with `git show` and `sha256sum` only, and is the same.
 
 ## Changing the implementation
 
@@ -59,15 +59,16 @@ The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by pat
 | `6edadcd`, 2026-12-27 | `cdb5ceaf…` | The eighth AI review ([its summary](review/ai/2026-12-27-6edadcd/SUMMARY.md)). No hours were lost: none had qualified |
 | `51814f5`, 2026-12-27 | `bab3e40d…` | The ninth AI review ([its summary](review/ai/2026-12-27-51814f5/SUMMARY.md)). No hours were lost: none had qualified |
 | `22909f2`, 2026-12-27 | `eb8fab60…` | The tenth AI review ([its summary](review/ai/2026-12-27-22909f2/SUMMARY.md)). No hours were lost: none had qualified |
-| `97dccee`, 2026-12-27 | `6ead7a8c…` | Current |
+| `97dccee`, 2026-12-27 | `6ead7a8c…` | The eleventh AI review ([its summary](review/ai/2026-12-27-97dccee/SUMMARY.md)). No hours were lost: none had qualified |
+| `c2c2a5e`, 2026-12-28 | `add0078d…` | Current |
 
 ## What is open in this candidate
 
-**The changes have no review yet.** 59 files are gated. For 57 of them an AI review approved exactly this content, between 2026-12-24 and 2026-12-27. Seven of these approvals are in the ledger; the other 50 are only proposed, and recording them is for the owner to decide. The remaining 2 need a new review: `discovery/src/ai/mcp.rs` and `report/src/cbom_in.rs`.
+**The changes have no review yet.** 59 files are gated. For 56 of them an AI review approved exactly this content, between 2026-12-24 and 2026-12-27. Seven of these approvals are in the ledger; the other 49 are only proposed, and recording them is for the owner to decide. The remaining 3 need a new review: `discovery/src/ai/mcp.rs`, `discovery/src/ast/mod.rs` and `report/src/cbom_in.rs`.
 
-Files that are not gated changed as well: `source.rs`, `source/lexical.rs`, `source/dynamic.rs` and `lib.rs` of `discovery/src`; `source/code.rs` is new.
+Files that are not gated changed as well: `source.rs`, `source/lexical.rs`, `source/code.rs` and one line of `lib.rs` of `discovery/src`.
 
-What was fixed, finding by finding, and what was not, is in [RESPONSE.md](review/ai/2026-12-27-22909f2/RESPONSE.md), under "Open" first. In short:
+What was fixed, finding by finding, and what was not, is in [RESPONSE.md](review/ai/2026-12-27-97dccee/RESPONSE.md), under "Open" first. In short:
 
 - One finding is not fixed here (EXT-F3), because it concerns published software of others.
 - A file, or a member of an archive, that takes longer than 120 seconds is given up and counted, and the members of an archive share 10 seconds and 30 for each MiB. This is no hard limit: one long call into a library runs to its end.

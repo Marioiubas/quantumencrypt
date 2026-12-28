@@ -20,7 +20,7 @@ The changes made the sixteenth candidate. Of the gated files `report/src/cbom_in
 
 ## Findings
 
-"Fails without the fix": the new tests were run on the code of `97dccee`, and failed.
+"Fails without the fix": the new tests were run on the code of `97dccee`, and failed. The one for M-1 was run there in its first form: the present one uses a name that the old code does not have, and so does not build with it. The answers of both programs to its commands were compared instead.
 
 | ID | What was done | Test | Fails without the fix |
 |---|---|---|---|
