@@ -10,6 +10,7 @@
 //! work that only a pair of shapes causes, such as long white space before many
 //! comment marks.
 
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Below this the clock and the scheduler decide, not the code.
@@ -17,6 +18,11 @@ const TOO_SHORT_TO_TELL: Duration = Duration::from_millis(40);
 
 /// Lets other work on the machine end. It is not part of a measurement.
 const PAUSE: Duration = Duration::from_millis(500);
+
+/// One measurement of a test program at a time. Two that run beside each other
+/// take the memory bus from the larger input more than from the smaller one, and
+/// linear code then looks as if it were not. What other tests do is not held back.
+static TURN: Mutex<()> = Mutex::new(());
 
 /// Asserts that `run` takes linear time on `make(size)`, measured at `size` and
 /// at four times `size`.
@@ -28,6 +34,8 @@ const PAUSE: Duration = Duration::from_millis(500);
 /// there is a pause before each. Quadratic code fails all of them.
 #[allow(dead_code)] // Not every crate that includes this file has such a test yet.
 pub fn assert_linear<I>(what: &str, size: usize, make: impl Fn(usize) -> I, run: impl Fn(&I)) {
+    // A test that failed leaves nothing behind that the next one could trip over.
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     let (small, large) = (make(size), make(4 * size));
     let time = |input: &I| {
         let start = Instant::now();
