@@ -11,7 +11,7 @@ The whole difference; `untrusted.rs` 5575-5800 and 6200-6560 with `unescaped`; `
 - **Pin:** `cargo xtask candidate` passed (216 files, digest as written). All 59 lines of `sha256sum -c` are OK. The hash lists of the packages for `c2c2a5e` and `876d2dd` differ in one line, `untrusted.rs`.
 - **Programs:** old and new built in checkouts and target directories of their own; the hashes differ (`6087cd4b…` and `d4d345a6…`).
 - **C# with a known answer:** 11,000 files, 30,920 calls (seeds 1 to 4), both modes, against old. Nothing old found is lost, no exact duplicate, all scans complete. In the default mode new misses 850 calls and old 13,058. In the 5,000 files of seeds 3 and 4, where misses were split by name, every miss of new is `new`, a directive, then `HMACMD5(`; those of seeds 1 and 2 were not split by name.
-- **About 60 inputs by hand,** old and new, both modes: the original inputs of the last review, other spellings, sizes, runtime selections, directives in strings and comments, secrets near directives.
+- **About 90 inputs by hand,** old and new, both modes: the original inputs of the last review, other spellings, sizes, runtime selections, directives in strings and comments, secrets near directives.
 - **Time and memory:** 15 shapes at 100, 200 and 400 KB (nesting, unclosed, `#elif`, stray `#endif`, joined calls, open strings, blank lines). None faster than linear; memory as old.
 - **Masking:** a harness on `fuzz_redact` and `redact` for old and new; 320,000 random values next to escapes; 8 repeated units at 50, 100 and 200 KB, all linear.
 
