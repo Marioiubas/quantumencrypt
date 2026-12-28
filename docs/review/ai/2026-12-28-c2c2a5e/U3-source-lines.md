@@ -37,7 +37,7 @@ None of these files has a gate, so there is no verdict for the ledger.
 | ID | Severity | Age | What | `--no-syntax` |
 |---|---|---|---|---|
 | R-1 = X-1 a, b | medium | older | `#if` between the parts of a C# call | found |
-| R-2, X-1 c, d | low to medium | older | an open `@"` or `"""`, or `/*`, in a part of C# that `#if` leaves out | found |
+| R-2, X-1 c, d, V-1, 2 | low to medium | older | an open `@"` or `"""`, `/*`, or text that is not code, in a part of C# that `#if` leaves out | found |
 | R-3 | low | older | `\u005c\u005c` or `\u002f*` in a Java string | found |
 | R-4 | low | older | a raw string of C++ with `"` and `/*`, then a wrapped call | missed |
 | R-6 | info | older | Groovy strings in single quotes | missed |

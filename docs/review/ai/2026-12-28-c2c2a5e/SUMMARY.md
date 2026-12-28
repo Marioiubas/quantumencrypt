@@ -21,7 +21,7 @@ None. Reviewer R sees it otherwise for R-1 (see Dissent).
 | Finding | Severity | Age | What | In a document? | Report |
 |---|---|---|---|---|---|
 | R-1 = X-1 a, b | medium | older | a C# call with `#if` between its parts is missed with syntax analysis | yes, `SECURITY_ASSUMPTIONS.md:60` | [U3](U3-source-lines.md) |
-| R-2, X-1 c, d | low to medium | older | open quotation marks or `/*` in a part of C# that is left out hide calls after it | **no** | [U3](U3-source-lines.md) |
+| R-2, X-1 c, d, V-1, 2 | low to medium | older | open quotation marks, `/*` or text that is not code in a part of C# that is left out hide calls after it | **no** | [U3](U3-source-lines.md) |
 | R-3 | low | older | `\u005c\u005c` or `\u002f*` in a Java string hides calls after it | **no** | [U3](U3-source-lines.md) |
 | R-4 | low | older | C++ raw string with `"` and `/*` before a wrapped call | in part | [U3](U3-source-lines.md) |
 | R-5 | low | older | `npx good@1.0.0 bash -lc …` and three more forms stay pinned | **no**; the text says more than is so | [U5](U5-ai-discovery.md) |
