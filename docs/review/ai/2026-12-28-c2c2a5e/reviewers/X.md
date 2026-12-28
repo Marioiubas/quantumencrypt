@@ -50,7 +50,7 @@ var s = $"{  MD5.Create().ComputeHash(x)  } t";
 
 ### X-4, low, older: `npm exec --ws true --quiet evil`
 
-npm takes `true` for the value of `--ws` and runs `evil`; AegisQ names the package `true`, not pinned. Where: `mcp.rs`, `walk` as `npm_exec` uses it. Fix: `dropped("npm")` where `true`, `false` or `null` follows a switch. **Lead: the answer of AegisQ repeated,** the same in all three programs; npm itself was not run on it.
+npm takes `true` for the value of `--ws` and runs `evil`; AegisQ names the package `true`, not pinned. Where: `mcp.rs`, `walk` as `npm_exec` uses it. Fix: `dropped("npm")` where `true`, `false` or `null` follows a switch. **Lead: the answer of AegisQ repeated,** the same in all three programs. Real npm runs `evil` for `npm exec -y true evil`; the line with `--ws` ended in "No workspaces found" in the lead's project.
 
 ## Tried without success
 

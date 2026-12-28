@@ -44,9 +44,9 @@ In no run was there a finding on a line without a call. In the runs, 7 calls tha
 
 **Time:** 1,160 random patterns of one to three pieces, 400 KB each, 15 kinds of file. One took more than 2.5 s (JavaScript, 2.7 s); at a quarter, half and full size 0.55, 0.96, 1.59 s, so not with the square.
 
-**Launchers, tried for real:** npm 10.9.9 with local packages: `--ignore-scripts`, `--no-install`, `--no` and seven more flags before `good` run `good`, as AegisQ says. uv 0.14.0: of the versions of `--python` that were tried with a directory of that name beside them, none that AegisQ accepts was taken for the directory. **Not tried:** bun, pnpm, yarn, pipx, docker.
+**Launchers, tried for real:** npm 10.9.9 with local packages: `--ignore-scripts`, `--no-install`, `--no` and seven more flags before `good` run `good`, as AegisQ says. uv 0.14.0: of the versions of `--python` that were tried with a directory of that name beside them, none that AegisQ accepts was taken for the directory. bun 1.5.0: each of the nine flags without a value in AegisQ's list, before `good`, runs `good`, and `--package=evil` or `-p evil` after it goes to `good`. **Not tried:** pnpm, yarn, pipx, docker.
 
-**Random MCP commands:** 2,500. Nine are approved now that old and base do not approve, all with `--ignore-scripts` or `--no-install`. For npm that is right; for bun it was not checked.
+**Random MCP commands:** 2,500. Nine are approved now that old and base do not approve, all with `--ignore-scripts` or `--no-install`. That is right for npm and for bun, by the runs above.
 
 **Random CBOMs:** some 12,000 checks of a rule. Against old, every change is a new violation, none is gone. Against base some are gone; they were gone in `97dccee` as well. Two runs had a wrong rule on the status (my mistake), so they say nothing of that rule.
 
@@ -107,6 +107,16 @@ In no run was there a finding on a line without a call. In the runs, 7 calls tha
    RESPONSE.md says of `${` in a text block "`${` is nothing in Java". That holds for what the grammar gets (`Lexer { java, .. }`, `lexical.rs:258`) and not for the reading of lines, which takes Java for Kotlin (`lexical.rs:1384`).
 
 `docs/SECURITY_ASSUMPTIONS.md:60` says that such misses exist and calls its list one of examples, so this asks for no change of code. A sentence could be added.
+
+**One call lost against old** was not in these runs but in one of X: X-3, repeated here.
+
+## Findings of R and X, repeated
+
+All of R-1 to R-7 and X-1 to X-4, on all three programs, with the result that R and X give. Beside them:
+
+- R-2 needs all of an open `@"`, a later text with `/*`, and a later `*/`: without the `/*`, or with the `@"` closed, the call is found.
+- R-3: with `"\\\\"` in place of `"\\u005c\\u005c"` both calls are found.
+- X-1 c: a call on one line is found.
 
 ## Not checked
 
