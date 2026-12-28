@@ -50,6 +50,10 @@
 "::"
 "<<EOF\x0a"
 "#!/usr/bin/env python3\x0a"
+"\x0a#if a\x0a"
+"\x0a#elif b\x0a"
+"\x0a#else\x0a"
+"\x0a#endif\x0a"
 
 # Calls and names that the rules look for.
 "import "

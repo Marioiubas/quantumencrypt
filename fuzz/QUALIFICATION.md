@@ -79,6 +79,8 @@ The same was done on exactly the code of the fifteenth candidate, before it was 
 
 The same was done on exactly the code of the sixteenth candidate, before it was pushed: 40 targets for 90 seconds each, `scan_file` for 1,200 seconds more (153,495 inputs) and eleven others for 600. There was no crash and no input that took too long. The targets that only parse source code tried between 500 and 3,500 inputs each, so for them this says very little. These runs count no hours.
 
+The same was done on exactly the code of the seventeenth candidate, before it was pushed: 40 targets for 90 seconds each, `scan_file` for 1,200 seconds more (132,807 inputs) and eleven others for 600. There was no crash and no input that took too long. The targets that only parse source code tried between 500 and 1,700 inputs each, so for them this says very little. This candidate reads C# with `#if` in a new way, and none of the inputs of `ast_csharp` had an `#if`, not even after 51,101 more in four runs of 480 seconds. So the corpora of `ast_csharp` and `scan_file` have files with it since then, and the dictionary the four directives. With them `ast_csharp` ran three times 480 seconds (56,251 inputs; almost half of those it kept have an `#if`) and `scan_file` once (43,998), also without a crash. These runs count no hours.
+
 ## Short runs on 2026-12-25
 
 They count for nothing here, and their hours are not recorded. Before the seventh candidate, `e2684ad`, was pinned, all 38 targets ran on the author's machine for 90 s each without a crash. The first run of it on GitHub, 900 s a target ([run 51790082886](https://github.com/Marioiubas/quantumencrypt/actions/runs/51790082886)), stopped two of 38 targets:
