@@ -941,18 +941,32 @@ impl<'a> Index<'a> {
         let elliptic = |f: Family| matches!(f, Family::Ecdsa | Family::Ecdh | Family::Xdh | Family::EdDsa);
         let known: Vec<Algorithm> = names.iter().flat_map(|n| named(n)).collect();
         let other_family = |f: Family| !known.iter().any(|g| g.family == f || (elliptic(g.family) && elliptic(f)));
+        // The parts of a hybrid are in its name alone.
+        let other_hybrid = |a: &Algorithm| a.family == Family::HybridKem && !known.iter().any(|k| k.name == a.name);
         let says_more = |n: &String| {
-            !names.contains(n) && named(n).iter().any(|a| a.parameter_set.is_some() || a.curve.is_some() || other_family(a.family))
+            let more = |a: &Algorithm| a.parameter_set.is_some() || a.curve.is_some() || other_family(a.family) || other_hybrid(a);
+            !names.contains(n) && named(n).iter().any(more)
         };
         if unknown {
             // `ML-KEM-1024 (unrecognised variant)`, which is what such a name is
-            // read as, and `ML-KEM` are nothing beside `ML-KEM-1024`.
-            let same = |a: &Algorithm, k: &Algorithm| {
-                let name = a.name.split(" (").next().unwrap_or_default();
-                a.family == k.family && k.name.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+            // read as, and `ML-KEM` are nothing beside `ML-KEM-1024`. HashML-DSA
+            // has the keys of ML-DSA.
+            let plain = |a: &Algorithm| a.name.split(" (").next().unwrap_or_default().trim_start_matches("Hash").to_string();
+            let within = |a: &str, b: &str| b.strip_prefix(a).is_some_and(|rest| rest.is_empty() || rest.starts_with('-'));
+            let other = |a: &Algorithm| of_pair(a) && !known.iter().any(|k| a.family == k.family && within(&plain(a), &plain(k)));
+            let others: Vec<Algorithm> = own.names.iter().filter(|n| !names.contains(n)).flat_map(|n| named(n)).filter(other).collect();
+            // `server-ML-DSA-87` with a reference to `ML-DSA` says which one it is,
+            // as `ML-DSA-87` does, and is rated like that.
+            let exact = |a: &Algorithm| {
+                let general = known.iter().any(|k| a.family == k.family && within(&plain(k), &plain(a)));
+                named(&plain(a)).into_iter().next().filter(|x| general && x.status == status && x.status.is_pq_safe())
             };
-            let other = |a: &Algorithm| of_pair(a) && !known.iter().any(|k| same(a, k));
-            return own.names.iter().any(|n| !names.contains(n) && named(n).iter().any(other)).then_some(own);
+            let rated: Option<Vec<Algorithm>> = others.iter().map(exact).collect();
+            if let Some(x) = rated.and_then(|r| r.into_iter().next()) {
+                let level = x.nist_quantum_level;
+                return Some(Known::new(Algorithm { status, nist_quantum_level: level, ..own.algorithm }));
+            }
+            return (!others.is_empty()).then_some(own);
         }
         (worse || own.names.iter().any(says_more)).then_some(own)
     }
@@ -1413,8 +1427,32 @@ fn cipher_of_key(c: &Component) -> Option<Algorithm> {
     if matches!(rest.as_slice(), [one] if is(one, WORDS)) {
         return None;
     }
+    named(&rest.join("-")).into_iter().find(|a| cipher(a) && only_names(&a.name, &rest.concat())).map(status)
+}
+
+/// Whether `text` is nothing but `cipher`, as others spell it too: `TripleDES`,
+/// `ARC4`, `RC4-128`, `aes128key`, `DES-EDE3-CBC`.
+fn only_names(cipher: &str, text: &str) -> bool {
+    const SPELT: &[(&str, &str)] = &[
+        ("tripledes", "3des"),
+        ("desede3", "3des"),
+        ("desede", "3des"),
+        ("des3", "3des"),
+        ("tdes", "3des"),
+        ("tdea", "3des"),
+        ("arcfour", "rc4"),
+        ("arc4", "rc4"),
+        ("xchacha", "chacha"),
+    ];
+    const MORE: &[&str] = &["bit", "bits", "cbc", "ecb", "ctr", "cfb", "ofb", "gcm", "ccm"];
+    const SIZES: &[&str] = &["40", "56", "64", "80", "112", "128", "168", "192", "256"];
     let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
-    named(&rest.join("-")).into_iter().find(|a| cipher(a) && plain(&a.name) == plain(&rest.concat())).map(status)
+    let (cipher, text) = (plain(cipher), plain(text));
+    let text = text.strip_suffix("key").unwrap_or(&text);
+    let spelt = SPELT.iter().find_map(|(from, to)| text.strip_prefix(from).map(|rest| format!("{to}{rest}")));
+    let Some(rest) = spelt.as_deref().unwrap_or(text).strip_prefix(cipher.as_str()) else { return false };
+    let rest = SIZES.iter().find_map(|n| rest.strip_prefix(n)).unwrap_or(rest);
+    rest.is_empty() || MORE.contains(&rest)
 }
 
 /// The kind of key a component is, if it is one that AegisQ reports. A type

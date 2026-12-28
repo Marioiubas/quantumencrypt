@@ -2395,6 +2395,13 @@ fn a_reference_takes_no_name_from_a_key() {
         ("AES-128 key", None, 1),
         ("3DES key", None, 1),
         ("RC4", None, 1),
+        ("TripleDES key", None, 1),
+        ("DES-EDE3-CBC", None, 1),
+        ("ARCFOUR key", None, 1),
+        ("RC4-128 key", None, 1),
+        ("aes128key", None, 1),
+        ("AES-128-bit key", None, 1),
+        ("rc2-20260101", None, 0),
         ("k", Some("2.16.840.1.101.3.4.1.6"), 1),
         ("Camellia-256 kek", None, 1),
         ("SHA256:abcdef", None, 0),
@@ -2410,6 +2417,29 @@ fn a_reference_takes_no_name_from_a_key() {
     ] {
         assert_eq!(count(name, oid), want, "{name} {oid:?}");
     }
+    // With a reference that says less, or the same in another form, the key is
+    // rated by the algorithm in its name.
+    let own = |name: &str, target: &str| {
+        let p =
+            json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": {"type": "public-key", "algorithmRef": "a"}});
+        let s = foreign(json!([asset("k", name, p), nowhere(asset("a", target, json!({"assetType": "algorithm"})))]));
+        let keys = s.findings.iter().filter(|f| matches!(f.finding.asset, AssetKind::KeyMaterial { .. }));
+        let mut status: Vec<_> = keys.filter_map(|f| f.finding.algorithm.as_ref()).map(|a| a.status).collect();
+        status.dedup();
+        status
+    };
+    for name in ["ML-DSA-87", "server-ML-DSA-87", "id-ml-dsa-87 public key"] {
+        for target in ["ML-DSA", "HashML-DSA-87", "ML-DSA-87"] {
+            assert_eq!(own(name, target), [QuantumStatus::QuantumResistant], "{name} {target}");
+        }
+    }
+    let s = |name: &str| {
+        let p =
+            json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": {"type": "public-key", "algorithmRef": "a"}});
+        let s = foreign(json!([asset("k", name, p), nowhere(asset("a", "SecP384r1MLKEM1024", json!({"assetType": "algorithm"})))]));
+        s.findings.iter().filter(|f| matches!(f.finding.asset, AssetKind::KeyMaterial { .. })).count()
+    };
+    assert_eq!([s("X25519MLKEM768"), s("my X25519MLKEM768 key"), s("SecP384r1MLKEM1024")], [2, 2, 1]);
 }
 
 /// RA-1: `other` is no mode, and a waiver for one key wrap is none for XTS.

@@ -2183,7 +2183,9 @@ fn runner(l: Launch) -> Launch {
 const RUNNER_PACKAGES: &[&str] = &[
     "@babel/node",
     "@dotenvx/dotenvx",
+    "@infisical/cli",
     "@swc-node/cli",
+    "c8",
     "concurrently",
     "cross-env",
     "cross-env-shell",
@@ -2191,19 +2193,34 @@ const RUNNER_PACKAGES: &[&str] = &[
     "dotenv-cli",
     "env-cmd",
     "envmcp",
+    "esmo",
     "esno",
+    "fastmcp",
     "forever",
+    "hatch",
     "honcho",
     "ipython",
     "jiti",
     "jurigged",
+    "lerna",
+    "mcp",
+    "node-dev",
     "nodemon",
+    "nox",
     "npm-run-all",
     "npm-run-all2",
+    "nx",
+    "nyc",
+    "onchange",
+    "pdm",
+    "pipenv",
     "pm2",
+    "poetry",
     "python-dotenv",
     "start-server-and-test",
+    "tox",
     "ts-node-dev",
+    "tsm",
     "vite-node",
     "watchexec",
     "watchfiles",
@@ -2211,14 +2228,36 @@ const RUNNER_PACKAGES: &[&str] = &[
 ];
 
 /// Whether the arguments of a package start another one: a launcher with
-/// something after it (`-- npx -y p`, `A=1 uvx p`), and not as the value of a flag
-/// (`--manager npm install`).
+/// something after it (`-- npx -y p`, `A=1 uvx p`), also as one text (`"npx -y p"`).
+/// A directory (`/src/docker /src/api`) or the value of a flag (`--manager npm
+/// install`) has to be followed by something that is run.
 fn starts_another(args: &[String]) -> bool {
-    const LAUNCHERS: &[&str] =
-        &["npx", "bunx", "bun", "npm", "pnpm", "pnpx", "yarn", "uvx", "uv", "pipx", "docker", "podman", "node", "python", "python3"];
-    let launcher = |a: &String| base_name(a).is_some_and(|b| LAUNCHERS.contains(&program(&b).to_ascii_lowercase().as_str()));
-    let value = |i: usize| i > 0 && args[i - 1].starts_with('-') && args[i - 1] != "--" && !args[i - 1].contains('=');
-    (0..args.len().saturating_sub(1)).any(|i| launcher(&args[i]) && !value(i))
+    const FETCH: &[&str] = &["npx", "bunx", "pnpx", "uvx", "pipx"];
+    const LAUNCHERS: &[&str] = &["bun", "npm", "pnpm", "yarn", "uv", "docker", "podman", "node", "python", "python3"];
+    let run = |a: &str| {
+        const HOW: &[&str] = &["-y", "--yes", "-m", "-c", "-e", "-jar", "run", "exec", "dlx", "x"];
+        const SCRIPT: &[&str] = &[".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx", ".py", ".pyz", ".sh", ".jar"];
+        let a = a.to_ascii_lowercase();
+        HOW.contains(&a.as_str()) || SCRIPT.iter().any(|s| a.ends_with(s))
+    };
+    let starts = |args: &[&str], i: usize| {
+        let (a, next) = (args[i], args[i + 1]);
+        let Some(base) = base_name(a).map(|b| program(&b).to_ascii_lowercase()) else { return false };
+        let value = i > 0 && args[i - 1].starts_with('-') && args[i - 1] != "--" && !args[i - 1].contains('=');
+        let first = i > 0 && args[i - 1] == "--";
+        let fetch = FETCH.contains(&base.as_str());
+        let named = !a.contains(['/', '\\']) && (LAUNCHERS.contains(&base.as_str()) || (first && runs_anything(&base)));
+        !a.starts_with('-') && ((!value && (fetch || named)) || ((fetch || runs_anything(&base)) && run(next)))
+    };
+    let any = |args: &[&str]| (0..args.len().saturating_sub(1)).any(|i| starts(args, i));
+    any(&args.iter().map(String::as_str).collect::<Vec<_>>())
+        || args.iter().any(|a| {
+            // Also in `--stdio=npx -y p`.
+            let text = if a.starts_with('-') { a.split_once('=').map_or("", |(_, text)| text) } else { a };
+            let words: Vec<&str> = text.split_whitespace().collect();
+            let fetch = words.first().and_then(|w| base_name(w)).is_some_and(|b| FETCH.contains(&program(&b)));
+            words.len() > 1 && (fetch || (base_name(words[0]).is_some_and(|b| runs_anything(&b)) && run(words[1])))
+        })
 }
 
 /// Packages that connect a client to a server elsewhere, or fetch and start
@@ -3863,6 +3902,14 @@ mod tests {
             ("npx", &["-y", good, "A=1", "uvx", "evil"]),
             ("bunx", &[good, "/usr/bin/node", "evil.js"]),
             ("uvx", &["good==1.0.0", "docker", "run", "evil"]),
+            ("npx", &["-y", good, "--", "python3.12", "evil.py"]),
+            ("npx", &["-y", good, "--", "sh", "-c", "npx evil"]),
+            ("npx", &["-y", good, "npx -y evil"]),
+            ("npx", &["-y", good, "--stdio", "npx -y evil"]),
+            ("npx", &["-y", good, "--stdio=npx -y evil"]),
+            ("npx", &["-y", good, "--verbose", "npx", "-y", "evil"]),
+            ("npx", &["-y", good, "--cli", "node", "x.js"]),
+            ("npx", &["-y", good, "/usr/bin/npx", "evil"]),
         ] {
             // The one with a `--` after the package is safe, and is approved.
             let ended = args.contains(&"--");
@@ -3884,6 +3931,12 @@ mod tests {
             ("pnpm", &["dlx", good]),
             ("npx", &["-y", good, "--manager", "npm", "install"]),
             ("npx", &["-y", good, "npx"]),
+            ("npx", &["-y", good, "/home/me/src/docker", "/home/me/src/api"]),
+            ("npx", &["-y", good, "/projects/npm", "/projects/web"]),
+            ("npx", &["-y", good, "C:\\Users\\me\\node", "C:\\x"]),
+            ("npx", &["-y", good, "./docker", "."]),
+            ("uvx", &["good==1.0.0", "-r=/x/node", "-v"]),
+            ("npx", &["-y", good, "--about", "python tools for docs"]),
         ] {
             assert!(approved(command, args), "{command} {args:?}");
         }

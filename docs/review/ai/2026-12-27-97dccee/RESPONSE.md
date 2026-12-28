@@ -67,7 +67,18 @@ A second such agent was given the result. It found:
 | `SSLContext.getInstance(` with `"TLSv1"` on the next line, in Kotlin, Scala and Groovy, and in Java with `--no-syntax` | older | not fixed: the versions of TLS are read line by line |
 | `#region {MD5.Create()}` is reported with `--no-syntax` | this change | kept: in a string over several lines that is code |
 
-What is fixed is in the tests named above, or beside them. The generators of both were run again on the result. Of 5,000 files of C# with random directives none misses a call (`97dccee`: 180), and of 5,000 of Java none (777). In 15,000 more files of C#, Java and Kotlin with calls between and across such texts, nothing is lost that `97dccee` finds. Of 157,000 keys in CBOMs, under two sets of rules, none lost a violation.
+A third one was given only what the second had led to. It found nothing in the changes for C# and Java, in 7,000 generated files and 45 written ones. In the others it found:
+
+| What | Since | Done |
+|---|---|---|
+| `server-filesystem@2025.8.21 /src/docker /src/api` was no longer approved: a directory with the name of a launcher | this change | a path counts only before something that is run (`-y`, `run`, a script) |
+| A key `server-ML-DSA-87` with a reference to `ML-DSA` or `HashML-DSA-87` had a second finding, `unknown` | this change | it is rated like `ML-DSA-87`, which is what it says; HashML-DSA has the same keys |
+| `TripleDES key`, `ARCFOUR key`, `RC4-128 key`, `aes128key` as the name of a public key with a reference: silent | older | the usual other spellings count |
+| A key `X25519MLKEM768` with a reference to `SecP384r1MLKEM1024`: silent | older | another hybrid is a second finding |
+| `good@1.0.0 -- python3.12 x.py`, `good@1.0.0 "npx -y evil"`, `--verbose npx -y evil`: pinned | older | each is in doubt, and so are `fastmcp`, `mcp`, `poetry`, `nx` and thirteen more that run what their arguments say |
+| `/*` on a line `#if` that ends on the line `#endif`, inside a call | this change | not fixed: this is no valid C# |
+
+What is fixed is in the tests named above, or beside them. The generators of both were run again on the result. Of 5,000 files of C# with random directives none misses a call (`97dccee`: 180), and of 5,000 of Java none (777). In 15,000 more files of C#, Java and Kotlin with calls between and across such texts, nothing is lost that `97dccee` finds. Of 157,000 keys in CBOMs, under two sets of rules, none lost a violation, also after the fixes for the third agent.
 
 The first version of the timing test did not fail on `97dccee` for T-1, whose square has a cheap step. The second test, with a line ten times as long, was added for that.
 
@@ -97,4 +108,4 @@ The first version of the timing test did not fail on `97dccee` for T-1, whose sq
 - The author of the fixes also wrote the tests and the generators. What is not among their languages, calls and texts was not tried.
 - The test of time repeats one sign, two signs or one token. A longer piece that takes the square of its length would not be seen by it, only by the clock.
 - The flags were tried with the versions of the launchers on the test machine: npm 10.9, bun 1.4, uv 0.11, pnpm 9 and 10. Other versions can differ. yarn was not tried.
-- Nobody independent has reviewed the changes. The two agents looked for faults and were started by the author. Each found some that the author's own generators had not, so there may be more.
+- Nobody independent has reviewed the changes. The three agents looked for faults and were started by the author. Each found some that the author's own generators had not, so there may be more.
