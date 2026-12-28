@@ -1,0 +1,35 @@
+# Proposed ledger entries from the AI review of 2026-12-28 of commit c2c2a5e.
+# PROPOSED ONLY: the owner decides. It is an AI review, not a human one, and
+# holds for the exact SHA-256. The 56 unchanged paths that were approved earlier
+# have their entries in the ledger or in the ledger-entries.toml of the earlier
+# reviews; they are not repeated.
+
+[[review]]
+path = "crates/aegisq-discovery/src/ai/mcp.rs"
+sha256 = "feac4aa4eb6bdb027f56bdd52a93bd75e2d05ccd7ec1bfab2c8e22171450ce55"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-28 (branch claude/ai-review-c2c2a5e)"
+date = 2026-12-28
+scope = "The product code of the file, with most care for the changes since 97dccee, and commands compared with the real npm, bun and uv. Excludes its tests, third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-28-c2c2a5e/U5-ai-discovery.md. Reviewers: R, V; adversary X. Open there: R-5, X-4 low. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-report/src/cbom_in.rs"
+sha256 = "4c9af549f192babe5a5190d032adc0e16e28c44a5e677dc162d16937d1dbc4e0"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-28 (branch claude/ai-review-c2c2a5e)"
+date = 2026-12-28
+scope = "The product code of the file, with most care for the changes since 97dccee, and generated CBOMs compared with two earlier candidates. Excludes its tests, third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-28-c2c2a5e/U8-reports.md. Reviewers: R, V; the adversary did not test this file. Open there: R-7 info. Reviewers and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/ast/mod.rs"
+sha256 = "a00fb7d43653cb5810ff310a8e312ea82e68cd4686fe5dee54ed1cb3e32aa304"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-28 (branch claude/ai-review-c2c2a5e)"
+date = 2026-12-28
+scope = "The change since 97dccee, which is one line, read by R and V; the rest of the file was read by R alone. Excludes its tests, third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-28-c2c2a5e/U2-syntax-analysis.md. Reviewers: R, V. Open there: R-3 low. Reviewers and author are AI models, possibly of the same family."
