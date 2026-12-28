@@ -12,6 +12,8 @@ The lead left it to the owner whether to fix R-1 or R-2 first, because a later f
 - Every round of fixes so far brought new faults with it, and this is the first candidate for which a review asks for no change.
 - The start can be taken back: if the owner wants the fix first, the runs are stopped and the hours spent until then are lost.
 
+**The owner's decision:** asked on 2026-12-28 whether to keep the campaign running or to stop it and fix the two C# gaps first, the owner chose to keep it running for now and to fix them later.
+
 **What this leaves:** a scan of C# with `#if` between the parts of a call says complete and does not name the call. This is now said in plain words in [SECURITY_ASSUMPTIONS.md](../../../SECURITY_ASSUMPTIONS.md), with the way around it.
 
 The fix that the review proposes, to use the reading of lines as well where a C# file has `#if` or its tree has errors, is the first thing to do in the next change of the implementation.
