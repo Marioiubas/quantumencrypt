@@ -808,8 +808,8 @@ fn a_part_of_csharp_that_is_left_out_hides_nothing() {
         ("#if false\n p = @\"c:\\old\n#endif\n s = \"src/*.cs\";\n h = MD5.Create();\n /* e */\n t = \"x\";", &["7 MD5"]),
         ("#if false\nsay \"\"\" now\n#endif\nvar g = CryptoConfig.CreateFromName(\n\"MD5\");", &["6 MD5"]),
         ("#if false\nsee src/* and so\n#endif\nvar s = $\"{ MD5.Create() } t\";\nvar g = SHA1\n .Create();", &["6 MD5", "7 SHA-1"]),
-        // No `#if` for this one.
-        ("#endif\n#else\nvar h = MD5\n#if A\n .Create();", &["5 MD5"]),
+        // No `#if` for the first two, and no `#endif` for the last one.
+        ("#endif\n#else\nvar h = MD5\n#if A\n#endif\n .Create();\n#if B", &["5 MD5"]),
     ] {
         both("A.cs", &format!("class A {{\nvoid F() {{\n{code}\n}} }}\n"), want);
     }

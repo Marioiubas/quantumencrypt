@@ -16,6 +16,13 @@ Decided by the owner on 2026-12-23 (docs/REVIEW_GATES.md). The reviewer must be 
 
 `aegisq scan` starts itself once more, as the hidden command `parser-process`, to run the C parsers for source code. When they crash, use too much memory (over 1 GiB of address space; Linux only) or do not answer within 5 seconds, that one file is scanned with line rules only and the scan is incomplete. Before, such a file could end the whole scan, or use all memory of the machine. The findings are the same. A scan of many source files takes longer: 2.8 s instead of 2.0 s for AegisQ's own code. The process is not a sandbox. Library users choose with the new `ScanOptions::parser`; the default parses in the caller's process as before (docs/THREAT_MODEL.md, T5b).
 
+### Fixes after the fuzz campaign and the AI review of `c2c2a5e` (2026-12-28)
+
+What the campaign found is in [fuzz/QUALIFICATION.md](fuzz/QUALIFICATION.md), the review and the author's answer in [docs/review/ai/2026-12-28-c2c2a5e](docs/review/ai/2026-12-28-c2c2a5e/SUMMARY.md). What changes for a user:
+
+- **Masking (security)**: hexadecimal digits that go on after those of an escape (`\u002f` or `%2f` and twelve or more) are masked, as any sixteen such digits in a row. The value itself was two to four digits too short to count.
+- **Source code**: in C# a call with `#if`, `#else` or `#endif` between its parts is found, in the first and in the last of the parts that exclude each other, and so is a call after a part that is left out and holds an open `@"` or `"""`, a `/*` or text that is no code. Before, `--no-syntax` found most of them, and the scan said that it was complete. Such files have more findings.
+
 ### Fixes after the AI review of `97dccee` (2026-12-27)
 
 The review and the author's answer are in [docs/review/ai/2026-12-27-97dccee](docs/review/ai/2026-12-27-97dccee/SUMMARY.md). What changes for a user:

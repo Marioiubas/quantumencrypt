@@ -46,3 +46,11 @@ Both stand in the [answer to the review of `97dccee`](../2026-12-27-97dccee/RESP
 - Whether `source/lexical.rs` and `source/code.rs` get a gate is for the owner. The lead recommends it again.
 - The three proposed ledger entries are not in the ledger. That is for the owner.
 - What the last answers listed as open is still open.
+
+## Added later on 2026-12-28
+
+The second run of the campaign found a fault in the masking rules, in the target `redact` ([fuzz/QUALIFICATION.md](../../../../fuzz/QUALIFICATION.md)). Its fix changes the code, so the hours of this candidate count for nothing either way. With that the reason to wait with R-1 and R-2 was gone, and the next candidate has the fix for them as well:
+
+- **R-1, R-2 and X-1 (a to d):** a file of C# with `#if` is read twice more, with the first and with the last of the parts that exclude each other, each part from its start. In 13,266 calls made at random, many of them with directives between their parts or after parts that hold broken text, none is missed and none is reported twice; `c2c2a5e` misses 843 of the first 3,373 (25 with `--no-syntax`). The generator is the author's, so this says nothing about forms that it does not make.
+- **Not fixed:** a call with a piece in a middle part, or in the first part of one `#if` and the last of another inside it. The lines are not read as well where only the tree has errors, which the review also proposed: that needs a change in a gated file, and all inputs of the review have `#if`.
+- R-3 to R-7, X-2 to X-4 and V-1 stay as they are.

@@ -12,6 +12,7 @@
 
 use super::lexical::{self, Joined};
 use super::Lang;
+use std::collections::HashSet;
 use std::ops::Range;
 
 /// The most lines after its first one that a call is read over, as in
@@ -47,6 +48,8 @@ impl Code {
     /// Readings of a file of C# with `#if`, in which each part between two
     /// directives is read from its start: what a part leaves open (`@"`, `/*`) is
     /// closed where it ends, since a directive is none in a string or a comment.
+    /// An `#if` without its `#endif` is not taken for a directive: it stands in a
+    /// comment.
     ///
     /// One reading takes the first of the parts that exclude each other, and one
     /// the last, so that a call around them is read as the compiler does. Empty
@@ -55,6 +58,18 @@ impl Code {
         if lang != Lang::CSharp || !text.contains('#') {
             return Vec::new();
         }
+        // Where each `#if` stands that is not closed.
+        let mut open: Vec<usize> = Vec::new();
+        let mut at = 0;
+        for line in text.split_inclusive('\n') {
+            match directive(line) {
+                Some("if") => open.push(at),
+                Some("endif") => drop(open.pop()),
+                _ => {}
+            }
+            at += line.len();
+        }
+        let open: HashSet<usize> = open.into_iter().collect();
         // The parts, each with the choices around it: which `#if`, and the
         // number of the branch. The directives are parts that no reading takes.
         let mut parts: Vec<(Range<usize>, Option<usize>)> = Vec::new();
@@ -67,7 +82,7 @@ impl Code {
         for line in text.split_inclusive('\n') {
             let start = end;
             end += line.len();
-            let Some(word) = directive(line) else { continue };
+            let Some(word) = directive(line).filter(|_| !open.contains(&start)) else { continue };
             parts.push((from..start, now));
             parts.push((start..end, Some(usize::MAX)));
             from = end;
