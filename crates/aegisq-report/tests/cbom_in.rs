@@ -2396,7 +2396,16 @@ fn a_reference_takes_no_name_from_a_key() {
         ("3DES key", None, 1),
         ("RC4", None, 1),
         ("k", Some("2.16.840.1.101.3.4.1.6"), 1),
+        ("Camellia-256 kek", None, 1),
         ("SHA256:abcdef", None, 0),
+        ("release-rc2 signing key", None, 0),
+        ("key from seed", None, 0),
+        ("seed key", None, 0),
+        ("TLS_AES_128_GCM_SHA256 server key", None, 0),
+        ("server-ML-KEM-1024", None, 0),
+        ("ML-KEM-1024 (AES-256 wrap)", None, 0),
+        ("server ML-KEM key", None, 0),
+        ("server-ML-KEM-768", None, 1),
         ("server key", None, 0),
     ] {
         assert_eq!(count(name, oid), want, "{name} {oid:?}");

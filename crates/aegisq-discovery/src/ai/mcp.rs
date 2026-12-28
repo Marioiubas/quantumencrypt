@@ -1264,6 +1264,16 @@ pub struct Launch {
 }
 
 impl Launch {
+    /// The same launch, when the arguments of its package start another one. What
+    /// a bridge starts has a note of its own.
+    fn starting_another(self) -> Launch {
+        let bridge = self.package.as_deref().is_some_and(is_bridge_name);
+        if matches!(self.ecosystem, Some("npm" | "pypi")) && self.command.is_none() && !bridge {
+            return self.doubted(NOTE_RUNNER);
+        }
+        self
+    }
+
     /// The same launch, when something says that the name may stand for
     /// another package: no registry, and so never pinned.
     fn doubted(mut self, why: &'static str) -> Launch {
@@ -1532,6 +1542,7 @@ const RUNS_ANYTHING: &[&str] = &[
     "yarn",
     "corepack",
     "python",
+    "pythonw",
     "cpython",
     "pypy",
     "graalpy",
@@ -1571,8 +1582,9 @@ fn runs_anything(command: &str) -> bool {
     RUNS_ANYTHING.contains(&base.as_str()) || RUNS_ANYTHING.contains(&family(&base))
 }
 
-/// `python` of `python3.12`, `node` of `node22`.
+/// `python` of `python3.12` and `python3.13t`, `node` of `node22`.
 fn family(base: &str) -> &str {
+    let base = base.strip_suffix('t').filter(|b| b.ends_with(|c: char| c.is_ascii_digit())).unwrap_or(base);
     base.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.')
 }
 
@@ -1814,12 +1826,12 @@ fn pipx(args: &[String]) -> Launch {
 /// with or without the name of an implementation (`3.12`, `cpython@3.12`), or a
 /// list of ranges (`>=3.11,<3.13`). A path, a directory and the name of an
 /// executable are allowed there too, and what is almost a version is one of
-/// those (`3.13,<4`, `3.12.300`, `python-3`, `99999`;
+/// those (`3.13,<4`, `3.12.300`, `3b1`, `python-3`, `99999`;
 /// <https://docs.astral.sh/uv/concepts/python-versions/>).
 fn other_python(w: &Walk) -> bool {
     static VERSION: LazyLock<Regex> = LazyLock::new(|| {
         let range = r"(?:(?:[=!]=3\.[0-9]{1,2}\.\*)|~=3(?:\.[0-9]{1,2}){1,2}|(?:==|!=|[<>]=?)3(?:\.[0-9]{1,2}){0,2})";
-        let one = r"(?:(?:cpython|python|pypy|graalpy)@?|cp|pp|gp)?(?:3(?:\.[0-9]{1,2}){0,2}|3[0-9]{2})(?:(?:a|b|rc)[0-9]{1,2})?t?";
+        let one = r"(?:(?:cpython|python|pypy|graalpy)@?|cp|pp|gp)?(?:3|(?:3(?:\.[0-9]{1,2}){1,2}|3[0-9]{2})(?:(?:a|b|rc)[0-9]{1,2})?)t?";
         Regex::new(&format!("^(?:{one}|{range}(?:,{range})*)$")).expect("python version regex")
     });
     w.flags.iter().any(|(f, v)| matches!(f.as_str(), "--python" | "-p") && !v.as_deref().is_some_and(|v| VERSION.is_match(v)))
@@ -2145,6 +2157,7 @@ pub fn launch(command: &str, args: &[String]) -> Launch {
         _ => return other_launch(&name, args),
     };
     let l = runner(l);
+    let l = if starts_another(args.get(package_arguments(command, args)..).unwrap_or_default()) { l.starting_another() } else { l };
     // A shell or an unread form names no package that could be another's.
     if base == command || l == unread_form() || l == own_command() {
         l
@@ -2158,10 +2171,54 @@ pub fn launch(command: &str, args: &[String]) -> Launch {
 /// name, <https://docs.astral.sh/uv/guides/tools/>): a pin of it pins nothing.
 fn runner(l: Launch) -> Launch {
     let registry = matches!(l.ecosystem, Some("npm" | "pypi"));
-    if registry && l.command.is_none() && l.package.as_deref().is_some_and(runs_anything) {
+    let runs = |p: &str| runs_anything(p) || RUNNER_PACKAGES.iter().any(|r| r.eq_ignore_ascii_case(p));
+    if registry && l.command.is_none() && l.package.as_deref().is_some_and(runs) {
         return l.doubted(NOTE_RUNNER);
     }
     l
+}
+
+/// Packages that run the command or the script in their arguments. There are
+/// others: see [`starts_another`] for the usual form of what they start.
+const RUNNER_PACKAGES: &[&str] = &[
+    "@babel/node",
+    "@dotenvx/dotenvx",
+    "@swc-node/cli",
+    "concurrently",
+    "cross-env",
+    "cross-env-shell",
+    "dotenv",
+    "dotenv-cli",
+    "env-cmd",
+    "envmcp",
+    "esno",
+    "forever",
+    "honcho",
+    "ipython",
+    "jiti",
+    "jurigged",
+    "nodemon",
+    "npm-run-all",
+    "npm-run-all2",
+    "pm2",
+    "python-dotenv",
+    "start-server-and-test",
+    "ts-node-dev",
+    "vite-node",
+    "watchexec",
+    "watchfiles",
+    "zx",
+];
+
+/// Whether the arguments of a package start another one: a launcher with
+/// something after it (`-- npx -y p`, `A=1 uvx p`), and not as the value of a flag
+/// (`--manager npm install`).
+fn starts_another(args: &[String]) -> bool {
+    const LAUNCHERS: &[&str] =
+        &["npx", "bunx", "bun", "npm", "pnpm", "pnpx", "yarn", "uvx", "uv", "pipx", "docker", "podman", "node", "python", "python3"];
+    let launcher = |a: &String| base_name(a).is_some_and(|b| LAUNCHERS.contains(&program(&b).to_ascii_lowercase().as_str()));
+    let value = |i: usize| i > 0 && args[i - 1].starts_with('-') && args[i - 1] != "--" && !args[i - 1].contains('=');
+    (0..args.len().saturating_sub(1)).any(|i| launcher(&args[i]) && !value(i))
 }
 
 /// Packages that connect a client to a server elsewhere, or fetch and start
@@ -3802,9 +3859,14 @@ mod tests {
             ("bunx", &["-w", "./evil", good]),
             ("bunx", &["--workspace", good, "./evil"]),
             ("pnpm", &["dlx", "-q", good]),
+            ("npx", &["-y", good, "--", "npx", "-y", "evil"]),
+            ("npx", &["-y", good, "A=1", "uvx", "evil"]),
+            ("bunx", &[good, "/usr/bin/node", "evil.js"]),
+            ("uvx", &["good==1.0.0", "docker", "run", "evil"]),
         ] {
             // The one with a `--` after the package is safe, and is approved.
             let ended = args.contains(&"--");
+            let ended = ended && !args.contains(&"-y");
             assert_eq!(approved(command, args), ended, "{command} {args:?}");
         }
         for (command, args) in [
@@ -3820,6 +3882,8 @@ mod tests {
             ("bun", &["x", "-y", "--no-install", good, evil]),
             ("yarn", &["dlx", "-q", good]),
             ("pnpm", &["dlx", good]),
+            ("npx", &["-y", good, "--manager", "npm", "install"]),
+            ("npx", &["-y", good, "npx"]),
         ] {
             assert!(approved(command, args), "{command} {args:?}");
         }
@@ -3836,6 +3900,8 @@ mod tests {
         for python in [
             "99999",
             "3.12.300",
+            "3b1",
+            "cp3rc1",
             "3.300",
             "1.2.3.4.5",
             "python",

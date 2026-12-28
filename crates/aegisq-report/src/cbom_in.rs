@@ -917,7 +917,8 @@ impl<'a> Index<'a> {
         let m = c.crypto.as_ref()?.material.as_ref()?;
         m.algorithm.as_ref()?;
         let size = key_size(m);
-        let (mut own, recognised) = self.named_key(c, size)?;
+        let cipher = cipher_of_key(c);
+        let Some((mut own, recognised)) = self.named_key(c, size) else { return cipher.map(Known::new) };
         let by_ref = self.key(c);
         if !recognised && by_ref.is_none() && size.is_some() {
             return Some(Known::new(own));
@@ -925,14 +926,10 @@ impl<'a> Index<'a> {
         let (status, names) = by_ref.as_ref().map_or((QuantumStatus::Unknown, &[][..]), |k| (k.algorithm.status, &k.names));
         let worse = own.status != status && worst_status([own.status, status]) == own.status;
         if !recognised {
-            // `AES-128` is no public key, whatever the reference says. A hash in
-            // the name of one is mostly its fingerprint.
-            let cipher = |a: &Algorithm| matches!(a.primitive, Primitive::BlockCipher | Primitive::StreamCipher | Primitive::Ae);
-            let own = Known::new(own);
-            return own.names.iter().any(|n| !names.contains(n) && named(n).iter().any(cipher)).then_some(own);
+            return cipher.map(Known::new).filter(|k| k.names.iter().any(|n| !names.contains(n)));
         }
-        // `server-ML-KEM-512`, or `ML-KEM-512` with an OID that is not known. It
-        // hides nothing, so whatever the reference does not say is kept.
+        // `server-ML-KEM-512`, or `ML-KEM-512` with an OID that is not known: only
+        // what is another algorithm than that of the reference counts.
         let unknown = own.status == QuantumStatus::Unknown;
         if own.status.is_pq_safe() && own.status != status && !worse {
             own.status = QuantumStatus::Unknown;
@@ -942,12 +939,22 @@ impl<'a> Index<'a> {
         // `RSA` as the name of a key says nothing that `RSA-2048` does not, but
         // it does beside `SHA-1`. `EC` is said of every curve.
         let elliptic = |f: Family| matches!(f, Family::Ecdsa | Family::Ecdh | Family::Xdh | Family::EdDsa);
-        let families: Vec<Family> = names.iter().flat_map(|n| named(n)).map(|a| a.family).collect();
-        let other_family = |f: Family| !families.iter().any(|g| *g == f || (elliptic(*g) && elliptic(f)));
+        let known: Vec<Algorithm> = names.iter().flat_map(|n| named(n)).collect();
+        let other_family = |f: Family| !known.iter().any(|g| g.family == f || (elliptic(g.family) && elliptic(f)));
         let says_more = |n: &String| {
             !names.contains(n) && named(n).iter().any(|a| a.parameter_set.is_some() || a.curve.is_some() || other_family(a.family))
         };
-        (worse || own.names.iter().any(|n| says_more(n) || unknown && !names.contains(n))).then_some(own)
+        if unknown {
+            // `ML-KEM-1024 (unrecognised variant)`, which is what such a name is
+            // read as, and `ML-KEM` are nothing beside `ML-KEM-1024`.
+            let same = |a: &Algorithm, k: &Algorithm| {
+                let name = a.name.split(" (").next().unwrap_or_default();
+                a.family == k.family && k.name.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+            };
+            let other = |a: &Algorithm| of_pair(a) && !known.iter().any(|k| same(a, k));
+            return own.names.iter().any(|n| !names.contains(n) && named(n).iter().any(other)).then_some(own);
+        }
+        (worse || own.names.iter().any(says_more)).then_some(own)
     }
 
     /// The algorithm of a key by its own name and OID, with its size, and whether
@@ -964,7 +971,6 @@ impl<'a> Index<'a> {
             return None;
         }
         // The SHA-256 in the name of a public key is no algorithm of the key.
-        let of_pair = |a: &Algorithm| matches!(purpose(a.primitive), Some(Purpose::Signature | Purpose::KeyEstablishment));
         let mut named = found.by_name.iter().chain(&found.by_oid);
         let recognised = if key_kind(c).is_some() { named.any(of_pair) } else { named.next().is_some() };
         if key_kind(c).is_some() && !recognised {
@@ -1378,6 +1384,37 @@ fn key_size(m: &MaterialProperties) -> Option<u32> {
 /// Whether the type of a material says that it is a key.
 fn is_key(m: &MaterialProperties) -> bool {
     matches!(m.kind.as_deref(), Some(PRIVATE_KEY | "public-key" | "secret-key" | "key"))
+}
+
+/// Whether a public or private key can be one of `a`.
+fn of_pair(a: &Algorithm) -> bool {
+    matches!(purpose(a.primitive), Some(Purpose::Signature | Purpose::KeyEstablishment))
+}
+
+/// The cipher that a public or private key says it is of, which none is. By its
+/// OID, or by a name with nothing else in it than `key` and the like: `AES-128
+/// key`, but not `v1.0-rc2`, `seed key` or `TLS_AES_128_GCM_SHA256 server key`. A
+/// hash in the name is mostly that of its fingerprint.
+fn cipher_of_key(c: &Component) -> Option<Algorithm> {
+    const KEY: &[&str] = &["key", "keys", "kek", "dek", "public", "private", "secret"];
+    // Also words, or parts of a name.
+    const WORDS: &[&str] = &["seed", "aria", "idea", "magma", "serpent", "ascon"];
+    key_kind(c)?;
+    let cipher = |a: &Algorithm| matches!(a.primitive, Primitive::BlockCipher | Primitive::StreamCipher | Primitive::Ae);
+    let own = algorithm_of(c);
+    let status = |a: Algorithm| Algorithm { status: worst_status([a.status, QuantumStatus::Unknown]), nist_quantum_level: 0, ..a };
+    if recognised(&own).by_oid.iter().any(cipher) {
+        return Some(status(own));
+    }
+    let head: String = c.name.chars().take(MAX_CLASSIFIED_CHARS).collect();
+    let words: Vec<&str> = head.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let is = |w: &&str, list: &[&str]| list.iter().any(|k| w.eq_ignore_ascii_case(k));
+    let rest: Vec<&str> = words.into_iter().filter(|w| !is(w, KEY)).collect();
+    if matches!(rest.as_slice(), [one] if is(one, WORDS)) {
+        return None;
+    }
+    let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    named(&rest.join("-")).into_iter().find(|a| cipher(a) && plain(&a.name) == plain(&rest.concat())).map(status)
 }
 
 /// The kind of key a component is, if it is one that AegisQ reports. A type

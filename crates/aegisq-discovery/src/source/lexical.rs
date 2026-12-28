@@ -138,6 +138,8 @@ struct Delimiter<'a> {
 
 struct Lexer<'a> {
     lang: Lang,
+    /// Known to be Java, and not another language of its machine.
+    java: bool,
     b: &'a [u8],
     /// The rewritten bytes, once something was rewritten.
     out: Option<Vec<u8>>,
@@ -150,7 +152,7 @@ struct Lexer<'a> {
 
 impl<'a> Lexer<'a> {
     fn new(lang: Lang, text: &'a str) -> Lexer<'a> {
-        Lexer { lang, b: text.as_bytes(), out: None, work: text.len().saturating_mul(WORK), texts: Vec::new() }
+        Lexer { lang, java: false, b: text.as_bytes(), out: None, work: text.len().saturating_mul(WORK), texts: Vec::new() }
     }
 
     /// Replace `r`, which holds ASCII only, by `with`, padded with spaces:
@@ -253,7 +255,7 @@ impl<'a> Lexer<'a> {
             Lang::Js if q == b'`' => Some(b"${"),
             Lang::Python if has(b'f') || has(b't') => Some(b"{"),
             Lang::CSharp if has(b'$') => Some(b"{"),
-            Lang::Jvm if q == b'"' => Some(b"${"),
+            Lang::Jvm if q == b'"' && !self.java => Some(b"${"),
             Lang::Ruby if q == b'"' => Some(b"#{"),
             _ => None,
         };
@@ -595,13 +597,15 @@ pub(crate) fn normalise(lang: Lang, text: &str) -> Cow<'_, str> {
 /// nothing: a file that is misread here loses no more than that, and an
 /// apostrophe in the text of a page does not hide the code after it.
 pub(super) fn texts(lang: Lang, text: &str) -> Vec<(Range<usize>, bool)> {
-    // Kotlin, Scala and Rust nest block comments.
-    texts_of(lang, matches!(lang, Lang::Jvm | Lang::Rust), text)
+    texts_of(lang, false, text)
 }
 
-/// The same, where it is known whether block comments nest (`nested`).
-fn texts_of(lang: Lang, mut nested: bool, text: &str) -> Vec<(Range<usize>, bool)> {
-    let mut l = Lexer::new(lang, text);
+/// The same. `java` says that the text is known to be Java: unlike others that
+/// run on its machine, it neither nests comments nor has code in its strings.
+fn texts_of(lang: Lang, java: bool, text: &str) -> Vec<(Range<usize>, bool)> {
+    let mut l = Lexer { java, ..Lexer::new(lang, text) };
+    // Kotlin, Scala and Rust nest block comments.
+    let mut nested = matches!(lang, Lang::Jvm | Lang::Rust) && !java;
     let (b, len) = (text.as_bytes(), text.len());
     let line_end = |from: usize| {
         let mut at = from;
@@ -1095,42 +1099,60 @@ pub(super) fn is_label(lang: Lang, rest: &str) -> bool {
     matches!(word, "region" | "endregion" | "error" | "warning" | "pragma" | "nullable" | "line") && !rest.contains(['"', '{'])
 }
 
-/// `text` without the signs that the grammar takes for the start of a comment
-/// where there is none, and all code after them for its text:
+/// `text` without what the grammar takes for the start of a comment, or for a line
+/// that goes on, where there is none, and the code after it for its text:
 ///
-/// - each `/*` on a line of the C# preprocessor (`#region src/*.cs`,
-///   `#define X // **/*.cs`), which has no such comments, and a backslash at the
-///   end of one, which does not continue it;
+/// - a line of the C# preprocessor (`#region src/*.cs`, `#region src/`, `#warning`),
+///   which holds no code, is made a comment, and of `#if`, `#elif`, `#else` and
+///   `#endif` what follows a `/*`;
 /// - `/*` and `//` in a text block of Java, where a part of its text starts: after
 ///   the quotes, an escape or the end of an interpolation, and blanks.
 ///
-/// One character of each is blanked. Every other byte stays.
+/// No byte is moved, and all but those of such signs stay.
 pub(crate) fn without_false_comments(lang: Lang, java: bool, text: &str) -> Cow<'_, str> {
     let b = text.as_bytes();
-    let mut signs = Vec::new();
-    let continued = |line: &str| line.trim_end_matches(['\r', '\n']).ends_with('\\');
-    let directive = |line: &str| line.trim_start().starts_with('#') && (line.contains("/*") || continued(line));
+    let mut out: Vec<(usize, u8)> = Vec::new();
+    let directive = |line: &str| line.trim_start().starts_with('#');
     if lang == Lang::CSharp && text.split('\n').any(directive) {
         let mut texts = texts(lang, text).into_iter().peekable();
-        let mut start = 0;
+        let mut end = 0;
         for line in text.split_inclusive('\n') {
-            let (code, end) = (start + line.len() - line.trim_start().len(), start + line.len());
+            let start = end;
+            end += line.len();
+            let (code, last) = (end - line.trim_start().len(), start + line.trim_end_matches(['\r', '\n']).len());
             while texts.next_if(|(r, _)| r.end <= code).is_some() {}
-            // A line that starts in a comment or a string and has the end of it is
-            // code from there on. One that has not is all text, whether or not the
-            // comment is one: `it's /*` in a part that `#if` leaves out is none.
-            let ends = texts.peek().is_some_and(|(r, _)| r.start < code && r.end < end);
-            if directive(line) && !ends {
-                // Not the slash, which can be of a `//` that hides a quote.
-                signs.extend(line.match_indices("/*").map(|(at, _)| start + at + 1));
-                signs.extend(continued(line).then(|| start + line.trim_end_matches(['\r', '\n']).len() - 1));
+            if !directive(line) {
+                continue;
             }
-            start = end;
+            match texts.peek().filter(|(r, _)| r.start < code) {
+                // Code from the end of a comment or a string on.
+                Some((r, _)) if r.end < end => {}
+                // All text. It may be none, after `it's @"` in a part that `#if`
+                // leaves out, so it is not to read on for the grammar.
+                Some(_) => {
+                    out.extend(text[code..last].match_indices("/*").map(|(at, _)| (code + at + 1, b' ')));
+                    out.extend(matches!(b[last - 1], b'/' | b'\\').then_some((last - 1, b' ')));
+                }
+                None => {
+                    let rest = &text[code..last];
+                    let word = rest[1..].trim_start().split(|c: char| !c.is_ascii_alphabetic()).next();
+                    let from = match word {
+                        // After a `//` nothing is read, but for a backslash at the end.
+                        Some("if" | "elif" | "else" | "endif") => rest.find("/*").filter(|at| !rest[..*at].contains("//")),
+                        _ => Some(0),
+                    };
+                    match from.map(|at| code + at) {
+                        Some(at) if last > at + 1 && b[at + 1].is_ascii() => out.extend([(at, b'/'), (at + 1, b'/')]),
+                        Some(at) => out.push((at, b' ')),
+                        None => {}
+                    }
+                    out.extend((b[last - 1] == b'\\').then_some((last - 1, b' ')));
+                }
+            }
         }
     }
     if java && text.contains("\"\"\"") {
-        // Java does not nest comments, unlike others that run on its machine.
-        for (r, comment) in texts_of(lang, false, text) {
+        for (r, comment) in texts_of(lang, true, text) {
             if comment || !b[r.clone()].starts_with(b"\"\"\"") {
                 continue;
             }
@@ -1140,7 +1162,7 @@ pub(crate) fn without_false_comments(lang: Lang, java: bool, text: &str) -> Cow<
                 match b[i] {
                     b'\\' => (start, i) = (true, i + 1),
                     b'}' => start = true,
-                    b'/' if start && matches!(b.get(i + 1), Some(b'/' | b'*')) => signs.push(i),
+                    b'/' if start && matches!(b.get(i + 1), Some(b'/' | b'*')) => out.push((i, b' ')),
                     // An octal escape has up to three digits, and `\uuuu0041` four.
                     c if start && (c == b'u' || c.is_ascii_hexdigit()) && escaped(b, i) => {}
                     c => start &= c.is_ascii_whitespace(),
@@ -1149,14 +1171,12 @@ pub(crate) fn without_false_comments(lang: Lang, java: bool, text: &str) -> Cow<
             }
         }
     }
-    if signs.is_empty() {
+    if out.is_empty() {
         return Cow::Borrowed(text);
     }
-    let mut out = b.to_vec();
-    for at in signs {
-        out[at] = b' ';
-    }
-    String::from_utf8(out).map_or(Cow::Borrowed(text), Cow::Owned)
+    let mut with = b.to_vec();
+    out.into_iter().for_each(|(at, c)| with[at] = c);
+    String::from_utf8(with).map_or(Cow::Borrowed(text), Cow::Owned)
 }
 
 /// Whether the digit or `u` at `i` is of an escape: a backslash is a few bytes

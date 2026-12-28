@@ -290,8 +290,12 @@ fn a_launcher_as_the_package_or_behind_a_program_is_noted() {
         "uvx cpython@3.12.3 -c x",
         "uvx PyPy==3.10 -c x",
         "uvx graalpy@3.11",
+        "uvx python3.13t@3.13.0",
         "uvx pyodide@3.12",
         "npx -y tsx@4.7.0 evil.ts",
+        "npx -y dotenv-cli@7.0.0 -- evil",
+        "bunx @dotenvx/dotenvx@1.0.0 run -- evil",
+        "npx -y vite-node@1.0.0 evil.ts",
         "npx -y node@20.1.0 evil.js",
         "npx -y ts-node@10.0.0 a.ts",
     ] {
