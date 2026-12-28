@@ -115,7 +115,7 @@ In no run was there a finding on a line without a call. In the runs, 7 calls tha
 All of R-1 to R-7 and X-1 to X-4, on all three programs, with the result that R and X give. Beside them:
 
 - R-2 needs all of an open `@"`, a later text with `/*`, and a later `*/`: without the `/*`, or with the `@"` closed, the call is found.
-- R-3: with `"\\\\"` in place of `"\\u005c\\u005c"` both calls are found.
+- R-3: with `"\\"` in place of `"\u005c\u005c"` both calls are found.
 - X-1 c: a call on one line is found.
 
 ## Not checked
