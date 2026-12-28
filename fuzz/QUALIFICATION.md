@@ -66,6 +66,8 @@ After the fourteenth candidate was pinned, and before it was pushed, the same wa
 
 The same was done on exactly the code of the fifteenth candidate, before it was pushed: 40 targets for 90 seconds each, `scan_file` for 1,200 seconds more (128,654 inputs) and eleven others for 600. There was no crash and no input that took too long. The targets that only parse source code tried between 1,400 and 4,400 inputs each, so for them this says little. These runs count no hours.
 
+The same was done on exactly the code of the sixteenth candidate, before it was pushed: 40 targets for 90 seconds each, `scan_file` for 1,200 seconds more (153,495 inputs) and eleven others for 600. There was no crash and no input that took too long. The targets that only parse source code tried between 500 and 3,500 inputs each, so for them this says very little. These runs count no hours.
+
 ## Short runs on 2026-12-25
 
 They count for nothing here, and their hours are not recorded. Before the seventh candidate, `e2684ad`, was pinned, all 38 targets ran on the author's machine for 90 s each without a crash. The first run of it on GitHub, 900 s a target ([run 51790082886](https://github.com/Marioiubas/quantumencrypt/actions/runs/51790082886)), stopped two of 38 targets:
