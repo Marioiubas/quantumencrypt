@@ -24,6 +24,17 @@ use base64::Engine;
 use crate::common::repo;
 use crate::pyjson::{self, Style, COMPACT, DEFAULT, J};
 
+/// C# with `#if`, which is read once more for each choice of its parts.
+const DIRECTIVES: [(&str, &str); 7] = [
+    ("directives-between-parts.cs", "using System.Security.Cryptography;\nclass A {\n  void F() { var h = SHA1\n#if NET\n .HashData(d);\n#else\n .Create().ComputeHash(d);\n#endif\n }\n}\n"),
+    ("directives-nested.cs", "using System.Security.Cryptography;\nclass A {\nvoid F() { var h = CryptoConfig\n#if A\n#if B\n.CreateFromName(\"MD5\")\n#else\n.CreateFromName(\"SHA1\")\n#endif\n#elif C\n.CreateFromName(\"DES\")\n#else\n.CreateFromName(\"RC2\")\n#endif\n; }\n}\n"),
+    ("directives-open-string.cs", "using System.Security.Cryptography;\nclass A {\n#if false\n  var p = @\"c:\\old\n#endif\n  string s = \"src/*.cs\";\n  object h = MD5.Create();\n  /* the end */\n  string t = \"x\";\n}\n"),
+    ("directives-open-comment.cs", "using System.Security.Cryptography;\nclass A {\n#if false\nnotes: src/* and so\n#endif\nvar s = $\"{ MD5.Create().ComputeHash(x) } t\";\nvar g = CryptoConfig.CreateFromName(\n\"MD5\");\n}\n"),
+    ("directives-open-raw-string.cs", "using System.Security.Cryptography;\nclass A {\n#if false\nsay \"\"\" now\n#endif\nvar g = CryptoConfig.CreateFromName(\n\"MD5\");\n}\n"),
+    ("directives-run-time-name.cs", "using System.Security.Cryptography;\nclass A {\nvoid F(string name) { var h = HashAlgorithm\n#if A\n#endif\n.Create(name); log(\"HashAlgorithm.Create(name)\"); }\n}\n"),
+    ("directives-without-pairs.cs", "using System.Security.Cryptography;\nclass A {\n#endif\n#else\nvoid F() { var h = MD5\n#if A\n.Create(); }\n}\n"),
+];
+
 /// Must match MANIFESTS and SUPPRESS_FILES in
 /// crates/aegisq-discovery/src/fuzz.rs: the first byte of those targets'
 /// inputs picks the file kind.
@@ -460,6 +471,11 @@ fn seed(w: &mut Seeds) -> R<()> {
         "literals.cs",
         b"class A {\n  const string T = \"\"\"\n    DESede\n    \"\"\";\n  void F(int b) { G(out var k, ref b); var x = $@\"{SHA1.Create():X2} {RSA.Create(\n b)}\"; MLKem.GenerateKey(\n MLKemAlgorithm.MLKem512); char c = '\\''; }\n}\n",
     )?;
+
+    // Directives between the parts of a call, and what a part leaves open.
+    for (name, text) in DIRECTIVES {
+        w.write("ast_csharp", name, text.as_bytes())?;
+    }
 
     // SSH server streams: banner, then the KEXINIT packet.
     w.write(
@@ -1032,6 +1048,9 @@ fn seed(w: &mut Seeds) -> R<()> {
     )?;
 
     // One file through the whole scan: first byte = index into SCAN_FILES.
+    for (name, text) in &DIRECTIVES[..3] {
+        w.write("scan_file", name, &cat(&[&[idx(&SCAN_FILES, "Fuzz.cs")], text.as_bytes()]))?;
+    }
     for (kind, name, rel) in [
         ("fuzz.py", "archive.py", "examples/simulated-bank/services/archive/archive.py"),
         ("Fuzz.java", "PaymentSigner.java", "examples/simulated-bank/services/payments/src/main/java/bank/payments/PaymentSigner.java"),
