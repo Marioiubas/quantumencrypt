@@ -54,7 +54,7 @@ In no run was there a finding on a line without a call. In the runs, 7 calls tha
 
 ## Finding
 
-**V-1, info, older (list B).** A call over several lines is missed when a text before it leads both readings astray. Neither program loses it against the other. Two causes, made small:
+**V-1, info, older (list B).** A call over several lines is missed when a text before it leads both readings astray. Old misses each of them too. Three causes, made small:
 
 1. C# with `--no-syntax`, line 6 missed; with syntax analysis found:
 
@@ -90,7 +90,23 @@ In no run was there a finding on a line without a call. In the runs, 7 calls tha
 
    What `#if` leaves out need not be code, but the grammar parses it and fails.
 
-In Java with `--no-syntax`, a text block with `/*` and a `*/` in a comment inside the call do the same. `docs/SECURITY_ASSUMPTIONS.md:60` says that such misses exist and calls its list one of examples, so this asks for no change of code. A sentence could be added.
+3. Java with `--no-syntax`, line 6 missed; with syntax analysis found:
+
+   ```java
+   class A {
+    void f() {
+     String s = """
+    ${ /*
+     """;
+     Object h = MessageDigest. // */
+      getInstance("MD5");
+    }
+   }
+   ```
+
+   RESPONSE.md says of `${` in a text block "`${` is nothing in Java". That holds for what the grammar gets (`Lexer { java, .. }`, `lexical.rs:258`) and not for the reading of lines, which takes Java for Kotlin (`lexical.rs:1384`).
+
+`docs/SECURITY_ASSUMPTIONS.md:60` says that such misses exist and calls its list one of examples, so this asks for no change of code. A sentence could be added.
 
 ## Not checked
 
