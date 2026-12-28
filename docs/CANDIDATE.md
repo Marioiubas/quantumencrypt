@@ -1,6 +1,6 @@
 # The frozen implementation candidate
 
-Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the **sixteenth candidate**, of 2026-12-28. The eleventh AI review read the fifteenth, `97dccee`, and asked for changes in two of 59 gated files and in one that is not gated ([its summary](review/ai/2026-12-27-97dccee/SUMMARY.md)). This one holds the fixes ([RESPONSE.md](review/ai/2026-12-27-97dccee/RESPONSE.md)). The changes have not been reviewed yet. Written by the implementing agent. Freezing a candidate is not a review.
+Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the **sixteenth candidate**, of 2026-12-28. The eleventh AI review read the fifteenth, `97dccee`, and asked for changes in two of 59 gated files and in one that is not gated ([its summary](review/ai/2026-12-27-97dccee/SUMMARY.md)). This one holds the fixes ([RESPONSE.md](review/ai/2026-12-27-97dccee/RESPONSE.md)). The twelfth AI review read it on the same day and asked for no change before a long fuzz campaign ([its summary](review/ai/2026-12-28-c2c2a5e/SUMMARY.md), [RESPONSE.md](review/ai/2026-12-28-c2c2a5e/RESPONSE.md)). Written by the implementing agent. Freezing a candidate is not a review.
 
 | | |
 |---|---|
@@ -64,7 +64,7 @@ The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by pat
 
 ## What is open in this candidate
 
-**The changes have no review yet.** 59 files are gated. For 56 of them an AI review approved exactly this content, between 2026-12-24 and 2026-12-27. Seven of these approvals are in the ledger; the other 49 are only proposed, and recording them is for the owner to decide. The remaining 3 need a new review: `discovery/src/ai/mcp.rs`, `discovery/src/ast/mod.rs` and `report/src/cbom_in.rs`.
+**Every gated file has an AI review of exactly this content; none has a human one.** 59 files are gated. For 56 the review was between 2026-12-24 and 2026-12-27, and for `discovery/src/ai/mcp.rs`, `discovery/src/ast/mod.rs` and `report/src/cbom_in.rs` on 2026-12-28. Seven of these approvals are in the ledger; the other 52 are only proposed, and recording them is for the owner to decide. One of the reviewers of 2026-12-28 would have fixed a missed form of C# before the campaign (R-1); the review lead put it on the list of known limits.
 
 Files that are not gated changed as well: `source.rs`, `source/lexical.rs`, `source/code.rs` and one line of `lib.rs` of `discovery/src`.
 

@@ -58,7 +58,7 @@ Finding fingerprints (`aegisq_core::fingerprint`) use FNV-1a, which is not crypt
 
 Changes that moved an algorithm into `hybrid-pq` or `quantum-resistant`, or otherwise changed the G-CRYPTO snapshot, with their review state. Each entry names the commit (with its `REVIEW-NEEDED` line) and the algorithms. The ledger entry of 2026-12-13 (Marios Xenos, sha256 `a05e7aab…`) covers the snapshot as of v0.7 within its stated scope, so the v0.4 and v0.7 entries below are reviewed; DA-4 and DA-5 came after it and await a new review.
 
-- 1.1.0-dev, fixes for the AI review of `97dccee` (2026-12-28, allowed by the owner in advance; awaiting a new review). No row of the snapshots and no file of the classification changed.
+- 1.1.0-dev, fixes for the AI review of `97dccee` (2026-12-28, allowed by the owner in advance; AI review of the same day: [approved](review/ai/2026-12-28-c2c2a5e/SUMMARY.md)). No row of the snapshots and no file of the classification changed.
 - 1.1.0-dev, fixes for the AI review of `22909f2` (2026-12-27, allowed by the owner in advance; awaiting a new review). No row of the snapshots and no file of the classification changed.
 - 1.1.0-dev, fixes for the AI review of `51814f5` (2026-12-27, allowed by the owner in advance; awaiting a new review). No row of the snapshots and no file of the classification changed.
 - 1.1.0-dev, fixes for the AI review of `6edadcd` (2026-12-27, allowed by the owner in advance; awaiting a new review). No row of the snapshots and no file of the classification changed.
