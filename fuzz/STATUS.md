@@ -8,53 +8,53 @@ CPU-hours per target with no open crash (docs/PLAN_1.0.md, 09-02).
 counts: CPU time measured from outside the fuzzer, at the frozen candidate, on a worker listed in `fuzz/WORKERS.toml`, and for
 a remote worker covered by an outside record of the job ([QUALIFICATION.md](QUALIFICATION.md)).
 
-- Ledgers: 13 (local local-20261208T075700Z, local local-20261208T090244Z, local local-20261208T091233Z, local local-20261208T104045Z, local local-20261208T171144Z, local local-20261208T181117Z, local local-20261221T154332Z, local local-20261221T155144Z, local local-20261222T211024Z, workflow_dispatch 51193693663.1, workflow_dispatch 51243936511.1, workflow_dispatch 51311257874.1, workflow_dispatch 51435947601.1)
-- Total: 533.74 CPU-hours over 40 targets; 0 of 40 have reached 24 hours
+- Ledgers: 14 (local local-20261208T075700Z, local local-20261208T090244Z, local local-20261208T091233Z, local local-20261208T104045Z, local local-20261208T171144Z, local local-20261208T181117Z, local local-20261221T154332Z, local local-20261221T155144Z, local local-20261222T211024Z, workflow_dispatch 51193693663.1, workflow_dispatch 51243936511.1, workflow_dispatch 51311257874.1, workflow_dispatch 51435947601.1, workflow_dispatch 52234304042.1)
+- Total: 733.75 CPU-hours over 40 targets; 0 of 40 have reached 24 hours
 - Qualified: 0.00 of 960 CPU-hours; 0 of 40 targets qualified
 - Runs that crashed or failed: 12 (each must be fixed with a regression input before the target counts)
 - Not counted towards qualification, by the first reason that applies:
   - 8.50 hours: CPU time not measured (the fuzzer's own elapsed time only)
-  - 525.24 hours: not at the frozen candidate
+  - 725.25 hours: not at the frozen candidate
 
 | Target | Recorded hours | Qualifying CPU-hours | Of the goal | Runs | Crashed runs | Last crash |
 |---|---:|---:|---:|---:|---:|---|
-| `acvp_json` | 15.64 | 0.00 | 0% | 7 | 0 |  |
-| `ai_endpoint_url` | 15.07 | 0.00 | 0% | 6 | 0 |  |
-| `allow_list` | 15.14 | 0.00 | 0% | 6 | 0 |  |
-| `ast_answer` | 0.00 | 0.00 | 0% | 0 | 0 |  |
-| `ast_csharp` | 15.15 | 0.00 | 0% | 6 | 0 |  |
-| `ast_go` | 15.15 | 0.00 | 0% | 6 | 0 |  |
-| `ast_java` | 15.15 | 0.00 | 0% | 6 | 0 |  |
-| `ast_python` | 15.15 | 0.00 | 0% | 6 | 0 |  |
-| `ast_rust` | 15.15 | 0.00 | 0% | 6 | 0 |  |
-| `ast_ts` | 15.13 | 0.00 | 0% | 5 | 0 |  |
-| `ast_wrappers` | 8.72 | 0.00 | 0% | 6 | 2 | workflow_dispatch 51311257874.1 at 55739ef830fd |
-| `attest_allowed_signers` | 15.14 | 0.00 | 0% | 6 | 0 |  |
-| `attest_verify` | 15.14 | 0.00 | 0% | 6 | 0 |  |
-| `cbom_in` | 15.14 | 0.00 | 0% | 6 | 0 |  |
-| `config_ssh` | 10.64 | 0.00 | 0% | 6 | 0 |  |
-| `config_tls` | 15.14 | 0.00 | 0% | 6 | 0 |  |
-| `data_policy` | 15.64 | 0.00 | 0% | 7 | 0 |  |
-| `deps_manifest` | 15.14 | 0.00 | 0% | 6 | 0 |  |
-| `dotenv` | 15.07 | 0.00 | 0% | 6 | 0 |  |
-| `elf_pe` | 15.14 | 0.00 | 0% | 6 | 0 |  |
-| `external_reply` | 15.64 | 0.00 | 0% | 7 | 0 |  |
-| `hcl` | 8.99 | 0.00 | 0% | 6 | 2 | workflow_dispatch 51311257874.1 at 55739ef830fd |
-| `jar` | 6.76 | 0.00 | 0% | 8 | 3 | workflow_dispatch 51311257874.1 at 55739ef830fd |
-| `kms_json` | 14.21 | 0.00 | 0% | 7 | 2 | workflow_dispatch 51435947601.1 at 2d386818c906 |
-| `ldap_ber` | 15.14 | 0.00 | 0% | 6 | 0 |  |
-| `material_der` | 15.64 | 0.00 | 0% | 7 | 0 |  |
-| `material_pem` | 15.64 | 0.00 | 0% | 7 | 0 |  |
-| `material_ssh_keys` | 15.64 | 0.00 | 0% | 7 | 0 |  |
-| `mcp_config` | 15.07 | 0.00 | 0% | 6 | 0 |  |
-| `oci` | 12.21 | 0.00 | 0% | 7 | 3 | workflow_dispatch 51311257874.1 at 55739ef830fd |
-| `policy_config` | 15.14 | 0.00 | 0% | 6 | 0 |  |
-| `policy_rules` | 15.14 | 0.00 | 0% | 6 | 0 |  |
-| `probe_ssh` | 15.14 | 0.00 | 0% | 6 | 0 |  |
-| `redact` | 0.00 | 0.00 | 0% | 0 | 0 |  |
-| `scan_file` | 0.00 | 0.00 | 0% | 0 | 0 |  |
-| `server_hello` | 15.14 | 0.00 | 0% | 6 | 0 |  |
-| `smtp_reply` | 15.14 | 0.00 | 0% | 6 | 0 |  |
-| `snapshot_json` | 15.14 | 0.00 | 0% | 6 | 0 |  |
-| `socks_reply` | 15.14 | 0.00 | 0% | 6 | 0 |  |
-| `suppress_apply` | 15.14 | 0.00 | 0% | 6 | 0 |  |
+| `acvp_json` | 20.64 | 0.00 | 0% | 8 | 0 |  |
+| `ai_endpoint_url` | 20.07 | 0.00 | 0% | 7 | 0 |  |
+| `allow_list` | 20.14 | 0.00 | 0% | 7 | 0 |  |
+| `ast_answer` | 5.00 | 0.00 | 0% | 1 | 0 |  |
+| `ast_csharp` | 20.15 | 0.00 | 0% | 7 | 0 |  |
+| `ast_go` | 20.15 | 0.00 | 0% | 7 | 0 |  |
+| `ast_java` | 20.15 | 0.00 | 0% | 7 | 0 |  |
+| `ast_python` | 20.15 | 0.00 | 0% | 7 | 0 |  |
+| `ast_rust` | 20.15 | 0.00 | 0% | 7 | 0 |  |
+| `ast_ts` | 20.13 | 0.00 | 0% | 6 | 0 |  |
+| `ast_wrappers` | 13.72 | 0.00 | 0% | 7 | 2 | workflow_dispatch 51311257874.1 at 55739ef830fd |
+| `attest_allowed_signers` | 20.14 | 0.00 | 0% | 7 | 0 |  |
+| `attest_verify` | 20.14 | 0.00 | 0% | 7 | 0 |  |
+| `cbom_in` | 20.14 | 0.00 | 0% | 7 | 0 |  |
+| `config_ssh` | 15.64 | 0.00 | 0% | 7 | 0 |  |
+| `config_tls` | 20.14 | 0.00 | 0% | 7 | 0 |  |
+| `data_policy` | 20.64 | 0.00 | 0% | 8 | 0 |  |
+| `deps_manifest` | 20.14 | 0.00 | 0% | 7 | 0 |  |
+| `dotenv` | 20.07 | 0.00 | 0% | 7 | 0 |  |
+| `elf_pe` | 20.14 | 0.00 | 0% | 7 | 0 |  |
+| `external_reply` | 20.64 | 0.00 | 0% | 8 | 0 |  |
+| `hcl` | 13.99 | 0.00 | 0% | 7 | 2 | workflow_dispatch 51311257874.1 at 55739ef830fd |
+| `jar` | 11.76 | 0.00 | 0% | 9 | 3 | workflow_dispatch 51311257874.1 at 55739ef830fd |
+| `kms_json` | 19.21 | 0.00 | 0% | 8 | 2 | workflow_dispatch 51435947601.1 at 2d386818c906 |
+| `ldap_ber` | 20.14 | 0.00 | 0% | 7 | 0 |  |
+| `material_der` | 20.64 | 0.00 | 0% | 8 | 0 |  |
+| `material_pem` | 20.64 | 0.00 | 0% | 8 | 0 |  |
+| `material_ssh_keys` | 20.64 | 0.00 | 0% | 8 | 0 |  |
+| `mcp_config` | 20.07 | 0.00 | 0% | 7 | 0 |  |
+| `oci` | 17.21 | 0.00 | 0% | 8 | 3 | workflow_dispatch 51311257874.1 at 55739ef830fd |
+| `policy_config` | 20.14 | 0.00 | 0% | 7 | 0 |  |
+| `policy_rules` | 20.14 | 0.00 | 0% | 7 | 0 |  |
+| `probe_ssh` | 20.14 | 0.00 | 0% | 7 | 0 |  |
+| `redact` | 5.00 | 0.00 | 0% | 1 | 0 |  |
+| `scan_file` | 5.00 | 0.00 | 0% | 1 | 0 |  |
+| `server_hello` | 20.14 | 0.00 | 0% | 7 | 0 |  |
+| `smtp_reply` | 20.14 | 0.00 | 0% | 7 | 0 |  |
+| `snapshot_json` | 20.14 | 0.00 | 0% | 7 | 0 |  |
+| `socks_reply` | 20.14 | 0.00 | 0% | 7 | 0 |  |
+| `suppress_apply` | 20.14 | 0.00 | 0% | 7 | 0 |  |

@@ -20,7 +20,7 @@ Decided by the owner on 2026-12-23 (docs/REVIEW_GATES.md). The reviewer must be 
 
 What the campaign found is in [fuzz/QUALIFICATION.md](fuzz/QUALIFICATION.md), the review and the author's answer in [docs/review/ai/2026-12-28-c2c2a5e](docs/review/ai/2026-12-28-c2c2a5e/SUMMARY.md). What changes for a user:
 
-- **Masking (security)**: hexadecimal digits that go on after those of an escape (`\u002f` or `%2f` and twelve or more) are masked, as any sixteen such digits in a row. The value itself was two to four digits too short to count.
+- **Masking (security)**: sixteen hexadecimal digits in a row are masked also where the first of them belong to an escape (`\u002f` before twelve, `%2f` before fourteen). Before, the value was read without the escape and was too short to count.
 - **Source code**: in C# a call with `#if`, `#else` or `#endif` between its parts is found, in the first and in the last of the parts that exclude each other, and so is a call after a part that is left out and holds an open `@"` or `"""`, a `/*` or text that is no code. Before, `--no-syntax` found most of them, and the scan said that it was complete. Such files have more findings.
 
 ### Fixes after the AI review of `97dccee` (2026-12-27)

@@ -42,6 +42,17 @@ The record must show exactly one job `Fuzz <target>` of that run and attempt, at
 - **Hours measure effort.** They do not show that the code has no bugs.
 - **The nightly compiler and the harnesses are not part of the implementation digest.** The commit in each ledger names the harnesses; the compiler is in the job's log.
 
+## State on 2026-12-28
+
+733.75 hours are recorded and **0 of 960 qualify**. The long campaign was started on the sixteenth candidate, `c2c2a5e`, on 2026-12-28, after a review that asked for no change:
+
+- **Run 1** ([run 52234304042](https://github.com/Marioiubas/quantumencrypt/actions/runs/52234304042), 18,000 s a target): all 40 targets ran five hours without a crash. 199.77 of its 200.01 hours qualified for that candidate.
+- **Run 2** ([run 52281836466](https://github.com/Marioiubas/quantumencrypt/actions/runs/52281836466), the same candidate and time): `redact` stopped after about three hours. It was still running when this was written, to look for more at the old candidate, and its hours are not recorded yet.
+
+**What `redact` found:** a value of 12 hexadecimal digits right after an escaped slash (`\u002f`), so that 16 digits show in a row in the report. The masking rules read the escape as the character that it stands for, and saw 12, which is too short for a secret. The check of the target looks at the text as it is, and saw 16. The value was no secret of 16 digits, but a report should not show such a row. The same held for `%2f` before 14 digits, and for other escapes that end in hexadecimal digits. Now the text as it is counts as well. The check of the target is unchanged. Input: `corpus/redact/regression-digits-next-to-an-escape`.
+
+The fix makes a new candidate, `876d2dd`, so the count starts again from zero.
+
 ## Short runs on 2026-12-26
 
 They count for nothing here, and their hours are not recorded. The first run of the ninth candidate on GitHub, 900 s a target ([run 51881838469](https://github.com/Marioiubas/quantumencrypt/actions/runs/51881838469) at `856d383`), stopped three of 40 targets. The AI review of the same day found the first of them by reading as well ([its summary](../docs/review/ai/2026-12-26-328392d/SUMMARY.md)).
@@ -91,7 +102,7 @@ Short runs then tested the third candidate before the hours were spent: locally 
 - **A small fault of the product**: in Python that does not parse, a string could be missed after an empty part of another. Input: `corpus/ast_python/regression-empty-string-part`.
 - **Four checks that were out of date**, where the output was right: any 24 letters with a digit counted as a secret (14 of the 16 targets that stopped on GitHub), DER keys in PEM blocks of executables, and masked parts in the label of a key. Inputs: `corpus/*/regression-long-word-with-a-digit`, `corpus/elf_pe/regression-der-key-in-a-pem-block`, `corpus/jar/regression-masked-word-in-a-label` and `corpus/jar/regression-header-inside-a-label`.
 
-All are fixed since the fourth candidate, `00ebf5f`, an interim one; the 16 inputs from GitHub pass on it. The fifth was `fac40d1`; the sixth, `98982a7`, differs from it in two characters, and no hour was recorded for it. The eighth, `cfbac69`, of 2026-12-25, was replaced after its review without an hour recorded. So was the ninth, `328392d`, of the same day. So was the tenth, `7691e3b`, of 2026-12-26. So was the eleventh, `b6f67ba`, of the same day. So was the twelfth, `6edadcd`, of 2026-12-27. So was the thirteenth, `51814f5`, of the same day. So was the fourteenth, `22909f2`, of the same day. So was the fifteenth, `97dccee`, of the same day. The sixteenth, `c2c2a5e`, of 2026-12-28, is the one now; no hour is recorded for it yet either. The campaign waits for its review.
+All are fixed since the fourth candidate, `00ebf5f`, an interim one; the 16 inputs from GitHub pass on it. The fifth was `fac40d1`; the sixth, `98982a7`, differs from it in two characters, and no hour was recorded for it. The eighth, `cfbac69`, of 2026-12-25, was replaced after its review without an hour recorded. So was the ninth, `328392d`, of the same day. So was the tenth, `7691e3b`, of 2026-12-26. So was the eleventh, `b6f67ba`, of the same day. So was the twelfth, `6edadcd`, of 2026-12-27. So was the thirteenth, `51814f5`, of the same day. So was the fourteenth, `22909f2`, of the same day. So was the fifteenth, `97dccee`, of the same day. The sixteenth, `c2c2a5e`, of 2026-12-28, was replaced after its second long run (above). The seventeenth, `876d2dd`, of the same day, is the one now.
 
 Before it was pinned, all 37 targets ran on the author's machine for 120 s each, which counts for nothing here. `kms_json` found one fault: `--kms-export` lost keys behind a NUL byte that a plain scan reported (both said that the scan was incomplete). Input: `corpus/kms_json/regression-nul-between-keys`. With the fix, all 37 ran without a crash (41.7 million inputs), and the six that later changes touch ran again for 90 s.
 
