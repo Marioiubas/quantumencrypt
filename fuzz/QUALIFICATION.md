@@ -44,10 +44,10 @@ The record must show exactly one job `Fuzz <target>` of that run and attempt, at
 
 ## State on 2026-12-28
 
-733.75 hours are recorded and **0 of 960 qualify**. The long campaign was started on the sixteenth candidate, `c2c2a5e`, on 2026-12-28, after a review that asked for no change:
+931.64 hours are recorded and **0 of 960 qualify**. The long campaign was started on the sixteenth candidate, `c2c2a5e`, on 2026-12-28, after a review that asked for no change:
 
 - **Run 1** ([run 52234304042](https://github.com/Marioiubas/quantumencrypt/actions/runs/52234304042), 18,000 s a target): all 40 targets ran five hours without a crash. 199.77 of its 200.01 hours qualified for that candidate.
-- **Run 2** ([run 52281836466](https://github.com/Marioiubas/quantumencrypt/actions/runs/52281836466), the same candidate and time): `redact` stopped after about three hours. It was still running when this was written, to look for more at the old candidate, and its hours are not recorded yet.
+- **Run 2** ([run 52281836466](https://github.com/Marioiubas/quantumencrypt/actions/runs/52281836466), the same candidate and time): `redact` stopped after about three hours. The other 39 targets ran five hours without a crash. 194.76 of its 197.88 hours qualified for that candidate.
 
 **What `redact` found:** a value of 12 hexadecimal digits right after an escaped slash (`\u002f`), so that 16 digits show in a row in the report. The masking rules read the escape as the character that it stands for, and saw 12, which is too short for a secret. The check of the target looks at the text as it is, and saw 16. The value was no secret of 16 digits, but a report should not show such a row. The same held for `%2f` before 14 digits, and for other escapes that end in hexadecimal digits. Now the text as it is counts as well. The check of the target is unchanged. Input: `corpus/redact/regression-digits-next-to-an-escape`.
 

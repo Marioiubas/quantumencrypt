@@ -60,7 +60,7 @@ The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by pat
 | `51814f5`, 2026-12-27 | `bab3e40d…` | The ninth AI review ([its summary](review/ai/2026-12-27-51814f5/SUMMARY.md)). No hours were lost: none had qualified |
 | `22909f2`, 2026-12-27 | `eb8fab60…` | The tenth AI review ([its summary](review/ai/2026-12-27-22909f2/SUMMARY.md)). No hours were lost: none had qualified |
 | `97dccee`, 2026-12-27 | `6ead7a8c…` | The eleventh AI review ([its summary](review/ai/2026-12-27-97dccee/SUMMARY.md)). No hours were lost: none had qualified |
-| `c2c2a5e`, 2026-12-28 | `add0078d…` | The second long fuzz run found digits that the masking rules left out ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)). Its 199.77 qualifying hours no longer count |
+| `c2c2a5e`, 2026-12-28 | `add0078d…` | The second long fuzz run found digits that the masking rules left out ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)). Its 394.53 qualifying hours no longer count |
 | `876d2dd`, 2026-12-28 | `fce55acb…` | Current |
 
 ## What is open in this candidate
