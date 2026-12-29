@@ -901,3 +901,32 @@ fn a_secret_of_one_part_of_csharp_is_masked() {
         }
     }
 }
+
+/// A-5, B-11, B-16 and B-20 of the AI review of `a05e150`: `#if` in `#if`, many
+/// of them in one call, and one without `#else`.
+#[test]
+fn groups_of_directives_in_a_call_of_csharp_are_read() {
+    let f = |code: &str| format!("class A {{\nvoid F() {{\n{code}\n}} }}\n");
+    let empty = "#if A\n#endif\n".repeat(60);
+    for (code, want) in [
+        // A choice at run time in a part that neither the first nor the last is.
+        ("var h = HashAlgorithm.Create(\n#if A\n#if B\n\"SHA256\"\n#else\nname\n#endif\n#else\n\"SHA512\"\n#endif\n);".to_string(), &["3 ?", "3 SHA-256", "3 SHA-512"][..]),
+        ("var h = HashAlgorithm.Create(\n#if A\n\"SHA256\"\n#elif B\n#if C\nS.Name\n#else\n\"MD5\"\n#endif\n#else\n\"SHA512\"\n#endif\n);".to_string(), &["3 ?", "3 SHA-256", "3 SHA-512"]),
+        // A part between without code is no choice.
+        ("var h = HashAlgorithm.Create(\n#if A\n\"SHA256\"\n#elif B\n// nothing\n#pragma warning disable\n#else\n\"SHA512\"\n#endif\n);".to_string(), &["3 SHA-256", "3 SHA-512"]),
+        (format!("var r = new RSACryptoServiceProvider(\n{empty}1024\n);"), &["3 RSA-1024"]),
+        ("var h = HashAlgorithm\n#if TRACE\n.Log(1)\n#elif DEBUG\n.Log(2)\n#endif\n.Create(\"MD5\");".to_string(), &["3 MD5"]),
+        // Two findings of one reading are of two things.
+        ("#if X\n#endif\na = new AesManaged(); b = \"TLS_RSA_WITH_AES_128_CBC_SHA\";".to_string(), &["5 AES", "5 AES-128-CBC", "5 HMAC-SHA-1", "5 RSA"]),
+    ] {
+        both("A.cs", &f(&code), want);
+    }
+}
+
+/// B-22: `new` at the end of a line of a text is a word of it.
+#[test]
+fn new_at_the_end_of_a_line_of_a_text_is_no_call() {
+    both("A.cs", "class A { void F() {\nvar t = @\"Creates a brand new\nHMACMD5(key) object\";\n} }\n", &[]);
+    lines_only("a.js", "const t = `brand new\nNodeRSA({b: 512})`;\n", &[]);
+    both("A.cs", "class A { void F() {\nvar t = new\nHMACMD5(key);\n} }\n", &["2 HMAC-MD5"]);
+}

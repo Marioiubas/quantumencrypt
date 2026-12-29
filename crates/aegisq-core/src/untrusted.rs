@@ -20,7 +20,8 @@
 //!
 //! # What counts as a secret
 //!
-//! [`mask_secrets`] replaces with `[REDACTED]`, without decoding anything:
+//! [`mask_secrets`] replaces with `[REDACTED]`, in the text as it is written and, where it has escapes
+//! ([`Decoded`]), in what they stand for (nothing else is decoded):
 //!
 //! 1. what follows a private key's PEM header;
 //! 2. API keys and tokens with a known prefix, JSON web tokens, and the user
@@ -103,7 +104,7 @@
 //! - a PIN of up to five digits without quotation marks (`--pin 1234`), which
 //!   reads like a size; an option with a path (`--password /x`,
 //!   `--password ~x`); `PWD={MySecret2024}`, which reads like a name;
-//!   `password\u003dx`, with an operator that is escaped;
+//!   an escape in an escape but for `%25`, and one in octal or of HTML;
 //! - of SQL, `INSERT INTO users (password) VALUES ('x')`, and one
 //!   plain word without quotation marks after `identified by` in small letters.
 //!
@@ -228,6 +229,7 @@ pub fn safe_identifier(s: &str, max: usize) -> String {
     let mut spans = Vec::new();
     after_private_headers(head, &runs, &mut spans);
     known_tokens(head, &runs, true, &mut spans);
+    known_tokens(head, &pieces(head, &runs), true, &mut spans);
     url_credentials(head, &mut spans);
     url_secrets(head, &runs, &mut spans);
     safe_text(&render(head, 0, &merged(spans)), max)
@@ -643,10 +645,98 @@ fn is_run_byte(b: u8) -> bool {
     is_run_char(char::from(b))
 }
 
+/// A text with what its escapes stand for, as the one who gets it reads it:
+/// `password%3Dx`, `\u0022token\u0022\u003a\u0022x\u0022`.
+struct Decoded {
+    text: String,
+    /// Where each escape stands in the text, where in the whole one, and how
+    /// long it is there.
+    escapes: Vec<(usize, usize, usize)>,
+}
+
+impl Decoded {
+    /// `None` if `s` has no escape.
+    fn of(s: &str) -> Option<Decoded> {
+        let b = s.as_bytes();
+        if !b.iter().any(|c| matches!(c, b'%' | b'\\')) {
+            return None;
+        }
+        let (mut text, mut escapes) = (String::with_capacity(s.len()), Vec::new());
+        let (mut from, mut at) = (0, 0);
+        while at < b.len() {
+            let Some((c, len)) = matches!(b[at], b'%' | b'\\').then(|| character(b, at)).flatten() else {
+                // A backslash before a backslash is no part of an escape after it.
+                at += 1;
+                continue;
+            };
+            text.push_str(&s[from..at]);
+            escapes.push((text.len(), at, len));
+            // As in `unescaped`: in a path only its random part is the secret.
+            text.push(if c == '+' { '/' } else { c });
+            at += len;
+            from = at;
+        }
+        text.push_str(&s[from..]);
+        (!escapes.is_empty()).then_some(Decoded { text, escapes })
+    }
+
+    /// The range of the whole text that `r` of the text is from.
+    fn whole(&self, r: Range<usize>) -> Range<usize> {
+        // The last escape before `at`, and what comes after it.
+        let after = |at: usize| match self.escapes[..self.escapes.partition_point(|e| e.0 < at)].last() {
+            Some((text, whole, len)) => whole + len + (at - text - 1),
+            None => at,
+        };
+        after(r.start)..after(r.end)
+    }
+}
+
+/// The character that the escape at byte `at` of `b` stands for, and how long
+/// that escape is: `%3D` of an address, once more escaped or not (`%253D`), and
+/// `\u003d`, `\x3d` and `\/` of a literal. Only of ASCII that can be seen, and
+/// white space.
+fn character(b: &[u8], at: usize) -> Option<(char, usize)> {
+    let digits = |from: usize| {
+        let digit = |i: usize| b.get(i).and_then(|c| char::from(*c).to_digit(16));
+        let c = u8::try_from(digit(from)? * 16 + digit(from + 1)?).ok()?;
+        match c {
+            b' '..=b'~' => Some(char::from(c)),
+            b'\t' | b'\n' | b'\r' => Some(if c == b'\t' { ' ' } else { '\n' }),
+            _ => None,
+        }
+    };
+    let space = |i: Option<usize>| i.and_then(|i| b.get(i)).is_none_or(u8::is_ascii_whitespace);
+    match &b[at..] {
+        [b'%', b'2', b'5', ..] if digits(at + 3).is_some() => Some((digits(at + 3)?, 5)),
+        // `%3d of %3d` is a format of numbers.
+        [b'%', ..] => digits(at + 1).filter(|_| !space(at.checked_sub(1)) || !space(Some(at + 3))).map(|c| (c, 3)),
+        [b'\\', b'/', ..] => Some(('/', 2)),
+        [b'\\', b'x', ..] => digits(at + 2).map(|c| (c, 4)),
+        [b'\\', b'u' | b'U', b'0', b'0', ..] => digits(at + 4).map(|c| (c, 6)),
+        _ => None,
+    }
+}
+
 /// The byte ranges of `s` that hold a secret, in order and disjoint. All
 /// ends are next to ASCII characters or at a literal's quote, so they are
 /// character boundaries. Linear in the length of `s`.
 fn secret_spans(s: &str, keep_digests: bool) -> Vec<Range<usize>> {
+    let written = written_spans(s, keep_digests);
+    let Some(decoded) = Decoded::of(s) else { return written };
+    let read = written_spans(&decoded.text, keep_digests).into_iter().map(|r| {
+        let whole = decoded.whole(r.clone());
+        // Padding after what is a value without it can stay.
+        let padding = decoded.escapes.binary_search_by_key(&(r.end - 1), |e| e.0).ok();
+        let padding = padding.map(|e| decoded.escapes[e].1).filter(|_| decoded.text[..r.end].ends_with('='));
+        let ends = |at: &usize| written.binary_search_by_key(at, |w| w.end).is_ok_and(|w| written[w].start <= whole.start);
+        whole.start..padding.filter(ends).unwrap_or(whole.end)
+    });
+    let read: Vec<_> = read.collect();
+    merged(written.into_iter().chain(read).collect())
+}
+
+/// [`secret_spans`] of the text as it is written.
+fn written_spans(s: &str, keep_digests: bool) -> Vec<Range<usize>> {
     let visible = Visible::of(s);
     let mut shown = Vec::new();
     if let Visible::Some(..) = visible {
@@ -655,6 +745,9 @@ fn secret_spans(s: &str, keep_digests: bool) -> Vec<Range<usize>> {
         let runs = runs(s);
         known_tokens(s, &runs, false, &mut shown);
         random_runs(s, &runs, keep_digests, &mut shown);
+        let pieces = pieces(s, &runs);
+        known_tokens(s, &pieces, false, &mut shown);
+        random_runs(s, &pieces, keep_digests, &mut shown);
     }
     let s = visible.text();
     let mut spans = Vec::new();
@@ -665,10 +758,14 @@ fn secret_spans(s: &str, keep_digests: bool) -> Vec<Range<usize>> {
     let runs = runs(s);
     after_private_headers(s, &runs, &mut spans);
     random_runs(s, &runs, keep_digests, &mut spans);
+    long_hex(s, &runs, &mut spans);
+    let pieces = pieces(s, &runs);
+    random_runs(s, &pieces, keep_digests, &mut spans);
     byte_lists(s, &mut spans);
     let blanks = plain_blanks(s);
     let s = blanks.as_deref().unwrap_or(s);
     known_tokens(s, &runs, false, &mut spans);
+    known_tokens(s, &pieces, false, &mut spans);
     url_credentials(s, &mut spans);
     url_secrets(s, &runs, &mut spans);
     named_values(s, &mut spans);
@@ -788,6 +885,39 @@ fn runs(s: &str) -> Vec<Range<usize>> {
         }
     }
     out
+}
+
+/// The parts of the runs that have escapes in them, or start in one, between
+/// those: each is judged by itself too, since `%3d` after a value, or a path in an
+/// address before it, must not decide on it.
+fn pieces(s: &str, runs: &[Range<usize>]) -> Vec<Range<usize>> {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    for r in runs {
+        let mut from = r.start + lead(b, r);
+        let mut at = from;
+        while at < r.end {
+            let n = escaped(&b[at..]);
+            if n > 0 && from < at {
+                out.push(from..at);
+            }
+            at += n.max(1);
+            if n > 0 {
+                from = at;
+            }
+        }
+        // Without escapes it is the run.
+        if from > r.start && from < r.end {
+            out.push(from..r.end);
+        }
+    }
+    out
+}
+
+/// How much of the start of the run `r` is of an escape whose sign, which is no
+/// part of a run, stands before it.
+fn lead(b: &[u8], r: &Range<usize>) -> usize {
+    r.start.checked_sub(1).map_or(0, |sign| escaped(&b[sign..]).saturating_sub(1)).min(r.len())
 }
 
 /// How two neighbouring runs hang together.
@@ -972,9 +1102,13 @@ const TOKEN_PREFIXES: &[(&str, bool)] = &[
 fn known_tokens(s: &str, runs: &[Range<usize>], identifier: bool, spans: &mut Vec<Range<usize>>) {
     let b = s.as_bytes();
     let mut i = 0;
-    while i < runs.len() {
-        let r = runs[i].clone();
-        i += 1;
+    // What is left of a run after a token whose length is known.
+    let mut rest: Option<Range<usize>> = None;
+    while rest.is_some() || i < runs.len() {
+        let r = rest.take().unwrap_or_else(|| {
+            i += 1;
+            runs[i - 1].clone()
+        });
         // A key can follow a path, an operator or a name inside its run
         // (`/sk-…`, `1.0.0-hf_…`), however deep the path is.
         let text = &s[r.clone()];
@@ -996,6 +1130,11 @@ fn known_tokens(s: &str, runs: &[Range<usize>], identifier: bool, spans: &mut Ve
             })
         };
         let Some(k) = hit.or_else(|| bearer().then_some(0)) else { continue };
+        if hit.is_some() && ["AKIA", "ASIA"].iter().any(|p| text[k..].starts_with(p)) {
+            spans.push(r.start + k..r.start + k + 20);
+            rest = Some(r.start + k + 20..r.end).filter(|rest| !rest.is_empty());
+            continue;
+        }
         let mut end = r.end;
         while i < runs.len() && runs[i].start == end + 1 && b[end] == b'.' && runs[i].len() >= 4 {
             end = runs[i].end;
@@ -1035,9 +1174,11 @@ fn is_token(s: &str, text: &str, end: usize, prefix: &str, words: bool) -> bool 
     if prefix == "eyJ" {
         return rest.len() >= 8 && (rest.len() >= LONG || !is_words(rest));
     }
-    // An AWS access key ID is capitals and digits, and nothing more.
+    // An AWS access key ID is capitals and digits, and nothing more. The date
+    // and the region can stand after it.
     if matches!(prefix, "AKIA" | "ASIA") {
-        return rest.len() == 16 && rest.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+        let id = rest.bytes().take_while(u8::is_ascii_alphanumeric).take(17);
+        return id.clone().count() == 16 && id.into_iter().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
     }
     rest.len() >= if words { 16 } else { 8 } && !(words && rest.len() < 30 && is_words(rest))
 }
@@ -5697,6 +5838,8 @@ fn code_literals(s: &str, spans: &mut Vec<Range<usize>>) {
 /// Rule 5: random-looking runs, alone or in parts.
 fn random_runs(s: &str, runs: &[Range<usize>], keep_digests: bool, spans: &mut Vec<Range<usize>>) {
     let plain = |r: &Range<usize>| unescaped(&s[r.clone()]);
+    // The `=` after a value must not decide on it either.
+    let random = |run: &str| is_random(run) || run.ends_with('=') && is_random(run.trim_end_matches('='));
     let digest = |r: &Range<usize>| {
         keep_digests
             && [("sha256:", 64), ("sha384:", 96), ("sha512:", 128), ("sha256/", 64)]
@@ -5707,27 +5850,24 @@ fn random_runs(s: &str, runs: &[Range<usize>], keep_digests: bool, spans: &mut V
         if r.len() < MIN_RANDOM || digest(r) || is_go_version(&s[r.clone()]) {
             continue;
         }
-        if !is_random(&plain(r)) {
-            between_escapes(s, r, spans);
-        } else {
-            // In a path of words with one random part, only that part.
-            let (mut at, mut parts) = (r.start, Vec::new());
-            let path = s[r.clone()].split('/').all(|p| {
-                let part = at..at + p.len();
-                at = part.end + 1;
-                let random = p.len() >= MIN_RANDOM && is_random(p);
-                if random {
-                    parts.push(after_kind(s, part));
-                } else {
-                    between_escapes(s, &part, spans);
-                }
-                random || is_words(p)
-            });
-            if path && !parts.is_empty() {
-                spans.append(&mut parts);
-            } else {
-                spans.push(r.clone());
+        if !random(&plain(r)) {
+            continue;
+        }
+        // In a path of words with one random part, only that part.
+        let (mut at, mut parts) = (r.start, Vec::new());
+        let path = s[r.clone()].split('/').all(|p| {
+            let part = at..at + p.len();
+            at = part.end + 1;
+            let random = p.len() >= MIN_RANDOM && random(p);
+            if random {
+                parts.push(after_kind(s, part));
             }
+            random || is_words(p)
+        });
+        if path && !parts.is_empty() {
+            spans.append(&mut parts);
+        } else {
+            spans.push(r.clone());
         }
     }
     for lists in [false, true] {
@@ -5758,32 +5898,26 @@ fn random_runs(s: &str, runs: &[Range<usize>], keep_digests: bool, spans: &mut V
     }
 }
 
-/// The parts of the run `r` between its escapes that are secret by themselves,
-/// where the run as a whole does not look so: `%3d` after a value, or a path in an
-/// address before it, must not decide on it. A report shows the escape as it is
-/// written: the digits of `\u002f` count with those after it.
-fn between_escapes(s: &str, r: &Range<usize>, spans: &mut Vec<Range<usize>>) {
+/// The parts of the runs between their escapes that show sixteen hexadecimal
+/// digits in a row with those of the escape before: a report shows the escape as
+/// it is written, and the digits of `\u002f` count with those after it.
+fn long_hex(s: &str, runs: &[Range<usize>], spans: &mut Vec<Range<usize>>) {
     let b = s.as_bytes();
-    // An escape before the run is part of it but for its sign.
-    let lead = r.start.checked_sub(1).map_or(0, |sign| escaped(&b[sign..]).saturating_sub(1));
-    let (mut from, mut escape) = (r.start + lead, r.start);
-    let mut at = from;
-    while at <= r.end {
-        let n = if at < r.end { escaped(&b[at..r.end]) } else { 1 };
-        if n == 0 {
-            at += 1;
-            continue;
-        }
-        // Without escapes the run is what was looked at.
-        if from < at && at - from < r.len() {
-            let part = &s[from..at];
-            let random = part.len() >= MIN_RANDOM && is_random(part) && !is_go_version(part);
-            if random || has_long_hex(&s[escape..at]) {
+    for r in runs.iter().filter(|r| r.len() >= MIN_RANDOM) {
+        let (mut from, mut escape) = (r.start + lead(b, r), r.start);
+        let mut at = from;
+        while at <= r.end {
+            let n = if at < r.end { escaped(&b[at..]) } else { 1 };
+            if n == 0 {
+                at += 1;
+                continue;
+            }
+            if from < at && escape < from && has_long_hex(&s[escape..at]) {
                 spans.push(from..at);
             }
+            (escape, from) = (at, at + n);
+            at += n;
         }
-        (escape, from) = (at, at + n);
-        at += n;
     }
 }
 

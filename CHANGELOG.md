@@ -16,6 +16,15 @@ Decided by the owner on 2026-12-23 (docs/REVIEW_GATES.md). The reviewer must be 
 
 `aegisq scan` starts itself once more, as the hidden command `parser-process`, to run the C parsers for source code. When they crash, use too much memory (over 1 GiB of address space; Linux only) or do not answer within 5 seconds, that one file is scanned with line rules only and the scan is incomplete. Before, such a file could end the whole scan, or use all memory of the machine. The findings are the same. A scan of many source files takes longer: 2.8 s instead of 2.0 s for AegisQ's own code. The process is not a sandbox. Library users choose with the new `ScanOptions::parser`; the default parses in the caller's process as before (docs/THREAT_MODEL.md, T5b).
 
+### Fixes after the AI review of `a05e150` (2026-12-29)
+
+The review and the author's answer are in [docs/review/ai/2026-12-29-a05e150](docs/review/ai/2026-12-29-a05e150/SUMMARY.md). What changes for a user:
+
+- **Masking (security)**: text with escapes (`%3D`, `%253D`, `\u003d`, `\x3d`, `\/`) is now also read as what it stands for, and what is a secret there is masked. So a token with a known prefix (`AKIA…`, `eyJ…`) beside an escape is masked, and so are `password%3Dx`, `{\"token\"\u003a\"x\"}` and the password in `https%3A%2F%2Fuser%3Ax%40host`. Before, these were shown.
+- **Masking (security)**: a random value with a `=` after it, and one before `\/` with another value after it, are masked. Of an AWS access key ID, only its 20 characters are masked, and also where a region or a `=` stands after them.
+- **Source code**: in C#, a call that selects its algorithm is reported as chosen at run time also where the name is in an `#if` inside another. A part without code is no choice, an `#if` with `#elif` and without `#else` is also read as left out, and what is left out does not count for the length of a call. `AES` is no longer dropped beside `AES-128-CBC` for something else on the same line.
+- **Source code**: `new` at the end of a line of a string over several lines is no start of a call.
+
 ### Fixes after the AI review of `876d2dd` (2026-12-29)
 
 The review and the author's answer are in [docs/review/ai/2026-12-28-876d2dd](docs/review/ai/2026-12-28-876d2dd/SUMMARY.md). What changes for a user:

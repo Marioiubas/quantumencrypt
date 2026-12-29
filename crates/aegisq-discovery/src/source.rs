@@ -1641,18 +1641,35 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
     let parts = code::Code::branches(lang, text);
     let context = Context::with(text, parts.iter().map(code::Code::text).collect());
     let mut scan = scan_lines(lang, rel_path, text, syntax, None, &[], &context);
+    // Where the findings of each reading start.
+    let mut from = vec![0];
     for part in &parts {
+        from.push(scan.findings.len());
         let more = scan_lines(lang, rel_path, text, None, Some(part), &scan.findings, &context);
         scan.findings.extend(more.findings);
         scan.incomplete |= more.incomplete;
     }
     if !parts.is_empty() {
         // One reading can know more of a call than another one before it: `RSA`
-        // and `RSA-2048` for one call say it twice.
-        let known = Reported::of(&scan.findings);
+        // and `RSA-2048` for one call say it twice. Two findings of one reading
+        // are of two calls, unless one has the first line of what the other has.
+        let after: Vec<Reported> = from.iter().skip(1).map(|n| Reported::of(&scan.findings[*n..])).collect();
+        let mut lines: HashMap<(usize, usize), Vec<(Algorithm, String)>> = HashMap::new();
+        let reading = |n: usize| from.partition_point(|start| *start <= n) - 1;
+        for (n, f) in scan.findings.iter().enumerate() {
+            if let (Some(line), Some(a)) = (f.location.line, &f.algorithm) {
+                lines.entry((reading(n), line)).or_default().push((a.clone(), f.evidence.clone()));
+            }
+        }
+        let mut n = 0;
         scan.findings.retain(|f| {
-            let line = f.location.line.and_then(|l| known.lines.get(&l.checked_sub(1)?));
-            !line.zip(f.algorithm.as_ref()).is_some_and(|(line, a)| line.says_more(a))
+            let reading = reading(n);
+            n += 1;
+            let (Some(line), Some(a)) = (f.location.line, &f.algorithm) else { return true };
+            let later = after.get(reading).zip(line.checked_sub(1)).and_then(|(known, l)| known.lines.get(&l));
+            let same = lines.get(&(reading, line)).into_iter().flatten();
+            let mut same = same.filter(|(_, evidence)| evidence.len() > f.evidence.len() && evidence.starts_with(&f.evidence));
+            !later.is_some_and(|line| line.says_more(a)) && !same.any(|(s, _)| says(s, a) && !says(a, s))
         });
     }
     scan
