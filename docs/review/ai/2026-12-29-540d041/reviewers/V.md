@@ -4,6 +4,8 @@
 
 "New" is `540d041`, "old" is `a05e150`. Keys and values are made up, or the examples of Amazon's documentation. RESPONSE.md was read after the first pass on the code and after the first runs.
 
+V-1 to V-5 are B-24, B-25, B-28, A-7 and B-29 in the summary. **The lead put V-4 too low** ("info"): R and X showed the same fault in `safe_identifier`, where a random value is shown. The lead also missed A-6: its generated files had no `#if` without `#else` inside an `#elif` part without `#else`. Both were then repeated by the lead.
+
 ## Pin
 
 - `cargo xtask candidate`: 218 files match, digest `46e34f32…4f41`. `sha256sum -c docs/review/packages/dev2x-540d041.sha256`: 59 of 59 OK.
@@ -22,7 +24,7 @@ By reading: every escape becomes one character of one byte, so a place carried b
 | Check | Result |
 |---|---|
 | The masking inputs of A-4, B-14, B-15, B-18, B-19, unchanged, and 20 more spellings | masked, but for the ones under V-3 |
-| `fuzz_redact` with all 256 first bytes on 98 texts of the old findings and of the lead | passes |
+| `fuzz_redact` with all 256 first bytes on 102 texts of the old findings and of the lead | passes |
 | `fuzz_redact` on 346,600 generated texts of 1 to 14 pieces (escapes, quotes, names, tokens, characters of 2 and 3 bytes, invisible ones), overflow checks and debug assertions on | passes, no panic |
 | `mask_secrets` on 20 repeated patterns, 100 KB / 400 KB / 1.6 MB | in proportion to the length; at most 1.5 s for 1.6 MB |
 | 136,107 different lines with `%` or `\`, and 65,518 others, of installed packages, Python, Node and C headers | 97 results differ. In each more is masked, in none less |
@@ -71,7 +73,7 @@ Only the evidence is shorter. The finding stays, and no secret is shown. The sam
 
 ### V-4: two texts that were masked and are not now
 
-**Info, new.** `Bearer AKIAIOSFODNN7EXAMPLE-hunter2secret9` shows `-hunter2secret9`, and `AKIAIOSFODNN7EXAMPLE.abcdefgh` shows `.abcdefgh`. A key ID has no such end, and a bearer token starts like one by chance about once in 10^9 or less.
+**Rated "info" by the lead at first; now A-7.** `Bearer AKIAIOSFODNN7EXAMPLE-hunter2secret9` shows `-hunter2secret9`, and `AKIAIOSFODNN7EXAMPLE.abcdefgh` shows `.abcdefgh`. A key ID has no such end, and a bearer token starts like one by chance about once in 10^9 or less.
 
 ### V-5: a choice that only a combination over two `#if` after each other has
 

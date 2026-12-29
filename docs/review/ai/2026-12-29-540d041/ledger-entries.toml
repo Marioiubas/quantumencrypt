@@ -1,0 +1,6 @@
+# Proposed ledger entries from the AI review of 2026-12-29 of commit 540d041.
+# PROPOSED ONLY: the owner decides. It is an AI review, not a human one.
+#
+# There is no entry. The one path that changed, crates/aegisq-core/src/untrusted.rs,
+# has changes requested (A-7). The 58 unchanged paths have theirs in the ledger or
+# in the ledger-entries.toml of the earlier reviews; they are not repeated.
