@@ -1450,11 +1450,12 @@ fn open_brackets(lang: Lang, line: &str, inside: bool, open: usize) -> (usize, u
 fn joins(lang: Lang, before: &str, after: &str) -> bool {
     let before = without_comment(lang, before);
     let after = after.strip_prefix("/*").and_then(|a| a.split_once("*/")).map_or(after, |(_, a)| a.trim_start());
-    wraps(lang, before, after)
+    wraps(before, after, || in_text(lang, before))
 }
 
-/// The same of two lines without comments.
-pub(super) fn wraps(lang: Lang, before: &str, after: &str) -> bool {
+/// The same of two lines without comments. `text`: whether the first one ends in
+/// a string.
+pub(super) fn wraps(before: &str, after: &str, text: impl Fn() -> bool) -> bool {
     let member = |s: &str| s.starts_with('.') && !s.starts_with("..");
     member(after.trim_start_matches('!'))
         || after.starts_with("?.")
@@ -1465,7 +1466,7 @@ pub(super) fn wraps(lang: Lang, before: &str, after: &str) -> bool {
         || before.ends_with("::")
         || before.ends_with("->")
         || (after.starts_with('(') && before.bytes().last().is_some_and(is_ident))
-        || (after.starts_with(|c: char| c.is_alphabetic() || c == '_') && ends_with_new(before) && !in_text(lang, before))
+        || (after.starts_with(|c: char| c.is_alphabetic() || c == '_') && ends_with_new(before) && !text())
 }
 
 /// Whether `before` ends with the keyword `new`, and not with a member of that

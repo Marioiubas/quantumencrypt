@@ -16,6 +16,15 @@ Decided by the owner on 2026-12-23 (docs/REVIEW_GATES.md). The reviewer must be 
 
 `aegisq scan` starts itself once more, as the hidden command `parser-process`, to run the C parsers for source code. When they crash, use too much memory (over 1 GiB of address space; Linux only) or do not answer within 5 seconds, that one file is scanned with line rules only and the scan is incomplete. Before, such a file could end the whole scan, or use all memory of the machine. The findings are the same. A scan of many source files takes longer: 2.8 s instead of 2.0 s for AegisQ's own code. The process is not a sandbox. Library users choose with the new `ScanOptions::parser`; the default parses in the caller's process as before (docs/THREAT_MODEL.md, T5b).
 
+### Fixes after the AI review of `540d041` (2026-12-29)
+
+The review and the author's answer are in [docs/review/ai/2026-12-29-540d041](docs/review/ai/2026-12-29-540d041/SUMMARY.md). What changes for a user:
+
+- **Source code**: a file of C# with `#if` is read up to eight times more, before up to three times, so that each part with code is read once with all that it stands in, and the parts of two `#if` in one statement in each combination. A call in an `#elif` part is found, also where an `#if` alone (`#if TRACE`) stands in it, and a name in such a part is reported as that name, before as chosen at run time. Such files can have more findings.
+- **Source code**: a call after `new` at the end of a line is found again where the line has `@"c:\"` or the end of a string over several lines before it.
+- **Masking (security)**: what follows an AWS access key ID after `Bearer` or `Basic`, and the parts after a dot, are masked again, also in the names of a certificate.
+- **Masking**: an escaped quotation mark (`"\u0022"`, `'%27'`) and a format (`%20s`, `%64x`) after the name of a secret no longer hide the rest of the line. A secret between two escaped quotation marks is masked up to the second one.
+
 ### Fixes after the AI review of `a05e150` (2026-12-29)
 
 The review and the author's answer are in [docs/review/ai/2026-12-29-a05e150](docs/review/ai/2026-12-29-a05e150/SUMMARY.md). What changes for a user:

@@ -827,7 +827,7 @@ fn a_file_of_csharp_with_directives_has_no_more_findings_than_calls() {
 }
 
 /// A-2 of the review of `876d2dd`: what is a literal in one part of an `#if` and
-/// not in another is chosen at run time, and so is what a middle part has.
+/// not in another is chosen at run time. A middle part is read too.
 #[test]
 fn a_choice_in_one_part_of_csharp_is_a_choice() {
     let create = |parts: &str| format!("class A {{\nvoid F() {{\nvar h = HashAlgorithm.Create(\n{parts}\n);\n}} }}\n");
@@ -836,7 +836,7 @@ fn a_choice_in_one_part_of_csharp_is_a_choice() {
         ("#if A\nS.Name\n#else\n\"SHA256\"\n#endif", &["3 ?", "3 SHA-256"]),
         ("#if A\n#else\nS.Name\n#endif", &["3 ?"]),
         ("#if A\nS.Name\n#endif", &["3 ?"]),
-        ("#if A\n\"SHA256\"\n#elif B\n\"MD5\"\n#else\n\"SHA512\"\n#endif", &["3 ?", "3 SHA-256", "3 SHA-512"]),
+        ("#if A\n\"SHA256\"\n#elif B\n\"MD5\"\n#else\n\"SHA512\"\n#endif", &["3 MD5", "3 SHA-256", "3 SHA-512"]),
         ("#if A\n\"SHA256\"\n#elif B\nS.Name\n#endif", &["3 ?", "3 SHA-256"]),
         // Nothing is open here.
         ("#if A\n\"SHA256\"\n#elif B\n#else\n\"SHA512\"\n#endif", &["3 SHA-256", "3 SHA-512"]),
@@ -911,7 +911,7 @@ fn groups_of_directives_in_a_call_of_csharp_are_read() {
     for (code, want) in [
         // A choice at run time in a part that neither the first nor the last is.
         ("var h = HashAlgorithm.Create(\n#if A\n#if B\n\"SHA256\"\n#else\nname\n#endif\n#else\n\"SHA512\"\n#endif\n);".to_string(), &["3 ?", "3 SHA-256", "3 SHA-512"][..]),
-        ("var h = HashAlgorithm.Create(\n#if A\n\"SHA256\"\n#elif B\n#if C\nS.Name\n#else\n\"MD5\"\n#endif\n#else\n\"SHA512\"\n#endif\n);".to_string(), &["3 ?", "3 SHA-256", "3 SHA-512"]),
+        ("var h = HashAlgorithm.Create(\n#if A\n\"SHA256\"\n#elif B\n#if C\nS.Name\n#else\n\"MD5\"\n#endif\n#else\n\"SHA512\"\n#endif\n);".to_string(), &["3 ?", "3 MD5", "3 SHA-256", "3 SHA-512"]),
         // A part between without code is no choice.
         ("var h = HashAlgorithm.Create(\n#if A\n\"SHA256\"\n#elif B\n// nothing\n#pragma warning disable\n#else\n\"SHA512\"\n#endif\n);".to_string(), &["3 SHA-256", "3 SHA-512"]),
         (format!("var r = new RSACryptoServiceProvider(\n{empty}1024\n);"), &["3 RSA-1024"]),
@@ -929,4 +929,81 @@ fn new_at_the_end_of_a_line_of_a_text_is_no_call() {
     both("A.cs", "class A { void F() {\nvar t = @\"Creates a brand new\nHMACMD5(key) object\";\n} }\n", &[]);
     lines_only("a.js", "const t = `brand new\nNodeRSA({b: 512})`;\n", &[]);
     both("A.cs", "class A { void F() {\nvar t = new\nHMACMD5(key);\n} }\n", &["2 HMAC-MD5"]);
+}
+
+/// A-6 of the AI review of `540d041`: an `#if` alone that is left out in a part of
+/// another without `#else`.
+#[test]
+fn a_part_of_csharp_is_read_with_and_without_what_is_in_it() {
+    let f = |code: &str| format!("class A {{\nvoid F() {{\n{code}\n}} }}\n");
+    let many: String = (0..12).map(|n| format!("#elif B{n}\n\"MD5\"\n")).collect();
+    for (code, want) in [
+        (
+            "#if NET6_0\nvar x = 1;\n#elif NET48\nvar h = HashAlgorithm\n#if TRACE\n.Log(1)\n#endif\n.Create(\"MD5\");\n#endif".to_string(),
+            &["6 MD5"][..],
+        ),
+        (
+            "#if NET6_0\nvar x = 1;\n#elif NET48\nvar h = HashAlgorithm\n#if TRACE\n.Log(1)\n#endif\n.Create(name);\n#endif".to_string(),
+            &["6 ?"],
+        ),
+        (
+            "#if NET6_0\n#elif NET48\nr = new RSACryptoServiceProvider(\n#if BIG\n4096 +\n#endif\n1024);\n#endif".to_string(),
+            &["5 RSA-1024", "5 RSA-5120"],
+        ),
+        ("#if NET48\nvar h = HashAlgorithm\n#if TRACE\n.Log(1)\n#endif\n.Create(\"MD5\");\n#endif".to_string(), &["4 MD5"]),
+        (
+            "var h = HashAlgorithm\n#if TRACE\n.Log(1)\n#endif\n.Create(\n#if NET8\n\"MD5\"\n#elif NET48\n\"SHA256\"\n#endif\n);"
+                .to_string(),
+            &["3 MD5", "3 SHA-256"],
+        ),
+        // What no reading has room for is a choice.
+        (format!("var h = HashAlgorithm.Create(\n#if A\n\"SHA256\"\n{many}#endif\n);"), &["3 ?", "3 MD5", "3 SHA-256"]),
+    ] {
+        both("A.cs", &f(&code), want);
+    }
+}
+
+/// B-24 of the same review: a string that ends in a backslash, and one over two
+/// lines, before the `new` at the end of a line.
+#[test]
+fn new_after_a_string_is_a_call() {
+    both("A.cs", "class A { void F() {\nvar p = @\"c:\\\"; var c = new\n#if X\n// a\n#endif\nHMACMD5(key);\n} }\n", &["2 HMAC-MD5"]);
+    both("A.cs", "class A { void F() {\nvar p = @\"first\nsecond\"; var c = new\n#if X\n#endif\nHMACMD5(key);\n} }\n", &["3 HMAC-MD5"]);
+    lines_only("A.cs", "class A { void F() {\nvar p = @\"c:\\\"; var c = new\nHMACMD5(key);\n} }\n", &["2 HMAC-MD5"]);
+    lines_only("a.js", "x = `first\nsecond` + new\nNodeRSA({b: 512})\n", &["2 RSA-512"]);
+    both("A.cs", "class A { void F() {\nvar t = \"\"\"\n a \"brand\" new\nHMACMD5(key) \"\"\";\n} }\n", &[]);
+}
+
+/// B-29 of the same review: the parts of two `#if` in one statement are read in
+/// each combination.
+#[test]
+fn two_groups_of_directives_in_a_call_of_csharp_are_read_together() {
+    let f = |code: &str| format!("class A {{\nvoid F() {{\n{code}\n}} }}\n");
+    for (code, want) in [
+        (
+            "var h = HashAlgorithm\n#if A\n.Log(1)\n#elif B\n.Log(2)\n#endif\n.Create(\n#if N\n\"SHA256\"\n#elif M\n\"SHA1\"\n#endif\n);",
+            &["3 SHA-1", "3 SHA-256"][..],
+        ),
+        (
+            "var h = HashAlgorithm\n#if A\n.Log(1)\n#else\n#endif\n.Create(\n#if N\n\"SHA256\"\n#else\n\"SHA1\"\n#endif\n);",
+            &["3 SHA-1", "3 SHA-256"],
+        ),
+        (
+            "var h =\n#if N\nHashAlgorithm\n#else\nMyHash\n#endif\n.Create(\n#if A\n\"MD5\"\n#else\n\"SHA1\"\n#endif\n);",
+            &["5 MD5", "5 SHA-1"],
+        ),
+        ("var h =\n#if N\nMyHash\n#else\nHashAlgorithm\n#endif\n.Create(\n#if A\n\"MD5\"\n#else\nname\n#endif\n);", &["7 ?", "7 MD5"]),
+        ("var r =\n#if N\nRSA\n#else\nDSA\n#endif\n.Create(\n#if A\n2048\n#else\n1024\n#endif\n);", &["5 RSA-1024", "5 RSA-2048", "7 DSA"]),
+        // An `#if` without code takes no reading, at any depth.
+        (
+            "var h = HashAlgorithm\n#if A\nx,\n#endif\n.Create(\n#if B\n#if C\n#if D\n#elif E\n// c\n#endif\n#endif\n#endif\n#if F\n\"SHA1\"\n#endif\n);",
+            &["3 SHA-1"],
+        ),
+        (
+            "var r = new\n#if A\nx,\n#elif B\ny,\n#elif C\nz,\n#else\n#if D\n// c\n#endif\n#endif\nRSACryptoServiceProvider(\n#if E\n4096 +\n#elif F\n.Log(1)\n#endif\n1024\n);",
+            &["3 RSA-1024"],
+        ),
+    ] {
+        both("A.cs", &f(code), want);
+    }
 }

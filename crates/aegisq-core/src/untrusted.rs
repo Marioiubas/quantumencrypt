@@ -104,9 +104,15 @@
 //! - a PIN of up to five digits without quotation marks (`--pin 1234`), which
 //!   reads like a size; an option with a path (`--password /x`,
 //!   `--password ~x`); `PWD={MySecret2024}`, which reads like a name;
-//!   an escape in an escape but for `%25`, and one in octal or of HTML;
+//!   an escape in an escape but for `%25`, and one in octal or of HTML, also
+//!   where it stands right before a key ID (`%00AKIA...`, `%E9AKIA...`);
 //! - of SQL, `INSERT INTO users (password) VALUES ('x')`, and one
 //!   plain word without quotation marks after `identified by` in small letters.
+//!
+//! [`safe_identifier`] reads a name as it is written, not what an escape in it
+//! stands for. An escaped line end joins two literals as it does without the
+//! escape, so a harmless one beside random bytes can be masked
+//! (`"\x89PNG\x0D\x0A", "image/png"`).
 //!
 //! Of a command, only the options that the module knows are read: not those of
 //! another program (`wget --http-passwd` is known by its name, `zip -P` is
@@ -649,20 +655,22 @@ fn is_run_byte(b: u8) -> bool {
 /// `password%3Dx`, `\u0022token\u0022\u003a\u0022x\u0022`.
 struct Decoded {
     text: String,
-    /// Where each escape stands in the text, where in the whole one, and how
-    /// long it is there.
-    escapes: Vec<(usize, usize, usize)>,
+    /// Each escape: where it stands in the text, and where in the whole one.
+    escapes: Vec<(Range<usize>, Range<usize>)>,
+    /// Whether one of them is a quotation mark.
+    quotes: bool,
 }
 
 impl Decoded {
-    /// `None` if `s` has no escape.
-    fn of(s: &str) -> Option<Decoded> {
+    /// `None` if `s` has no escape. A quotation mark is escaped in the text, or
+    /// `|` with `sign`.
+    fn of(s: &str, sign: bool) -> Option<Decoded> {
         let b = s.as_bytes();
         if !b.iter().any(|c| matches!(c, b'%' | b'\\')) {
             return None;
         }
         let (mut text, mut escapes) = (String::with_capacity(s.len()), Vec::new());
-        let (mut from, mut at) = (0, 0);
+        let (mut from, mut at, mut quotes) = (0, 0, false);
         while at < b.len() {
             let Some((c, len)) = matches!(b[at], b'%' | b'\\').then(|| character(b, at)).flatten() else {
                 // A backslash before a backslash is no part of an escape after it.
@@ -670,24 +678,38 @@ impl Decoded {
                 continue;
             };
             text.push_str(&s[from..at]);
-            escapes.push((text.len(), at, len));
-            // As in `unescaped`: in a path only its random part is the secret.
-            text.push(if c == '+' { '/' } else { c });
+            let start = text.len();
+            // A quotation mark is not the end of the literal that it is in.
+            let quote = matches!(c, '"' | '\'');
+            quotes |= quote;
+            if quote && !sign && !text.ends_with('\\') {
+                text.push('\\');
+            }
+            text.push(match c {
+                _ if quote && sign => '|',
+                // As in `unescaped`: in a path only its random part is the secret.
+                '+' => '/',
+                c => c,
+            });
+            escapes.push((start..text.len(), at..at + len));
             at += len;
             from = at;
         }
         text.push_str(&s[from..]);
-        (!escapes.is_empty()).then_some(Decoded { text, escapes })
+        (!escapes.is_empty()).then_some(Decoded { text, escapes, quotes })
     }
 
-    /// The range of the whole text that `r` of the text is from.
+    /// The range of the whole text that `r` of the text is from: of an escape,
+    /// all of it.
     fn whole(&self, r: Range<usize>) -> Range<usize> {
-        // The last escape before `at`, and what comes after it.
-        let after = |at: usize| match self.escapes[..self.escapes.partition_point(|e| e.0 < at)].last() {
-            Some((text, whole, len)) => whole + len + (at - text - 1),
-            None => at,
-        };
-        after(r.start)..after(r.end)
+        // The last escape that starts before `at`.
+        let before = |at: usize| self.escapes[..self.escapes.partition_point(|(text, _)| text.start < at)].last();
+        let start = before(r.start).map_or(r.start, |(text, whole)| match r.start.checked_sub(text.end) {
+            Some(after) => whole.end + after,
+            None => whole.start,
+        });
+        let end = before(r.end).map_or(r.end, |(text, whole)| whole.end + r.end.saturating_sub(text.end));
+        start..end.max(start)
     }
 }
 
@@ -708,6 +730,14 @@ fn character(b: &[u8], at: usize) -> Option<(char, usize)> {
     let space = |i: Option<usize>| i.and_then(|i| b.get(i)).is_none_or(u8::is_ascii_whitespace);
     match &b[at..] {
         [b'%', b'2', b'5', ..] if digits(at + 3).is_some() => Some((digits(at + 3)?, 5)),
+        // `%64x` and `%20s` are formats, if no word goes on.
+        [b'%', b'1'..=b'9', b'0'..=b'9', b's' | b'd' | b'x' | b'X' | b'u', rest @ ..]
+            if !matches!(b[at + 1..at + 3], [b'2', b'2' | b'7'] | [b'4', b'0'])
+                && !matches!(rest, [b'%' | b'\\' | b'=', ..])
+                && !rest.iter().find(|c| **c != b'.').is_some_and(|c| is_run_byte(*c)) =>
+        {
+            None
+        }
         // `%3d of %3d` is a format of numbers.
         [b'%', ..] => digits(at + 1).filter(|_| !space(at.checked_sub(1)) || !space(Some(at + 3))).map(|c| (c, 3)),
         [b'\\', b'/', ..] => Some(('/', 2)),
@@ -722,16 +752,23 @@ fn character(b: &[u8], at: usize) -> Option<(char, usize)> {
 /// character boundaries. Linear in the length of `s`.
 fn secret_spans(s: &str, keep_digests: bool) -> Vec<Range<usize>> {
     let written = written_spans(s, keep_digests);
-    let Some(decoded) = Decoded::of(s) else { return written };
-    let read = written_spans(&decoded.text, keep_digests).into_iter().map(|r| {
-        let whole = decoded.whole(r.clone());
-        // Padding after what is a value without it can stay.
-        let padding = decoded.escapes.binary_search_by_key(&(r.end - 1), |e| e.0).ok();
-        let padding = padding.map(|e| decoded.escapes[e].1).filter(|_| decoded.text[..r.end].ends_with('='));
-        let ends = |at: &usize| written.binary_search_by_key(at, |w| w.end).is_ok_and(|w| written[w].start <= whole.start);
-        whole.start..padding.filter(ends).unwrap_or(whole.end)
-    });
-    let read: Vec<_> = read.collect();
+    let mut read = Vec::new();
+    // Once more with a sign for each quotation mark: a password that has one can
+    // look random with it only.
+    for sign in [false, true] {
+        let Some(decoded) = Decoded::of(s, sign) else { break };
+        read.extend(written_spans(&decoded.text, keep_digests).into_iter().map(|r| {
+            let whole = decoded.whole(r.clone());
+            // Padding after what is a value without it can stay.
+            let padding = decoded.escapes.binary_search_by_key(&r.end, |(text, _)| text.end).ok();
+            let padding = padding.map(|e| decoded.escapes[e].1.start).filter(|_| decoded.text[..r.end].ends_with('='));
+            let ends = |at: &usize| written.binary_search_by_key(at, |w| w.end).is_ok_and(|w| written[w].start <= whole.start);
+            whole.start..padding.filter(ends).unwrap_or(whole.end)
+        }));
+        if !decoded.quotes {
+            break;
+        }
+    }
     merged(written.into_iter().chain(read).collect())
 }
 
@@ -1130,11 +1167,17 @@ fn known_tokens(s: &str, runs: &[Range<usize>], identifier: bool, spans: &mut Ve
             })
         };
         let Some(k) = hit.or_else(|| bearer().then_some(0)) else { continue };
-        if hit.is_some() && ["AKIA", "ASIA"].iter().any(|p| text[k..].starts_with(p)) {
-            spans.push(r.start + k..r.start + k + 20);
-            rest = Some(r.start + k + 20..r.end).filter(|rest| !rest.is_empty());
+        // A key ID of AWS ends where it does, unless it is the start of what
+        // `Bearer` says is a token, or of one with parts after a dot.
+        let aws = hit.is_some() && ["AKIA", "ASIA"].iter().any(|p| text[k..].starts_with(p));
+        let of_bearer = aws && bearer();
+        let id = r.start + k + 20;
+        if aws && !of_bearer && id < r.end {
+            spans.push(r.start + k..id);
+            rest = Some(id..r.end);
             continue;
         }
+        let k = if of_bearer { 0 } else { k };
         let mut end = r.end;
         while i < runs.len() && runs[i].start == end + 1 && b[end] == b'.' && runs[i].len() >= 4 {
             end = runs[i].end;

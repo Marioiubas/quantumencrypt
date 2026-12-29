@@ -20,6 +20,8 @@ use std::ops::Range;
 const LINES: usize = 16;
 /// How deep the code in a string of PHP is followed into strings again.
 const DEPTH: usize = 16;
+/// The most readings of a file with `#if`.
+const READINGS: usize = 8;
 
 /// A file with everything but its code blanked: each byte that is left is where
 /// it was.
@@ -35,8 +37,7 @@ pub(super) struct Code {
     /// directives, in order, each with the number of its lines.
     left_out: Vec<(Range<usize>, usize)>,
     /// Where a part starts that no reading takes, and that has code in it, in
-    /// order: one between the first and the last of those that exclude each other,
-    /// or one in a part that is left out where its `#if` would be taken.
+    /// order: there are more of them than [`READINGS`] can take.
     middles: Vec<usize>,
 }
 
@@ -58,10 +59,12 @@ impl Code {
     /// An `#if` without its `#endif` is not taken for a directive: it stands in a
     /// comment.
     ///
-    /// One reading takes the first of the parts that exclude each other, and one
-    /// the last, so that a call around them is read as the compiler does. An `#if`
-    /// without `#else` is taken by the first and left out by the last; if the file
-    /// has some with several parts, one more reading has the last of each.
+    /// Each is what the compiler reads for some choice of the parts that exclude
+    /// each other, so a call around them is read as it does. Up to [`READINGS`]
+    /// of them take each part once with all that it stands in, leave each `#if`
+    /// without `#else` out once where what it stands in is taken, and then take
+    /// the parts of two `#if` after each other in one statement in each
+    /// combination. Of other parts not every combination is read.
     /// Empty for another file.
     pub(super) fn branches(lang: Lang, text: &str) -> Vec<Code> {
         if lang != Lang::CSharp || !text.contains('#') {
@@ -84,9 +87,7 @@ impl Code {
         let mut parts: Vec<(Range<usize>, Option<usize>)> = Vec::new();
         // Each branch: the one around its `#if`, that `#if`, and its number.
         let mut branches: Vec<(Option<usize>, usize, usize)> = Vec::new();
-        // How many branches each `#if` has, and whether one is always taken.
-        let mut sizes: Vec<usize> = Vec::new();
-        let mut closed: Vec<bool> = Vec::new();
+        let mut ifs: Vec<If> = Vec::new();
         let mut now: Option<usize> = None;
         let (mut from, mut end) = (0, 0);
         for line in text.split_inclusive('\n') {
@@ -98,17 +99,20 @@ impl Code {
             from = end;
             now = match (word, now) {
                 ("if", _) => {
-                    sizes.push(1);
-                    closed.push(false);
-                    branches.push((now, sizes.len() - 1, 0));
+                    branches.push((now, ifs.len(), 0));
+                    ifs.push(If { around: now, size: 1, at: start..start, ..If::default() });
                     Some(branches.len() - 1)
                 }
-                ("endif", Some(n)) => branches[n].0,
+                ("endif", Some(n)) => {
+                    let (around, of, _) = branches[n];
+                    ifs[of].at.end = end;
+                    around
+                }
                 (_, Some(n)) => {
                     let (around, of, _) = branches[n];
-                    branches.push((around, of, sizes[of]));
-                    sizes[of] += 1;
-                    closed[of] |= word == "else";
+                    branches.push((around, of, ifs[of].size));
+                    ifs[of].size += 1;
+                    ifs[of].closed |= word == "else";
                     Some(branches.len() - 1)
                 }
                 // Without its `#if`.
@@ -123,26 +127,25 @@ impl Code {
         for (r, _) in parts.iter().filter(|(r, n)| *n != Some(usize::MAX) && !r.is_empty()) {
             texts.extend(lexical::texts(lang, &text[r.clone()]).into_iter().map(|(t, c)| (t.start + r.start..t.end + r.start, c)));
         }
-        // Which branches a reading takes: of each `#if` the first or the last one,
-        // or none of those that need not be taken.
-        let taken = |last: bool, with_open: bool| {
-            // A branch stands before those in it.
-            let mut taken: Vec<bool> = Vec::with_capacity(branches.len());
-            for (around, of, n) in &branches {
-                let this = (with_open || closed[*of]) && *n == if last { sizes[*of] - 1 } else { 0 };
-                taken.push(this && around.is_none_or(|a| taken[a]));
-            }
-            taken
-        };
-        let mut readings = vec![taken(false, true)];
-        if sizes.iter().any(|n| *n > 1) {
-            readings.push(taken(true, true));
-        }
-        if closed.contains(&false) {
-            readings.push(taken(true, false));
-        }
         let Some(code) = Code::without(lang, text, &texts) else { return Vec::new() };
         let has_code = |r: &Range<usize>| code.text[r.clone()].lines().any(|l| !matches!(l.trim_start().bytes().next(), None | Some(b'#')));
+        let mut content = vec![false; branches.len()];
+        // Whether a statement goes on after a part.
+        let mut goes_on = vec![true; branches.len()];
+        for (r, n) in parts.iter().filter(|(r, _)| has_code(r)) {
+            if let Some(n) = n.filter(|n| *n < branches.len()) {
+                content[n] = true;
+                goes_on[n] = !code.text[r.clone()].trim_end().ends_with([';', '{', '}']);
+            }
+        }
+        let own = content.clone();
+        for (n, (around, _, _)) in branches.iter().enumerate().rev() {
+            if let Some(around) = around.filter(|_| content[n]) {
+                content[around] = true;
+            }
+        }
+        pair(&branches, &mut ifs, &content, &goes_on, &code.shape);
+        let readings = choices(&branches, ifs, &own, &content);
         let unread = |n: usize| n < branches.len() && !readings.iter().any(|taken| taken[n]);
         let middles: Vec<usize> = parts.iter().filter(|(r, n)| n.is_some_and(unread) && has_code(r)).map(|(r, _)| r.start).collect();
         let reading = |taken: &Vec<bool>| {
@@ -290,7 +293,9 @@ impl Code {
                 at = line.end + 1;
                 continue;
             }
-            if !(open > 0 || lexical::wraps(lang, &out.text, code)) {
+            // The code before ends in a string: a `new` there is none.
+            let text = || self.string_at(before.start + self.text[before.clone()].trim_end().len().saturating_sub(1)).is_some();
+            if !(open > 0 || lexical::wraps(&out.text, code, text)) {
                 break;
             }
             let size = out.text.len() + code.len() + 1;
@@ -322,6 +327,176 @@ impl Code {
             let space = !out.text.is_empty() && (i > 0 || lexical::runs_together(&out.text, code) && !spliced);
             out.push(code, piece.start - start, n, space);
         }
+    }
+}
+
+/// An `#if` with its `#elif` and `#else`.
+#[derive(Default)]
+struct If {
+    /// The branch it stands in.
+    around: Option<usize>,
+    /// How many branches it has, and whether one is always taken.
+    size: usize,
+    closed: bool,
+    at: Range<usize>,
+    /// The `#if` before it in the same statement, and what of the two is still
+    /// to be read together: a branch, or `None` for one without code.
+    before: Option<usize>,
+    pairs: Vec<(Option<usize>, Option<usize>)>,
+}
+
+/// The most pairs of parts of two `#if` that are looked at.
+const PAIRS: usize = 64;
+
+/// Fills in which `#if` stand after each other in a statement.
+fn pair(branches: &[(Option<usize>, usize, usize)], ifs: &mut [If], content: &[bool], goes_on: &[bool], shape: &[u8]) {
+    // What each can have, and whether a statement goes on after it.
+    let mut has: Vec<(Vec<Option<usize>>, bool)> = ifs.iter().map(|i| (if i.closed { vec![] } else { vec![None] }, false)).collect();
+    for (n, (_, of, _)) in branches.iter().enumerate() {
+        let (has, open) = &mut has[*of];
+        let choice = content[n].then_some(n);
+        if choice.is_some() || !has.contains(&None) {
+            has.push(choice);
+        }
+        *open |= content[n] && goes_on[n];
+    }
+    // The last one in each branch, and outside of all.
+    let mut last: Vec<Option<usize>> = vec![None; branches.len() + 1];
+    for n in 0..ifs.len() {
+        if has[n].0.len() < 2 {
+            continue;
+        }
+        let Some(before) = last[ifs[n].around.map_or(0, |a| a + 1)].replace(n) else { continue };
+        let between = ifs[before].at.end..ifs[n].at.start;
+        if has[before].1 && has[before].0.len() * has[n].0.len() <= PAIRS && !shape[between].contains(&b';') {
+            ifs[n].before = Some(before);
+            ifs[n].pairs = has[before].0.iter().flat_map(|a| has[n].0.iter().map(|b| (*a, *b))).collect();
+        }
+    }
+}
+
+/// Which branches each reading of a file with `#if` takes. A branch is the one
+/// around its `#if`, that `#if` and its number in it, and stands before those in
+/// it; `own` says which have code, `content` also those with some in an `#if` in
+/// them.
+fn choices(branches: &[(Option<usize>, usize, usize)], mut ifs: Vec<If>, own: &[bool], content: &[bool]) -> Vec<Vec<bool>> {
+    let last = |of: usize, number: usize| number == ifs[of].size - 1;
+    let need = |of: usize| ifs[of].closed || ifs[of].size > 1;
+    // The branches that `choose` takes, of those in one that is taken.
+    let taken = |choose: &dyn Fn(usize, usize) -> bool| {
+        let mut taken: Vec<bool> = Vec::with_capacity(branches.len());
+        for (around, of, number) in branches {
+            taken.push(around.is_none_or(|a| taken[a]) && choose(*of, *number));
+        }
+        taken
+    };
+    // The first of each and the last of each; both without the `#if`s that are
+    // alone (`#if TRACE`), and the last without all that need not be taken.
+    let mut readings = vec![taken(&|_, number| number == 0)];
+    for reading in [
+        taken(&last),
+        taken(&|of, number| number == 0 && need(of)),
+        taken(&|of, number| last(of, number) && need(of)),
+        taken(&|of, number| last(of, number) && ifs[of].closed),
+    ] {
+        if !readings.contains(&reading) {
+            readings.push(reading);
+        }
+    }
+    // Which branches are still to be read. One without code is what is left
+    // where nothing is taken: one of them is read where one is always taken.
+    let mut wanted = content.to_vec();
+    let mut nothing: Vec<Option<usize>> = vec![None; ifs.len()];
+    let mut of_if: Vec<Vec<usize>> = vec![Vec::new(); ifs.len()];
+    // Which `#if`s are still to be left out: of those with code.
+    let mut out = vec![false; ifs.len()];
+    for (n, (_, of, _)) in branches.iter().enumerate() {
+        of_if[*of].push(n);
+        out[*of] |= content[n] && !ifs[*of].closed;
+    }
+    for (n, (_, of, _)) in branches.iter().enumerate().filter(|(n, _)| !content[*n]) {
+        if ifs[*of].closed && nothing[*of].is_none() {
+            nothing[*of] = Some(n);
+            wanted[n] = of_if[*of].iter().any(|n| content[*n]);
+        }
+    }
+    let mut after: Vec<Option<usize>> = vec![None; ifs.len()];
+    for (n, i) in ifs.iter().enumerate() {
+        if let Some(before) = i.before {
+            after[before] = Some(n);
+        }
+    }
+    let mut read = 0;
+    loop {
+        for reading in &readings[read..] {
+            let mut any = vec![None; ifs.len()];
+            for (n, (_, of, _)) in branches.iter().enumerate().filter(|(n, _)| reading[*n]) {
+                wanted[n] = false;
+                any[*of] = Some(n);
+            }
+            // Those of which some code is read.
+            let mut some = own.to_vec();
+            for (n, (around, _, _)) in branches.iter().enumerate().rev() {
+                if let Some(around) = around.filter(|_| reading[n] && some[n]) {
+                    some[around] = true;
+                }
+            }
+            let choice = |of: usize| any[of].filter(|n| content[*n]);
+            let whole = |of: usize| choice(of).is_none_or(|n| some[n]);
+            for (of, i) in ifs.iter_mut().enumerate().filter(|(_, i)| i.around.is_none_or(|a| reading[a])) {
+                out[of] &= any[of].is_some();
+                if let Some(before) = i.before.filter(|before| whole(*before) && whole(of)) {
+                    i.pairs.retain(|pair| *pair != (choice(before), choice(of)));
+                }
+            }
+        }
+        read = readings.len();
+        // Whether there is something to be read in each branch, or in it.
+        let mut inside = wanted.clone();
+        let mut more = false;
+        for (_, i) in ifs.iter().enumerate().filter(|(of, i)| out[*of] || !i.pairs.is_empty()) {
+            match i.around {
+                Some(a) => inside[a] = true,
+                None => more = true,
+            }
+        }
+        for (n, (around, _, _)) in branches.iter().enumerate().rev() {
+            if let Some(a) = around.filter(|_| inside[n]) {
+                inside[a] = true;
+            }
+        }
+        if read >= READINGS || !(more || inside.contains(&true)) {
+            return readings;
+        }
+        let mut reading = vec![false; branches.len()];
+        let mut chosen: Vec<Option<usize>> = vec![None; ifs.len()];
+        for (of, i) in ifs.iter().enumerate() {
+            if !i.around.is_none_or(|a| reading[a]) {
+                continue;
+            }
+            let with_before = || i.pairs.iter().find(|(a, _)| i.before.is_some_and(|b| chosen[b] == *a)).map(|(_, b)| *b);
+            let for_after = || after[of].and_then(|n| ifs[n].pairs.first()).map(|(a, _)| *a);
+            // Where nothing is left to be read, the last with code in a part of
+            // another, and else what is left out, or the last: with a part that
+            // is not the first, an `#if` with the condition of the first is not
+            // taken.
+            let choice = match of_if[of].iter().find(|n| inside[**n]) {
+                Some(n) => Some(*n),
+                None if out[of] => None,
+                None => match with_before().or_else(for_after) {
+                    Some(choice) => choice.or(nothing[of]),
+                    None => {
+                        let inner = of_if[of].iter().rev().find(|n| i.around.is_some() && content[**n]);
+                        inner.or(of_if[of].last().filter(|_| i.closed)).copied()
+                    }
+                },
+            };
+            if let Some(n) = choice {
+                reading[n] = true;
+            }
+            chosen[of] = choice.filter(|n| content[*n]);
+        }
+        readings.push(reading);
     }
 }
 
