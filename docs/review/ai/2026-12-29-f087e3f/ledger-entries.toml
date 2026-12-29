@@ -1,0 +1,14 @@
+# Proposed ledger entries from the AI review of 2026-12-29 of commit f087e3f.
+# PROPOSED ONLY: the owner decides. It is an AI review, not a human one, and
+# holds for the exact SHA-256. The 58 unchanged paths have their entries in the
+# ledger or in the ledger-entries.toml of the earlier reviews; they are not repeated.
+
+[[review]]
+path = "crates/aegisq-core/src/untrusted.rs"
+sha256 = "9dccd3d2e7623e690424e5fe9cee7096218faa50b8313eba72fe955e7de254d2"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-29 (branch claude/ai-review-f087e3f)"
+date = 2026-12-29
+scope = "The whole file, read by one reviewer from the first line to the last; the changes since c259816 and ace308a by three; generated and real lines compared with five older candidates. Excludes its tests, the callers in other crates, third-party libraries, long fuzzing, memory, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-29-f087e3f/U1-material.md. Reviewer: R; adversary V; lead L. Open there: B-41, B-42, B-43, B-44 low; B-45 info. Reviewers and author are AI models, possibly of the same family."

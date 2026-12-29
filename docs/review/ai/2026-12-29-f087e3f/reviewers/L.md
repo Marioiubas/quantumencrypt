@@ -41,3 +41,10 @@ By reading: `Unread` is set only for a reading by parts, and wins now over `Fixe
 ## The last commit
 
 `hostile_servers.rs`: the lock is held for writing around each start of `openssl`, and for reading by the one test that uses `limited_server`. No path takes it twice. `spawn` returns after the new program runs, so the copied sockets are closed by then. The assertions are not weaker. Test code only; the implementation is the same.
+
+## Added after the reports of R and V
+
+- **R:** the inputs of its B-1 to B-4 and B-6 were repeated by the lead, with the same outputs.
+- **V, A-1 (A-13):** repeated with files of the lead's own, see [U3](../U3-source-lines.md). The lead's first try of an alias had MD5 as the last part, which is always read, and so did not show it.
+- **V, B-1 (B-41):** repeated. `540d041` hides the same text.
+- A small fix for A-13 and one for B-41 were tried in a copy. That is no review of a fix.

@@ -2,7 +2,7 @@
 
 > **This is an AI review. No human reviewed anything recorded here.** Reviewers and author are AI models, possibly of the same family, so they can share blind spots. A clean result is not proof of security.
 >
-> The report as R wrote it, before the lead weighed it. The scripts that it names are not in the repository.
+> The report as R wrote it, before the lead weighed it. The scripts that it names are not in the repository.  Its B-1 is part of B-42 in the summary, B-2 is B-43, B-3 is B-44, B-4 to B-6 are B-45.
 
 Version: f087e3f14ce0 ("new"), compared with c25981670c28 ("c259") and ace308acb415 ("ace3").
 `untrusted.rs` SHA-256 `9dccd3d2e7623e690424e5fe9cee7096218faa50b8313eba72fe955e7de254d2`, checked before and after.
