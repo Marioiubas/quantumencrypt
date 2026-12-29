@@ -1053,6 +1053,42 @@ fn a_long_chain_of_parts_of_csharp_that_each_end_the_call_is_a_choice() {
     }
 }
 
+/// A-13 of the review of `f087e3f`: the same through a name of `using`, for one
+/// call and for a name with two meanings; a call whose parts are all read
+/// is no choice.
+#[test]
+fn a_long_chain_in_a_call_through_a_using_alias_is_a_choice() {
+    let names = ["SHA256", "SHA384", "SHA512", "SHA256", "SHA384", "SHA512", "SHA256", "MD5", "SHA384", "SHA512", "SHA256"];
+    let class = "using HA = System.Security.Cryptography.HashAlgorithm;";
+    let config = "using HA = System.Security.Cryptography.CryptoConfig;";
+    let two = "using HA = System.Security.Cryptography.MD5;\nusing HA = System.Security.Cryptography.HashAlgorithm;";
+    let space = "using HA = System.Security.Cryptography;";
+    let starts = [
+        (class, "h = HA.Create(", ""),
+        (class, "h = HA", ".Create("),
+        (class, "h = (Own)HA . Create (", ""),
+        (config, "h = HA.CreateFromName(", ""),
+        (two, "h = HA.Create(", ""),
+        (space, "h = HA.HashAlgorithm.Create(", ""),
+    ];
+    for (using, start, before) in starts {
+        for (each, after) in [(");", ""), ("", ");")] {
+            let text = |names: &[&str]| {
+                let part = |(n, name): (usize, &&str)| format!("#{} S{n}\n{before}\"{name}\"{each}\n", if n == 0 { "if" } else { "elif" });
+                let parts: String = names.iter().enumerate().map(part).collect();
+                format!("{using}\nclass A {{ void F(string name) {{\n{start}\n{parts}#endif\n{after}\n}} }}\n")
+            };
+            let line = using.lines().count() + 2;
+            for syntax in [true, false] {
+                let has = scanned("A.cs", &text(&names), syntax).0;
+                assert!(has.contains(&format!("{line} ?")), "{syntax} {has:?} {}", text(&names));
+                let has = scanned("A.cs", &text(&["SHA1", "MD5"]), syntax).0;
+                assert_eq!(has, [format!("{line} MD5"), format!("{line} SHA-1")], "{syntax} {}", text(&["SHA1", "MD5"]));
+            }
+        }
+    }
+}
+
 /// A-8 of the review of `ace308a`: many parts without code are read in linear time.
 #[test]
 fn parts_of_csharp_without_code_are_read_in_linear_time() {

@@ -16,6 +16,12 @@ Decided by the owner on 2026-12-23 (docs/REVIEW_GATES.md). The reviewer must be 
 
 `aegisq scan` starts itself once more, as the hidden command `parser-process`, to run the C parsers for source code. When they crash, use too much memory (over 1 GiB of address space; Linux only) or do not answer within 5 seconds, that one file is scanned with line rules only and the scan is incomplete. Before, such a file could end the whole scan, or use all memory of the machine. The findings are the same. A scan of many source files takes longer: 2.8 s instead of 2.0 s for AegisQ's own code. The process is not a sandbox. Library users choose with the new `ScanOptions::parser`; the default parses in the caller's process as before (docs/THREAT_MODEL.md, T5b).
 
+### Fixes after the AI review of `f087e3f` (2026-12-29)
+
+The review and the author's answer are in [docs/review/ai/2026-12-29-f087e3f](docs/review/ai/2026-12-29-f087e3f/SUMMARY.md). What changes for a user:
+
+- **Source code**: a call of C# with more parts than are read is reported as chosen at run time also where its class is written by a name of `using` (`using HA = System.Security.Cryptography.HashAlgorithm; HA.Create(`). Before, algorithms could be missing there without a word.
+
 ### Fixes after the AI review of `c259816` (2026-12-29)
 
 The review and the author's answer are in [docs/review/ai/2026-12-29-c259816](docs/review/ai/2026-12-29-c259816/SUMMARY.md). What changes for a user:

@@ -3,7 +3,8 @@
 //! file without directives, and what a scan of one of them reports must be
 //! reported for the file, or that the algorithm of the call is chosen at run
 //! time. A generated call has up to three `#if` beside each other, or is one of
-//! up to twelve parts, each with an end of the call of its own.
+//! up to twelve parts, each with an end of the call of its own or with one end
+//! after them. The class is written by its own name or by one of `using`.
 
 use aegisq_discovery::{scan_bytes_with, ScanStats};
 use std::collections::BTreeSet;
@@ -51,15 +52,32 @@ fn argument(r: &mut Random, depth: usize) -> Vec<Item> {
     }
 }
 
-/// A call that goes on in each part of a chain of up to twelve, and ends there.
-/// The last one is after `#else`: with none of them the call would have no end.
+/// The names of `using` that the generated calls have.
+const USING: &str = "using HA = System.Security.Cryptography.HashAlgorithm;
+using CC = System.Security.Cryptography.CryptoConfig;
+using C = System.Security.Cryptography;
+using HM = System.Security.Cryptography.HMACMD5;";
+
+/// A call that goes on in each part of a chain of up to twelve, and ends there
+/// or after them. The last one is after `#else`: with none of them the call
+/// would have no end.
 fn chain(r: &mut Random) -> Vec<Item> {
-    let (start, before) = r.one(&["h = HashAlgorithm.Create(|", "h = HashAlgorithm|.Create("]).split_once('|').unwrap_or_default();
+    let starts = [
+        "h = HashAlgorithm.Create(|",
+        "h = HashAlgorithm|.Create(",
+        "h = HA.Create(|",
+        "h = HA|.Create(",
+        "h = CC.CreateFromName(|",
+        "h = C.HashAlgorithm.Create(|",
+        "h = System.Security.Cryptography.HashAlgorithm.Create(|",
+    ];
+    let (start, before) = r.one(&starts).split_once('|').unwrap_or_default();
     let n = 4 + r.below(9);
+    let (each, after) = if r.below(3) == 0 { ("", ");") } else { (");", "") };
     let parts = (0..n)
-        .map(|_| vec![Item::Line(format!("{before}{});", r.one(&["\"MD5\"", "\"SHA1\"", "\"SHA256\"", "\"SHA384\"", "\"SHA512\""])))])
+        .map(|_| vec![Item::Line(format!("{before}{}{each}", r.one(&["\"MD5\"", "\"SHA1\"", "\"SHA256\"", "\"SHA384\"", "\"SHA512\""])))])
         .collect();
-    vec![Item::Line(start.to_string()), Item::If(parts, true)]
+    vec![Item::Line(start.to_string()), Item::If(parts, true), Item::Line(after.to_string())]
 }
 
 /// A call over several lines, with an `#if` in it or some, and others in those.
@@ -67,11 +85,15 @@ fn call(r: &mut Random, depth: usize) -> Vec<Item> {
     if r.below(8) == 0 {
         return chain(r);
     }
-    let calls: [&[&str]; 4] = [
+    let calls: [&[&str]; 8] = [
         &["h = HashAlgorithm", ".Create(", "?", ");"],
         &["h = HashAlgorithm.Create(", "?", ");"],
         &["h = MD5", ".Create", "();"],
         &["h = new", "HMACMD5(", "key", ");"],
+        &["h = HA", ".Create(", "?", ");"],
+        &["h = HA.Create(", "?", ");"],
+        &["h = CC", ".CreateFromName(", "?", ");"],
+        &["h = new", "HM(", "key", ");"],
     ];
     let lines = calls[r.below(calls.len())];
     let at = r.below(2 * lines.len());
@@ -141,7 +163,8 @@ fn what_a_combination_of_parts_has_is_reported() {
     // Of the names, how many are only told as chosen at run time.
     let mut untold = 0;
     while files < 1_600 {
-        let mut items = vec![Item::Line("class A { void F(string name) {".to_string())];
+        let mut items: Vec<Item> = USING.lines().map(|line| Item::Line(line.to_string())).collect();
+        items.push(Item::Line("class A { void F(string name) {".to_string()));
         items.extend(block(&mut r, 0));
         items.extend(block(&mut r, 0));
         items.push(Item::Line("} }".to_string()));

@@ -557,7 +557,10 @@ pub fn scan(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::
                 for q in imports.qualify_call(&j.text) {
                     let place = |s: usize| q.origin(s).and_then(here).filter(|at| !imports.covers(text, line_start + at, idx));
                     for (s, c) in calls_in(lang, &q.text, false, &mut work, &|s| place(s).is_some()) {
-                        add(place(s).unwrap_or(0), q.origin(c.end), c);
+                        // The argument is no inserted text, so it has no place: at
+                        // most to the end of what was joined.
+                        let end = q.origin(c.end).or(j.text.len().checked_sub(1));
+                        add(place(s).unwrap_or(0), end, c);
                     }
                 }
             }
