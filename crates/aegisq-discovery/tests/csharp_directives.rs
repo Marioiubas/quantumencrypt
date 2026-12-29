@@ -2,7 +2,8 @@
 //! every combination of its parts that the directives allow is written out as a
 //! file without directives, and what a scan of one of them reports must be
 //! reported for the file, or that the algorithm of the call is chosen at run
-//! time. A generated call has up to three `#if` beside each other.
+//! time. A generated call has up to three `#if` beside each other, or is one of
+//! up to twelve parts, each with an end of the call of its own.
 
 use aegisq_discovery::{scan_bytes_with, ScanStats};
 use std::collections::BTreeSet;
@@ -50,8 +51,22 @@ fn argument(r: &mut Random, depth: usize) -> Vec<Item> {
     }
 }
 
+/// A call that goes on in each part of a chain of up to twelve, and ends there.
+/// The last one is after `#else`: with none of them the call would have no end.
+fn chain(r: &mut Random) -> Vec<Item> {
+    let (start, before) = r.one(&["h = HashAlgorithm.Create(|", "h = HashAlgorithm|.Create("]).split_once('|').unwrap_or_default();
+    let n = 4 + r.below(9);
+    let parts = (0..n)
+        .map(|_| vec![Item::Line(format!("{before}{});", r.one(&["\"MD5\"", "\"SHA1\"", "\"SHA256\"", "\"SHA384\"", "\"SHA512\""])))])
+        .collect();
+    vec![Item::Line(start.to_string()), Item::If(parts, true)]
+}
+
 /// A call over several lines, with an `#if` in it or some, and others in those.
 fn call(r: &mut Random, depth: usize) -> Vec<Item> {
+    if r.below(8) == 0 {
+        return chain(r);
+    }
     let calls: [&[&str]; 4] = [
         &["h = HashAlgorithm", ".Create(", "?", ");"],
         &["h = HashAlgorithm.Create(", "?", ");"],

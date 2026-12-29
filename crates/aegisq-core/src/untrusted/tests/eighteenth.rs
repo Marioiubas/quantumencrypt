@@ -1,4 +1,4 @@
-//! What the AI review of `ace308a` (2026-12-29) found. Every value is made up.
+//! What the AI reviews of `ace308a` and `c259816` (2026-12-29) found. Every value is made up.
 
 use super::tenth::stays;
 use super::*;
@@ -22,41 +22,58 @@ fn a_secret_that_begins_like_a_format_is_masked() {
     stays(&["printf(\"key=%20s, %64x).\", md5(x));", "print('key=%20s: %64x' % hashlib.md5(k))", "log(`key=%20s`, md5(x))"]);
 }
 
-/// B-32: an escaped quotation mark of the other kind ends nothing and hides
-/// nothing after the literal that it stands in.
+/// B-40 of the review of `c259816`: nor is it a format before a sign that an
+/// escape stands for.
 #[test]
-fn an_escaped_mark_of_the_other_kind_hides_nothing_after_its_literal() {
-    for (text, want) in [
-        ("password = \"it%27s\"; h = md5(x)", "password = \"[REDACTED]\"; h = md5(x)"),
-        ("password = \"tiger-lily%27\"; h = md5(x)", "password = \"[REDACTED]\"; h = md5(x)"),
-        ("f('{\"token\": \"hunter2%27\", \"alg\": \"RS256\"}', x)", "f('{\"token\": \"[REDACTED]\", \"alg\": \"RS256\"}', x)"),
-        ("apiKey = \"x1y%27\"; h = md5(x); g(\"it%27s\")", "apiKey = \"[REDACTED]\"; h = md5(x); g(\"it%27s\")"),
-        ("password = 'a\\\"b'; h = md5(x)", "password = '[REDACTED]'; h = md5(x)"),
-        ("{\"password\":\"O\\u0027Brien9x\",\"alg\":\"RS256\"}", "{\"password\":\"[REDACTED]\",\"alg\":\"RS256\"}"),
-        (
-            "String apiKey = \"tiger\\u0027lily\"; MessageDigest.getInstance(\"MD5\")",
-            "String apiKey = \"[REDACTED]\"; MessageDigest.getInstance(\"MD5\")",
-        ),
-        (
-            "c = AES.new(b\"\\x1b\\x27\\x93\\x6c\\xda\\x31\\x18\\x51\\xa6\\xf7\\x96\\xff\\xd5\\x19\\x8c\\x02\", AES.MODE_ECB)",
-            "c = AES.new(b\"[REDACTED]\", AES.MODE_ECB)",
-        ),
-        (
-            "c = AES.new(b'\\x1b\\x22\\x93\\x6c\\xda\\x31\\x18\\x51\\xa6\\xf7\\x96\\xff\\xd5\\x19\\x8c\\x02', AES.MODE_ECB)",
-            "c = AES.new(b'[REDACTED]', AES.MODE_ECB)",
-        ),
-    ] {
-        assert_eq!(redact(text), want, "{text}");
-    }
-    // The apostrophe of a word starts no literal that could end in the value, and
-    // a value with an end of its own ends there.
+fn a_sign_that_is_escaped_after_the_letter_is_of_the_secret() {
     for text in [
+        "--password%20s.%21lver-moon",
+        "--password%20s:%40lver-moon",
+        "--password%20s.\\u0021lver-moon",
+        "--password%20s.\\x21lver-moon",
+        "ENV%20DB_PASSWORD%20s,%24lver-moon",
+    ] {
+        let shown = redact(text);
+        assert!(shown.contains("[REDACTED]") && !shown.contains("moon") && !shown.contains("ver"), "{text} -> {shown}");
+    }
+    stays(&[
+        "printf(\"key=%20s:%20s:%64x\\n\", a, b, md5(x));",
+        "printf(\"key=%20s.%s\\n\", a, md5(x));",
+        "printf('key=%20s,\\t%64x', a, md5(x));",
+    ]);
+}
+
+/// A-11 of the review of `c259816`: a value that an escaped quotation mark opens
+/// can go on in the next literal.
+#[test]
+fn a_secret_in_the_literal_after_an_escaped_mark_of_the_other_kind_is_masked() {
+    for text in [
+        "$q = \"UPDATE u SET password = \\'\" . md5(\"tiger-lily\") . \"\\'\";",
+        "sb.append(\"ALTER USER bob IDENTIFIED BY \\'\").append(\"tiger lily\").append(\"\\'\");",
+        "cout << \"password=\\'\" << \"tiger-lily\" << \"\\'\";",
+        "echo \"password=\\'\", \"tiger lily\", \"\\'\";",
+        "s = \"password=\\'\"; s += \"tiger lily\"; s += \"\\'\";",
+        "strcpy(s, \"password=\\'\"); strcat(s, \"tiger lily\"); strcat(s, \"\\'\");",
+        "x = \"password=\\'\" + (a ? \"tiger lily\" : \"moon\") + \"\\'\"",
+        "s = \"password=\\'\" + getenv(\"DB\", \"tiger lily\") + \"\\'\"",
+        "[\"mysql -u root --password=\\'\", \"tiger lily\", \"\\'\"].join(\"\")",
+        "const q = \"password=\\u0027\".concat(\"tiger-lily\").concat(\"\\u0027\");",
+        "q = 'password=\\\"' << 'tiger-lily' << '\\\"'",
+        // B-38: marks that do not pair up.
+        "curl -d '{\\\"password\\\": \\\"it'\\''s tiger lily",
+        "'POST /login' body '{\\\"password\\\": \\\"it's tiger lily...",
+        "5\" 'IDENTIFIED BY \\'tiger\"lilymoon\\''",
+        "$q = \"password = \\'tiger {$a[\"k\"]} lily\\'\";",
+        // B-32: what comes after the literal is hidden with it.
+        "password = \"tiger%27lily\"; h = md5(x)",
+        "password = 'tiger\\\"lily'; h = md5(x)",
+        "{\"password\":\"tiger\\u0027lily\",\"alg\":\"RS256\"}",
+        // The apostrophe of a word.
         "don't send {\\\"password\\\": \\\"tiger it's lily\\\"}",
         "the users' config = \"{\\\"password\\\": \\\"it's tiger lily\\\"}\"",
         "the users' config = \"{\\\"password\\\": \\\"it's tiger lily",
-        "f<'x>(k: 'x) \"{\\\"password\\\": \\\"tiger's lily\\\"}\" 'x",
     ] {
         let shown = redact(text);
-        assert!(!shown.contains("tiger") && !shown.contains("lily"), "{text} -> {shown}");
+        assert!(shown.contains("[REDACTED]") && !shown.contains("tiger") && !shown.contains("lily"), "{text} -> {shown}");
     }
 }

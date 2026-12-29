@@ -1037,7 +1037,23 @@ fn a_call_of_csharp_with_more_combinations_than_are_read_is_a_choice() {
     }
 }
 
-/// A-8 of the same review: many parts without code are read in linear time.
+/// A-12 of the review of `c259816`: also where all readings say so, and another
+/// one of the whole file has a fixed name.
+#[test]
+fn a_long_chain_of_parts_of_csharp_that_each_end_the_call_is_a_choice() {
+    let names = ["SHA256", "SHA384", "SHA512", "SHA256", "SHA384", "SHA512", "SHA256", "SHA1", "MD5", "SHA384", "SHA512"];
+    for (start, before) in [("h = HashAlgorithm.Create(", ""), ("h = HashAlgorithm", ".Create(")] {
+        let part = |(n, name): (usize, &&str)| format!("#{} S{n}\n{before}\"{name}\");\n", if n == 0 { "if" } else { "elif" });
+        let parts: String = names.iter().enumerate().map(part).collect();
+        let text = format!("class A {{ void F(string name) {{\n{start}\n{parts}#endif\n}} }}\n");
+        for syntax in [true, false] {
+            let has = scanned("A.cs", &text, syntax).0;
+            assert!(has.contains(&"2 ?".to_string()), "{syntax} {has:?} {text}");
+        }
+    }
+}
+
+/// A-8 of the review of `ace308a`: many parts without code are read in linear time.
 #[test]
 fn parts_of_csharp_without_code_are_read_in_linear_time() {
     let (some, none) = ("#elif\nx\n".repeat(100_000), "#elif\n".repeat(100_000));

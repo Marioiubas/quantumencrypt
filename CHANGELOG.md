@@ -16,12 +16,19 @@ Decided by the owner on 2026-12-23 (docs/REVIEW_GATES.md). The reviewer must be 
 
 `aegisq scan` starts itself once more, as the hidden command `parser-process`, to run the C parsers for source code. When they crash, use too much memory (over 1 GiB of address space; Linux only) or do not answer within 5 seconds, that one file is scanned with line rules only and the scan is incomplete. Before, such a file could end the whole scan, or use all memory of the machine. The findings are the same. A scan of many source files takes longer: 2.8 s instead of 2.0 s for AegisQ's own code. The process is not a sandbox. Library users choose with the new `ScanOptions::parser`; the default parses in the caller's process as before (docs/THREAT_MODEL.md, T5b).
 
+### Fixes after the AI review of `c259816` (2026-12-29)
+
+The review and the author's answer are in [docs/review/ai/2026-12-29-c259816](docs/review/ai/2026-12-29-c259816/SUMMARY.md). What changes for a user:
+
+- **Masking (security)**: the change of `c259816` for an escaped quotation mark of the other kind is taken back. It showed a secret that stands in the next literal (`"password = \'" . md5("tiger-lily") . "\'"`). So a value like `"it%27s"` hides the rest of its line again, algorithms too.
+- **Masking**: a secret after `%20` that begins with `s`, `d`, `x`, `X` or `u`, a sign and an escaped symbol (`--password%20s.%21lver`) is masked.
+- **Source code**: with `--no-syntax`, or where syntax analysis gives up, a call of C# with more parts than are read is reported as chosen at run time also where each part ends the call.
+
 ### Fixes after the AI review of `ace308a` (2026-12-29)
 
 The review and the author's answer are in [docs/review/ai/2026-12-29-ace308a](docs/review/ai/2026-12-29-ace308a/SUMMARY.md). What changes for a user:
 
 - **Masking (security)**: a secret after `%20` that begins with `s`, `d`, `x`, `X` or `u` and a symbol (`--password%20s!lver`) is masked again. It was taken for a format.
-- **Masking**: an escaped quotation mark of the other kind (`b"\x18\x27…"`, `"it%27s"`) no longer hides the rest of the line after its literal.
 - **Source code**: a call of C# that selects its algorithm is reported as chosen at run time wherever not every combination of the `#if` parts in it was read. Before, algorithms could be missing there without a word. Such calls can have one more entry of this kind, also if all their algorithms are reported by name.
 - **Source code**: a file of C# with a very long row of empty `#elif` parts is read in time that grows with its size, no longer with the square of it.
 

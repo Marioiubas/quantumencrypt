@@ -112,7 +112,14 @@
 //! [`safe_identifier`] reads a name as it is written, not what an escape in it
 //! stands for. An escaped line end joins two literals as it does without the
 //! escape, so a harmless one beside random bytes can be masked
-//! (`"\x89PNG\x0D\x0A", "image/png"`).
+//! (`"\x89PNG\x0D\x0A", "image/png"`). An escaped quotation mark in a value
+//! opens or ends a text like one that is not escaped. If it is of the other kind
+//! than those of its literal, all up to the next one like it is masked, or the
+//! rest of the line (`password = "it%27s"; h = md5(x)`): it can as well open a
+//! value that goes on in the next literal (`"password=\'" << "x" << "\'"`).
+//! With one of the same kind such a value is shown, unless `+`, `.` or `&` joins
+//! the two (`"password=\"" << "x"`). After a format beside a secret name the
+//! arguments are masked if a sign like `$` follows it (`"password: %20s$", md5(x)`).
 //!
 //! Of a command, only the options that the module knows are read: not those of
 //! another program (`wget --http-passwd` is known by its name, `zip -P` is
@@ -757,6 +764,13 @@ fn ends_format(rest: &[u8]) -> bool {
         [] => true,
         // `--password%20s"lver"` goes on.
         [b'"' | b'\'' | b'`', next, ..] => next.is_ascii_whitespace() || b".,;:)]}|%+\"'`\\".contains(next),
+        // Another format, white space or a quotation mark after a sign, and not a
+        // sign of a value: `--password%20s.%21lver`.
+        [b'%', x, y, after @ ..] if x.is_ascii_hexdigit() && y.is_ascii_hexdigit() => {
+            let format = matches!(after, [b's' | b'd' | b'x' | b'X' | b'u', end @ ..] if !end.first().is_some_and(|c| is_run_byte(*c)));
+            n > 0 && (format || matches!([*x, y.to_ascii_lowercase()], [b'2', b'0' | b'2' | b'7'] | [b'0', b'9' | b'a' | b'd']))
+        }
+        [b'\\', c, ..] => n > 0 && b"nrt\"'`".contains(c),
         [b'%' | b'\\', ..] => n > 0,
         [c, ..] => c.is_ascii_whitespace() || matches!(c, b'"' | b'\'' | b'`'),
     }
@@ -829,26 +843,12 @@ fn written_spans(s: &str, keep_digests: bool) -> Vec<Range<usize>> {
         code_literals(&inner, &mut inside);
         let b = s.as_bytes();
         let ends = plain_quotes(b);
-        let literals = plain_literals(b, &ends);
         spans.extend(inside.into_iter().map(|r| {
             // A literal in a literal ends with it: `"a\"b"; md5(x)`.
             let quote = r.start.checked_sub(1).and_then(|q| ends.iter().position(|(c, _)| *c == inner.as_bytes()[q]));
             let end = quote.map_or(r.end, |q| {
                 let at = &ends[q].1;
                 at.get(at.partition_point(|e| *e < r.start)).map_or(r.end, |e| r.end.min(*e))
-            });
-            // And with one of the other kind that it stands in: `"a\'b"; md5(x)`.
-            // Between two `'`, which can be apostrophes, only if it has no end of
-            // its own.
-            let open = quote.is_some() && inner.as_bytes().get(r.end) != inner.as_bytes().get(r.start - 1);
-            let around = literals[..literals.partition_point(|l| l.start < r.start)].last().filter(|l| r.start <= l.end);
-            let around = around.filter(|l| quote.is_some() && (open || b[l.end] == b'"'));
-            let end = around.map_or(end, |l| {
-                // Of `'{"a": "b\'", "c": 1}'` the inner one.
-                let double = &ends[0].1;
-                let next = double.partition_point(|q| *q < r.start);
-                let inner = b[l.end] == b'\'' && (next - double.partition_point(|q| *q < l.start)) % 2 == 1;
-                end.min(double.get(next).copied().filter(|_| inner).unwrap_or(l.end)).min(l.end)
             });
             // The backslash of the closing quote is no part of the value.
             r.start..end - b[r.start..end].iter().rev().take_while(|c| **c == b'\\').count()
@@ -5885,37 +5885,6 @@ fn plain_quotes(b: &[u8]) -> [(u8, Vec<usize>); 2] {
         slashes = 0;
     }
     out
-}
-
-/// The text of each literal between two `quotes` of one kind, in order. The
-/// apostrophe of a word (`don't`, `users'`) starts none, but `b'x'` does.
-fn plain_literals(b: &[u8], quotes: &[(u8, Vec<usize>); 2]) -> Vec<Range<usize>> {
-    let mut out = Vec::new();
-    let mut next = [0, 0];
-    loop {
-        let first = |k: usize| quotes[k].1.get(next[k]).copied();
-        let k = match (first(0), first(1)) {
-            (Some(a), Some(b)) => usize::from(b < a),
-            (Some(_), None) => 0,
-            (None, Some(_)) => 1,
-            (None, None) => return out,
-        };
-        let start = quotes[k].1[next[k]];
-        next[k] += 1;
-        if k == 1 {
-            let word = b[..start].iter().rev().take(3).take_while(|c| c.is_ascii_alphanumeric()).count();
-            let prefix = word < 3 && b[start - word..start].iter().all(|c| b"brufBRUFL".contains(c));
-            if word > 0 && !(prefix && b.get(start + 1).is_some_and(|c| !c.is_ascii_whitespace())) {
-                continue;
-            }
-        }
-        // Without an end it is none.
-        let Some(end) = quotes[k].1.get(next[k]).copied() else { continue };
-        out.push(start + 1..end);
-        for (k, (_, at)) in quotes.iter().enumerate() {
-            next[k] += at[next[k]..].partition_point(|q| *q <= end);
-        }
-    }
 }
 
 /// Rules 3 and 4 in code, see [`Reader`]. A second and a third reading pass

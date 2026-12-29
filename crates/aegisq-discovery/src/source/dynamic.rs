@@ -308,9 +308,11 @@ struct Call {
 
 impl Call {
     /// With what another reading of the same call says: one that knows more of
-    /// its argument (a constant that was followed) decides.
+    /// its argument (a constant that was followed) decides, but not where another
+    /// says that a part of the argument is not read.
     fn merge(&mut self, other: Call) {
         match (&self.choice, &other.choice) {
+            (Choice::Fixed, Choice::Unread) => *self = other,
             (_, Choice::Later) | (Choice::Unread | Choice::Fixed, _) | (Choice::Value(Some(_)), Choice::Value(_)) => {}
             _ => *self = other,
         }
