@@ -58,3 +58,14 @@
   New says SHA-256 and SHA-512 and no selection; so does old. Older reports `.NET Create by name` as a selection here, so this was lost in `876d2dd` and is not restored. That the piece is missed is written down. That the call is then not said to be open is not. Suggested: take `middles` from the parts that no reading took.
 
 The author's texts were read after this.
+
+## What the lead missed
+
+Added after the report of R:
+
+- The texts of the lead had random values and no value with a known prefix, so the lead did not see **A-4**. The lead has repeated it: four of five inputs with `%2b`, `%2f` or `%3d` before the token pass in old and fail in new with every first byte, the fifth fails in both.
+- "Nothing lost that old finds" holds for the generated files above, in which two different calls never stood on one line with one of them more exact. It is not so in general: **B-11**.
+- "The gains are true calls" for `new` at the end of a line leaves out that a call can then be there twice: **B-12**.
+- While repeating A-4 the lead found **B-14**: the name of a secret before an escaped `=` or `:` is not seen.
+
+In the summary, V-1 is B-17, V-2 is B-15, V-3 is B-16 and V-4 is B-10.

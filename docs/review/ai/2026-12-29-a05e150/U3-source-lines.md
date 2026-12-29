@@ -1,0 +1,56 @@
+# U3: C# with `#if` (no gate), review of `a05e150`
+
+> **This is an AI review. No human reviewed anything recorded here.** Reviewers and author are AI models, possibly of the same family, so they can share blind spots. A clean result is not proof of security.
+
+No path here has a gate, so there is no verdict and no ledger entry. "Old" is `876d2dd`, "older" is `c2c2a5e`.
+
+| Path (`crates/aegisq-discovery/src/`) | SHA-256 |
+|---|---|
+| `source.rs` | `b1d28933dcd2038f6808de2b83bcaf44217b9a5f91a21e0f690713a41584515e` |
+| `source/code.rs` | `4615ac4a50038cf24e030c298600b08b83762ef82ab376a357da242db93601d0` |
+| `source/dynamic.rs` | `9042ebd4c88980ff2a545770d723a0ae08294284e2439520e658a74b9d040ef0` |
+| `source/helpers.rs` | `9edef1385c9d760de678819b6c4970a9238f52f7c1dfbb8c7c014a4b929c0059` |
+| `source/lexical.rs` | `0e83066ad8efd350592e1959310bbfcc35f0d1cee3dd317806315a7fbd008e5a` |
+
+Read, run and not checked: [R](reviewers/R.md), [V](reviewers/V.md).
+
+## The claims
+
+| Claim | Result |
+|---|---|
+| What each reading has is reported | **holds**, in about 28,000 generated files against each reading written out, but for calls with more than about 16 directives in them (B-16) |
+| Readings that differ in the algorithm are a choice at run time | **holds** for the inputs of A-2 and other spellings; **not** for a part that no reading takes because of a second `#if` in it (B-10) |
+| A part without `#else` is read as taken and as left out | **holds** |
+| No call is reported twice | **holds** for `#if`; **not** for `new` at the end of a line (B-12) |
+| Nothing that was found before is lost | **not quite**: B-11 |
+| Time and memory in proportion | **holds** to 1.9 MB; new takes at most about twice as long |
+
+A-2 and A-3 are fixed for all their inputs, and for `# if`, `CryptoConfig`, `NetworkCredential`, other hashes and long parts.
+
+## List B
+
+- **B-10, low to medium.** `code.rs:123-125`. A part that no reading takes is noticed only if it is itself a middle part. Neither of these gives a choice, and the scan says complete; `MD5` and the name are not mentioned:
+
+  ```csharp
+  var h = HashAlgorithm.Create(        var h = HashAlgorithm.Create(
+  #if A                                #if A
+  #if B                                "SHA256"
+  "SHA256"                             #elif B
+  #else                                #if C
+  name                                 S.Name
+  #endif                               #else
+  #else                                "MD5"
+  "SHA512"                             #endif
+  #endif                               #else
+  );                                   "SHA512"
+                                       #endif
+                                       );
+  ```
+
+  Old is the same. Older gives a choice for the left one, so this is what is left of A-2. That such a piece is missed is written down; that nothing says so is not. **Fix:** take `middles` from all parts with text that no reading took.
+- **B-11, low, new.** `source.rs:1649-1656`. The step that removes `RSA` beside `RSA-2048` (B-1) looks at the line, not at the call. With an `#if` anywhere in the file, `a = new AesManaged(); b = "TLS_RSA_WITH_AES_128_CBC_SHA";` loses `AES`; without the `#if` it is there. The more exact finding of the family stays, so no family goes. **Fix:** remove only what another reading added, for the same call.
+- **B-12, low, new.** `lexical.rs:1468`. `val c = new⏎  RSAKeyGenParameterSpec(1024, x)` gives `RSA` on line 1 and `RSA-1024` on line 2 (Scala; Java with `--no-syntax`).
+- **B-13, low, new.** `code.rs:125`. A middle part with only a comment gives a choice that is none. It errs on the safe side.
+- **B-16, low, older.** `code.rs:260`. A call with more than about 16 directives in it is not read to its end: `RSA` without its size. The written limit speaks of lines of comments.
+
+All are rare. Since A-4 starts the hours again anyway, the lead would fix B-10 and B-11 in the same change.
