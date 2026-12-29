@@ -980,9 +980,14 @@ fn new_after_a_string_is_a_call() {
 fn two_groups_of_directives_in_a_call_of_csharp_are_read_together() {
     let f = |code: &str| format!("class A {{\nvoid F() {{\n{code}\n}} }}\n");
     for (code, want) in [
+        // Nine combinations, and one more than are read.
         (
             "var h = HashAlgorithm\n#if A\n.Log(1)\n#elif B\n.Log(2)\n#endif\n.Create(\n#if N\n\"SHA256\"\n#elif M\n\"SHA1\"\n#endif\n);",
-            &["3 SHA-1", "3 SHA-256"][..],
+            &["3 ?", "3 SHA-1", "3 SHA-256"][..],
+        ),
+        (
+            "var h = HashAlgorithm\n#if A\n.Log(1)\n#elif B\n.Log(2)\n#endif\n.Create(\n#if N\n\"SHA256\"\n#else\n\"SHA1\"\n#endif\n);",
+            &["3 SHA-1", "3 SHA-256"],
         ),
         (
             "var h = HashAlgorithm\n#if A\n.Log(1)\n#else\n#endif\n.Create(\n#if N\n\"SHA256\"\n#else\n\"SHA1\"\n#endif\n);",
@@ -1006,4 +1011,43 @@ fn two_groups_of_directives_in_a_call_of_csharp_are_read_together() {
     ] {
         both("A.cs", &f(code), want);
     }
+}
+
+/// A-10 of the review of `ace308a`: where the readings do not have each
+/// combination of the parts of a call, its algorithm counts as chosen at run
+/// time, and where they do it does not.
+#[test]
+fn a_call_of_csharp_with_more_combinations_than_are_read_is_a_choice() {
+    let f = |code: &str| format!("class A {{\nvoid F() {{\n{code}\n}} }}\n");
+    let three = "\n.Create(\n#if S0\n\"SHA1\"\n#elif S1\n\"MD5\"\n#else\n\"SHA256\"\n#endif\n);";
+    for last in ["#else", "#elif S2"] {
+        let text = f(&format!("var h =\n#if S0\nFoo0\n#elif S1\nFoo1\n{last}\nHashAlgorithm\n#endif{three}"));
+        for syntax in [true, false] {
+            let has = scanned("A.cs", &text, syntax).0;
+            assert!(has.contains(&"9 ?".to_string()), "{syntax} {has:?} {text}");
+        }
+    }
+    // Parts of the `#if` around the call, and what is in them, are no part of it.
+    let around = "#if X\nh = HashAlgorithm.Create(\n#if A\n\"MD5\"\n#else\n\"SHA1\"\n#endif\n);\n#elif Y\n#if B\nx(1);\n#elif C\nx(2);\n#elif D\nx(3);\n#endif\n#else\nx(4);\n#endif";
+    both("A.cs", &f(around), &["4 MD5", "4 SHA-1"]);
+    let around = "#if X\nh = HashAlgorithm\n#elif Y\n#if B\nh = MyHash\n#elif C\nh = OwnHash\n#endif\n#else\nh = Hash\n#endif\n.Create(\n#if A\n\"MD5\"\n#else\n\"SHA1\"\n#endif\n);";
+    for syntax in [true, false] {
+        let has = scanned("A.cs", &f(around), syntax).0;
+        assert!(has.contains(&"4 ?".to_string()) || has == ["4 MD5", "4 SHA-1"], "{syntax} {has:?}");
+    }
+}
+
+/// A-8 of the same review: many parts without code are read in linear time.
+#[test]
+fn parts_of_csharp_without_code_are_read_in_linear_time() {
+    let (some, none) = ("#elif\nx\n".repeat(100_000), "#elif\n".repeat(100_000));
+    let time = |parts: [&str; 2]| {
+        let text = format!("class A {{\n#if A\nx\n{}#else\n#endif\n}}\n", parts.concat());
+        let start = std::time::Instant::now();
+        assert!(scanned("A.cs", &text, false).0.is_empty());
+        start.elapsed()
+    };
+    // The same parts in the other order: there the first one is without code.
+    let (first, last) = (time([&none, &some]), time([&some, &none]));
+    assert!(last < first * 4 + std::time::Duration::from_secs(1), "{last:?} against {first:?}");
 }

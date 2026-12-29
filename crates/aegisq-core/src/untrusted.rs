@@ -119,7 +119,9 @@
 //! not). `curl -u` shows two numbers (`1000:1000`, which `docker` takes for a
 //! user), and a value that starts with `$` is a variable. A value without
 //! quotation marks ends at `;`, `)` or an escaped quotation mark: of `-p
-//! tiger\'lily` the end is shown. Not read are a comment on the same line
+//! tiger\'lily`, and of `-p%20tiger%27lily` or `\u0027` in its place, the end
+//! is shown. What follows a key ID of AWS after a dot is taken for a part of the
+//! credential, also `.json`. Not read are a comment on the same line
 //! between `-k` and its value, literals in more than four others, a command
 //! whose quotation marks do not pair up, `-p` after `mysql` by a path that does
 //! not end in `bin` (`../mysql`, `.\mysql.exe`), and a call with `"` in a
@@ -730,11 +732,10 @@ fn character(b: &[u8], at: usize) -> Option<(char, usize)> {
     let space = |i: Option<usize>| i.and_then(|i| b.get(i)).is_none_or(u8::is_ascii_whitespace);
     match &b[at..] {
         [b'%', b'2', b'5', ..] if digits(at + 3).is_some() => Some((digits(at + 3)?, 5)),
-        // `%64x` and `%20s` are formats, if no word goes on.
+        // `%64x` and `%20s` are formats, if nothing goes on that can be a value:
+        // `--password%20s!lver`.
         [b'%', b'1'..=b'9', b'0'..=b'9', b's' | b'd' | b'x' | b'X' | b'u', rest @ ..]
-            if !matches!(b[at + 1..at + 3], [b'2', b'2' | b'7'] | [b'4', b'0'])
-                && !matches!(rest, [b'%' | b'\\' | b'=', ..])
-                && !rest.iter().find(|c| **c != b'.').is_some_and(|c| is_run_byte(*c)) =>
+            if !matches!(b[at + 1..at + 3], [b'2', b'2' | b'7'] | [b'4', b'0']) && ends_format(rest) =>
         {
             None
         }
@@ -744,6 +745,20 @@ fn character(b: &[u8], at: usize) -> Option<(char, usize)> {
         [b'\\', b'x', ..] => digits(at + 2).map(|c| (c, 4)),
         [b'\\', b'u' | b'U', b'0', b'0', ..] => digits(at + 4).map(|c| (c, 6)),
         _ => None,
+    }
+}
+
+/// Whether `rest` can come after a format: white space, a quotation mark that
+/// ends a literal or the end, also after signs that end a part of a text
+/// (`%20s, `, `%64x).`).
+fn ends_format(rest: &[u8]) -> bool {
+    let n = rest.iter().take_while(|c| b".,;:)]}|".contains(c)).count();
+    match &rest[n..] {
+        [] => true,
+        // `--password%20s"lver"` goes on.
+        [b'"' | b'\'' | b'`', next, ..] => next.is_ascii_whitespace() || b".,;:)]}|%+\"'`\\".contains(next),
+        [b'%' | b'\\', ..] => n > 0,
+        [c, ..] => c.is_ascii_whitespace() || matches!(c, b'"' | b'\'' | b'`'),
     }
 }
 
@@ -814,12 +829,26 @@ fn written_spans(s: &str, keep_digests: bool) -> Vec<Range<usize>> {
         code_literals(&inner, &mut inside);
         let b = s.as_bytes();
         let ends = plain_quotes(b);
+        let literals = plain_literals(b, &ends);
         spans.extend(inside.into_iter().map(|r| {
             // A literal in a literal ends with it: `"a\"b"; md5(x)`.
             let quote = r.start.checked_sub(1).and_then(|q| ends.iter().position(|(c, _)| *c == inner.as_bytes()[q]));
             let end = quote.map_or(r.end, |q| {
                 let at = &ends[q].1;
                 at.get(at.partition_point(|e| *e < r.start)).map_or(r.end, |e| r.end.min(*e))
+            });
+            // And with one of the other kind that it stands in: `"a\'b"; md5(x)`.
+            // Between two `'`, which can be apostrophes, only if it has no end of
+            // its own.
+            let open = quote.is_some() && inner.as_bytes().get(r.end) != inner.as_bytes().get(r.start - 1);
+            let around = literals[..literals.partition_point(|l| l.start < r.start)].last().filter(|l| r.start <= l.end);
+            let around = around.filter(|l| quote.is_some() && (open || b[l.end] == b'"'));
+            let end = around.map_or(end, |l| {
+                // Of `'{"a": "b\'", "c": 1}'` the inner one.
+                let double = &ends[0].1;
+                let next = double.partition_point(|q| *q < r.start);
+                let inner = b[l.end] == b'\'' && (next - double.partition_point(|q| *q < l.start)) % 2 == 1;
+                end.min(double.get(next).copied().filter(|_| inner).unwrap_or(l.end)).min(l.end)
             });
             // The backslash of the closing quote is no part of the value.
             r.start..end - b[r.start..end].iter().rev().take_while(|c| **c == b'\\').count()
@@ -5856,6 +5885,37 @@ fn plain_quotes(b: &[u8]) -> [(u8, Vec<usize>); 2] {
         slashes = 0;
     }
     out
+}
+
+/// The text of each literal between two `quotes` of one kind, in order. The
+/// apostrophe of a word (`don't`, `users'`) starts none, but `b'x'` does.
+fn plain_literals(b: &[u8], quotes: &[(u8, Vec<usize>); 2]) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut next = [0, 0];
+    loop {
+        let first = |k: usize| quotes[k].1.get(next[k]).copied();
+        let k = match (first(0), first(1)) {
+            (Some(a), Some(b)) => usize::from(b < a),
+            (Some(_), None) => 0,
+            (None, Some(_)) => 1,
+            (None, None) => return out,
+        };
+        let start = quotes[k].1[next[k]];
+        next[k] += 1;
+        if k == 1 {
+            let word = b[..start].iter().rev().take(3).take_while(|c| c.is_ascii_alphanumeric()).count();
+            let prefix = word < 3 && b[start - word..start].iter().all(|c| b"brufBRUFL".contains(c));
+            if word > 0 && !(prefix && b.get(start + 1).is_some_and(|c| !c.is_ascii_whitespace())) {
+                continue;
+            }
+        }
+        // Without an end it is none.
+        let Some(end) = quotes[k].1.get(next[k]).copied() else { continue };
+        out.push(start + 1..end);
+        for (k, (_, at)) in quotes.iter().enumerate() {
+            next[k] += at[next[k]..].partition_point(|q| *q <= end);
+        }
+    }
 }
 
 /// Rules 3 and 4 in code, see [`Reader`]. A second and a third reading pass

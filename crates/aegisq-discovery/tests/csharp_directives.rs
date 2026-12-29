@@ -1,10 +1,8 @@
 //! C# with `#if`, compared with what the compiler reads: for a generated file,
 //! every combination of its parts that the directives allow is written out as a
 //! file without directives, and what a scan of one of them reports must be
-//! reported for the file.
-//!
-//! In a generated call, no two `#if` stand beside each other: of those the
-//! program does not promise every combination (docs/SECURITY_ASSUMPTIONS.md).
+//! reported for the file, or that the algorithm of the call is chosen at run
+//! time. A generated call has up to three `#if` beside each other.
 
 use aegisq_discovery::{scan_bytes_with, ScanStats};
 use std::collections::BTreeSet;
@@ -52,7 +50,7 @@ fn argument(r: &mut Random, depth: usize) -> Vec<Item> {
     }
 }
 
-/// A call over several lines, with one `#if` in it at most, or others in that.
+/// A call over several lines, with an `#if` in it or some, and others in those.
 fn call(r: &mut Random, depth: usize) -> Vec<Item> {
     let calls: [&[&str]; 4] = [
         &["h = HashAlgorithm", ".Create(", "?", ");"],
@@ -62,13 +60,15 @@ fn call(r: &mut Random, depth: usize) -> Vec<Item> {
     ];
     let lines = calls[r.below(calls.len())];
     let at = r.below(2 * lines.len());
+    // Whether each place can have one, not only that.
+    let more = r.below(2) == 0;
     let mut out = Vec::new();
     for (n, line) in lines.iter().enumerate() {
         match *line {
-            "?" if at == n => out.push(group(r, depth, &argument)),
+            "?" if at == n || more && r.below(2) == 0 => out.push(group(r, depth, &argument)),
             "?" => out.push(Item::Line(r.one(&["\"MD5\"", "\"SHA256\"", "name"]).to_string())),
             _ => {
-                if at == n && n > 0 {
+                if n > 0 && (at == n || more && r.below(3) == 0) {
                     out.push(group(r, depth, &between));
                 }
                 out.push(Item::Line(line.to_string()));
@@ -123,7 +123,9 @@ fn reported(text: &str, syntax: bool) -> BTreeSet<(usize, String)> {
 fn what_a_combination_of_parts_has_is_reported() {
     let mut r = Random(0x9E37_79B9_7F4A_7C15);
     let (mut files, mut combinations, mut named) = (0, 0, 0);
-    while files < 400 {
+    // Of the names, how many are only told as chosen at run time.
+    let mut untold = 0;
+    while files < 1_600 {
         let mut items = vec![Item::Line("class A { void F(string name) {".to_string())];
         items.extend(block(&mut r, 0));
         items.extend(block(&mut r, 0));
@@ -149,12 +151,16 @@ fn what_a_combination_of_parts_has_is_reported() {
             for text in &texts {
                 for (line, name) in reported(text, syntax) {
                     named += usize::from(name != "?");
-                    let known = all.contains(&(line, name.clone())) || all.contains(&(line, "?".to_string()));
+                    let told = all.contains(&(line, name.clone()));
+                    untold += usize::from(!told);
+                    let known = told || all.contains(&(line, "?".to_string()));
                     assert!(known, "syntax {syntax}: line {line} {name} is not in {all:?}\n{file}\n--- with these parts:\n{text}");
                 }
             }
         }
     }
     // The generator makes what it is there for.
-    assert!(combinations > 1_000 && named > 1_000, "{combinations} {named}");
+    assert!(combinations > 6_000 && named > 10_000, "{combinations} {named}");
+    // And most of it is told by name.
+    assert!(untold > 0 && untold * 20 < named, "{untold} of {named}");
 }

@@ -14,6 +14,7 @@ use super::lexical::{self, Joined};
 use super::Lang;
 use std::collections::HashSet;
 use std::ops::Range;
+use std::rc::Rc;
 
 /// The most lines after its first one that a call is read over, as in
 /// [`lexical::joined`].
@@ -39,6 +40,8 @@ pub(super) struct Code {
     /// Where a part starts that no reading takes, and that has code in it, in
     /// order: there are more of them than [`READINGS`] can take.
     middles: Vec<usize>,
+    /// Which combinations of parts the readings of the file have.
+    combinations: Rc<Combinations>,
 }
 
 impl Code {
@@ -64,7 +67,8 @@ impl Code {
     /// of them take each part once with all that it stands in, leave each `#if`
     /// without `#else` out once where what it stands in is taken, and then take
     /// the parts of two `#if` after each other in one statement in each
-    /// combination. Of other parts not every combination is read.
+    /// combination. Of other parts not every combination is read:
+    /// [`Code::skips_in`] says for which call.
     /// Empty for another file.
     pub(super) fn branches(lang: Lang, text: &str) -> Vec<Code> {
         if lang != Lang::CSharp || !text.contains('#') {
@@ -145,9 +149,11 @@ impl Code {
             }
         }
         pair(&branches, &mut ifs, &content, &goes_on, &code.shape);
+        let ranges: Vec<(Range<usize>, bool)> = ifs.iter().map(|i| (i.at.clone(), i.closed)).collect();
         let readings = choices(&branches, ifs, &own, &content);
         let unread = |n: usize| n < branches.len() && !readings.iter().any(|taken| taken[n]);
         let middles: Vec<usize> = parts.iter().filter(|(r, n)| n.is_some_and(unread) && has_code(r)).map(|(r, _)| r.start).collect();
+        let combinations = Rc::new(Combinations::of(&parts, &branches, &ranges, &own, &readings));
         let reading = |taken: &Vec<bool>| {
             let out = |n: &Option<usize>| n.is_some_and(|n| !taken.get(n).is_some_and(|t| *t));
             let mut all: Vec<(Range<usize>, bool)> = Vec::with_capacity(texts.len() + parts.len());
@@ -169,7 +175,12 @@ impl Code {
                     }
                 }
             }
-            Some(Code { left_out: without, middles: middles.clone(), ..Code::without(lang, text, &all)? })
+            Some(Code {
+                left_out: without,
+                middles: middles.clone(),
+                combinations: Rc::clone(&combinations),
+                ..Code::without(lang, text, &all)?
+            })
         };
         readings.iter().filter_map(reading).collect()
     }
@@ -202,7 +213,15 @@ impl Code {
         }
         // Whole characters were blanked.
         let strings = texts.iter().filter(|(_, comment)| !comment).map(|(r, _)| r.clone()).collect();
-        Some(Code { text: String::from_utf8(out).ok()?, shape, gaps, strings, left_out: Vec::new(), middles: Vec::new() })
+        Some(Code {
+            text: String::from_utf8(out).ok()?,
+            shape,
+            gaps,
+            strings,
+            left_out: Vec::new(),
+            middles: Vec::new(),
+            combinations: Rc::default(),
+        })
     }
 
     /// The file as this reading has it.
@@ -210,10 +229,14 @@ impl Code {
         &self.text
     }
 
-    /// Whether a part that no reading takes starts in `r`: what a call from the
-    /// one end to the other holds is then not all read.
+    /// Whether a part that no reading takes starts in `r`, or the parts in it are
+    /// not read in each combination: what a call from the one end to the other
+    /// holds is then not all read. A part before the next code counts too, since
+    /// the argument can go on in it.
     pub(super) fn skips_in(&self, r: Range<usize>) -> bool {
-        self.middles.get(self.middles.partition_point(|m| *m < r.start)).is_some_and(|m| *m < r.end)
+        let rest = self.text.as_bytes().get(r.end + 1..).unwrap_or_default();
+        let r = r.start..r.end + 1 + rest.iter().take_while(|c| c.is_ascii_whitespace()).count();
+        self.middles.get(self.middles.partition_point(|m| *m < r.start)).is_some_and(|m| *m < r.end) || self.combinations.lack(&r)
     }
 
     /// Where the string starts that byte `at` of the file is in.
@@ -345,6 +368,120 @@ struct If {
     pairs: Vec<(Option<usize>, Option<usize>)>,
 }
 
+/// The most `#if`s around the start of a call that are looked at; one with more
+/// counts as not all read.
+const LEVELS: usize = 64;
+
+/// Which combinations of the parts of a file its readings have.
+#[derive(Default)]
+struct Combinations {
+    /// Where each part of the file starts, and the branch that it is in.
+    parts: Vec<(usize, Option<usize>)>,
+    /// Where each branch ends, where its `#if` does, and the branch around that.
+    branches: Vec<(usize, usize, Option<usize>)>,
+    /// The `#if`s that make a difference, in order, each with the number of
+    /// texts that it can stand for, up to one more than [`READINGS`].
+    ifs: Vec<(Range<usize>, usize)>,
+    /// The branches that each reading takes; and where those of them start that
+    /// have code of their own, in order.
+    readings: Vec<(Vec<bool>, Vec<usize>)>,
+}
+
+impl Combinations {
+    /// `ifs` has where each `#if` is, and whether one of its branches is always
+    /// taken; the others are as [`choices`] and [`Code::branches`] have them.
+    fn of(
+        parts: &[(Range<usize>, Option<usize>)],
+        branches: &[(Option<usize>, usize, usize)],
+        ifs: &[(Range<usize>, bool)],
+        own: &[bool],
+        readings: &[Vec<bool>],
+    ) -> Combinations {
+        let most = READINGS + 1;
+        // For each `#if`, and for what is in each branch: how many texts it can
+        // stand for that are not empty, and whether it can be empty.
+        let mut of_if: Vec<(usize, bool)> = ifs.iter().map(|(_, closed)| (0, !closed)).collect();
+        let mut inside = vec![(0, true); branches.len()];
+        // An `#if` in a branch comes after it, so it is complete before that.
+        let mut left: Vec<usize> = vec![0; ifs.len()];
+        branches.iter().for_each(|(_, of, _)| left[*of] += 1);
+        for (n, (around, of, _)) in branches.iter().enumerate().rev() {
+            let (some, empty) = inside[n];
+            let (all, none) = &mut of_if[*of];
+            *all = (*all + some + usize::from(own[n] && empty)).min(most);
+            *none |= empty && !own[n];
+            left[*of] -= 1;
+            if let Some(around) = around.filter(|_| left[*of] == 0) {
+                let (all, none) = of_if[*of];
+                let (some, empty) = inside[around];
+                let both = (some + usize::from(empty)) * (all + usize::from(none));
+                inside[around] = ((both - usize::from(empty && none)).min(most), empty && none);
+            }
+        }
+        let mut starts = vec![None; branches.len()];
+        let mut ends: Vec<(usize, usize, Option<usize>)> = branches.iter().map(|(around, of, _)| (0, ifs[*of].0.end, *around)).collect();
+        for (r, n) in parts {
+            if let Some(start) = n.and_then(|n| starts.get_mut(n)) {
+                start.get_or_insert(r.start);
+            }
+            if let Some(end) = n.and_then(|n| ends.get_mut(n)) {
+                end.0 = r.end;
+            }
+        }
+        Combinations {
+            parts: parts.iter().map(|(r, n)| (r.start, *n)).collect(),
+            branches: ends,
+            ifs: ifs
+                .iter()
+                .zip(of_if)
+                .map(|((r, _), (all, none))| (r.clone(), (all + usize::from(none)).min(most)))
+                .filter(|(_, n)| *n > 1)
+                .collect(),
+            readings: readings
+                .iter()
+                .map(|taken| (taken.clone(), (0..starts.len()).filter(|n| taken[*n] && own[*n]).filter_map(|n| starts[n]).collect()))
+                .collect(),
+        }
+    }
+
+    /// Whether a combination of the parts that start in `r` is in no reading, of
+    /// those that have the start of `r`. An `#if` that starts in `r` counts whole.
+    fn lack(&self, r: &Range<usize>) -> bool {
+        let around = self.parts.partition_point(|(start, _)| *start <= r.start).checked_sub(1).and_then(|n| self.parts[n].1);
+        let around = around.filter(|n| *n < self.branches.len());
+        let (mut all, mut at, mut inside, mut left) = (1, r.start, around, 0);
+        while at < r.end {
+            let next = self.ifs.get(self.ifs.partition_point(|(i, _)| i.start < at)).filter(|(i, _)| i.start < r.end);
+            // The other parts of what the start is in are none of its text.
+            if let Some((end, whole, outer)) = inside.map(|n| self.branches[n]).filter(|b| next.is_none_or(|(i, _)| i.start >= b.0)) {
+                left += 1;
+                if left > LEVELS {
+                    return true;
+                }
+                (at, inside) = (if end < r.end { whole } else { r.end }, outer);
+                continue;
+            }
+            // What is in an `#if` is counted with it.
+            let Some((i, texts)) = next else { break };
+            all *= texts;
+            if all > READINGS {
+                return true;
+            }
+            at = i.end.max(at + 1);
+        }
+        if all == 1 {
+            return false;
+        }
+        // Few: each has code, and few texts are left that these can make.
+        let has = |starts: &Vec<usize>| starts.partition_point(|n| *n < r.start)..starts.partition_point(|n| *n < at.max(r.end));
+        let taken = |taken: &[bool]| around.is_none_or(|n| taken[n]);
+        let mut read: Vec<&[usize]> = self.readings.iter().filter(|(all, _)| taken(all)).map(|(_, starts)| &starts[has(starts)]).collect();
+        read.sort_unstable();
+        read.dedup();
+        read.len() < all
+    }
+}
+
 /// The most pairs of parts of two `#if` that are looked at.
 const PAIRS: usize = 64;
 
@@ -352,11 +489,14 @@ const PAIRS: usize = 64;
 fn pair(branches: &[(Option<usize>, usize, usize)], ifs: &mut [If], content: &[bool], goes_on: &[bool], shape: &[u8]) {
     // What each can have, and whether a statement goes on after it.
     let mut has: Vec<(Vec<Option<usize>>, bool)> = ifs.iter().map(|i| (if i.closed { vec![] } else { vec![None] }, false)).collect();
+    // Whether that is already nothing: there can be many parts without code.
+    let mut nothing: Vec<bool> = ifs.iter().map(|i| !i.closed).collect();
     for (n, (_, of, _)) in branches.iter().enumerate() {
         let (has, open) = &mut has[*of];
-        let choice = content[n].then_some(n);
-        if choice.is_some() || !has.contains(&None) {
-            has.push(choice);
+        if content[n] {
+            has.push(Some(n));
+        } else if !std::mem::replace(&mut nothing[*of], true) {
+            has.push(None);
         }
         *open |= content[n] && goes_on[n];
     }
