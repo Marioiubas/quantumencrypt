@@ -1,14 +1,14 @@
 # The frozen implementation candidate
 
-Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the **eighteenth candidate**, of 2026-12-29. The thirteenth AI review, of the seventeenth, `876d2dd`, asked for three changes ([its summary](review/ai/2026-12-28-876d2dd/SUMMARY.md)). This one holds them, and the fixes of six smaller findings of that review ([RESPONSE.md](review/ai/2026-12-28-876d2dd/RESPONSE.md)). The changes have not been reviewed yet. Written by the implementing agent. Freezing a candidate is not a review.
+Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the **nineteenth candidate**, of 2026-12-29. The fourteenth AI review, of the eighteenth, `a05e150`, asked for two changes ([its summary](review/ai/2026-12-29-a05e150/SUMMARY.md)). This one holds them, and the fixes of nine smaller findings of that review ([RESPONSE.md](review/ai/2026-12-29-a05e150/RESPONSE.md)). The changes have not been reviewed yet. Written by the implementing agent. Freezing a candidate is not a review.
 
 | | |
 |---|---|
-| Implementation commit | `a05e15049370ebd8ddc4f792b83f650c3178019c2bfb8b70685c7e867bf19e68` (`dev/2.x`) |
-| Implementation digest | `eb28b26e06bf7ecf135edc984a3604f33cb17c7e72621b59b884aa0ad8693d15` |
-| Files | 217 (51 of them the vendored HCL parser), listed with their SHA-256 in [review/CANDIDATE.sha256](review/CANDIDATE.sha256) |
+| Implementation commit | `540d04163e3cb98a25f789991868fba3e5ca3f61989baf914bdd6cbd7f070064` (`dev/2.x`) |
+| Implementation digest | `46e34f32ed5658bb6c9329e06e1b67d3f6e6bb3d565fd31963f0edece7194f41` |
+| Files | 218 (51 of them the vendored HCL parser), listed with their SHA-256 in [review/CANDIDATE.sha256](review/CANDIDATE.sha256) |
 
-This is the candidate that qualification evidence is about: fuzzing hours ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), and a review of its hashes. The [review packages](review/packages/) pin this one, `a05e150`. It is not a release and has no tag. `release/1.0` and its candidate rc.1 (`f64be83`) are not touched by it.
+This is the candidate that qualification evidence is about: fuzzing hours ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), and a review of its hashes. The [review packages](review/packages/) pin this one, `540d041`. It is not a release and has no tag. `release/1.0` and its candidate rc.1 (`f64be83`) are not touched by it.
 
 ## What is frozen
 
@@ -26,7 +26,7 @@ cargo xtask candidate
 
 It compares every frozen file with the list, and exits 1 on a changed, added or missing one. `scripts/verify.sh` and the CI lint job run it, so a change to the implementation fails both.
 
-The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by path, without the comments). It was recomputed on 2026-12-29 without the tool, from the files as committed at `a05e150`, with `git show` and `sha256sum` only, and is the same.
+The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by path, without the comments). It was recomputed on 2026-12-29 without the tool, from the files as committed at `540d041`, with `git show` and `sha256sum` only, and is the same.
 
 ## Changing the implementation
 
@@ -62,15 +62,16 @@ The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by pat
 | `97dccee`, 2026-12-27 | `6ead7a8c…` | The eleventh AI review ([its summary](review/ai/2026-12-27-97dccee/SUMMARY.md)). No hours were lost: none had qualified |
 | `c2c2a5e`, 2026-12-28 | `add0078d…` | The second long fuzz run found digits that the masking rules left out ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)). Its 394.53 qualifying hours no longer count |
 | `876d2dd`, 2026-12-28 | `fce55acb…` | The thirteenth AI review ([its summary](review/ai/2026-12-28-876d2dd/SUMMARY.md)). No hours were lost: none had qualified |
-| `a05e150`, 2026-12-29 | `eb28b26e…` | Current |
+| `a05e150`, 2026-12-29 | `eb28b26e…` | The fourteenth AI review ([its summary](review/ai/2026-12-29-a05e150/SUMMARY.md)). No hours were lost: none had qualified |
+| `540d041`, 2026-12-29 | `46e34f32…` | Current |
 
 ## What is open in this candidate
 
-**Two gated files have no review of this content yet: `core/src/untrusted.rs`, and `discovery/src/ast/wrappers.rs`, where only a time test changed.** 59 files are gated. For the other 57 an AI review approved exactly this content, between 2026-12-24 and 2026-12-28; none has a human one. Seven of these approvals are in the ledger; the other 50 are only proposed, and recording them is for the owner to decide.
+**One gated file has no review of this content yet: `core/src/untrusted.rs`.** 59 files are gated. For the other 58 an AI review approved exactly this content, between 2026-12-24 and 2026-12-29; none has a human one. Seven of these approvals are in the ledger; the other 51 are only proposed, and recording them is for the owner to decide.
 
-Files that are not gated changed as well, all in `discovery/src`: `source.rs`, `source/code.rs`, `source/dynamic.rs`, `source/lexical.rs`, `source/helpers.rs` and the check in `fuzz.rs`.
+Files that are not gated changed as well: `source.rs`, `source/code.rs` and `source/lexical.rs` of `discovery/src`, and tests of the masking.
 
-What was fixed, finding by finding, and what was not, is in [RESPONSE.md](review/ai/2026-12-28-876d2dd/RESPONSE.md) and, for the reviews before, [here](review/ai/2026-12-28-c2c2a5e/RESPONSE.md) and [here](review/ai/2026-12-27-97dccee/RESPONSE.md), under "Open" first. In short:
+What was fixed, finding by finding, and what was not, is in [RESPONSE.md](review/ai/2026-12-29-a05e150/RESPONSE.md) and, for the reviews before, [here](review/ai/2026-12-28-876d2dd/RESPONSE.md), [here](review/ai/2026-12-28-c2c2a5e/RESPONSE.md) and [here](review/ai/2026-12-27-97dccee/RESPONSE.md), under "Open" first. In short:
 
 - One finding is not fixed here (EXT-F3), because it concerns published software of others.
 - A file, or a member of an archive, that takes longer than 120 seconds is given up and counted, and the members of an archive share 10 seconds and 30 for each MiB. This is no hard limit: one long call into a library runs to its end.

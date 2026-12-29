@@ -1,7 +1,7 @@
 # The frozen implementation candidate (docs/CANDIDATE.md). Written by
 # `cargo xtask candidate --write`; a new pin needs the owner's approval.
-# commit: a05e15049370ebd8ddc4f792b83f650c3178019c2bfb8b70685c7e867bf19e68
-# implementation digest: eb28b26e06bf7ecf135edc984a3604f33cb17c7e72621b59b884aa0ad8693d15
+# commit: 540d04163e3cb98a25f789991868fba3e5ca3f61989baf914bdd6cbd7f070064
+# implementation digest: 46e34f32ed5658bb6c9329e06e1b67d3f6e6bb3d565fd31963f0edece7194f41
 7173033f35bee94c14ca8251739828f762cebfd323729fc97f1b746880d7cdf4  .cargo/config.toml
 2d8198d1648aa547e7da0dcf5bcd437e8773aa0a3091aa9301a7c21827b31c1b  Cargo.lock
 a741d8ab9c87466374815fdf2e4d7b251b280c80e4140df3180de34535f63912  Cargo.toml
@@ -58,8 +58,8 @@ e1de095bc35357a84bd51a99b3348a74abf569d342b84c584f74d52ce5b7e387  crates/aegisq-
 d216139af67d14745debb0e88c01f8e8a43805c906d71692288e43c29731d52f  crates/aegisq-core/src/one_reading.rs
 09a9bac2c8bd41c9f8ed4d7b8194bc4b2d5506f65a220d68470b550ead65a1fa  crates/aegisq-core/src/recognised.rs
 2719c1e1dc5c44f3acfc8dc8db7fadb303067020f3d0757b5870e84dc17a7cee  crates/aegisq-core/src/sizes.rs
-b4af0f25444a74d1f26db0cc6f596bb5d2758a7e0aa4e6a06032cf367d4b9603  crates/aegisq-core/src/untrusted.rs
-8d63436d9bceb024711538f43b453dd35199c70a11e24de50b6357fc145375a5  crates/aegisq-core/src/untrusted/tests.rs
+8ca39c65b3228d34017b646648d6a3fddf7280f65ade33920802bf3346c4d3b4  crates/aegisq-core/src/untrusted.rs
+423581590025456e09bfccc199a1fe7c9256381254f07da5e3b45c23814e26d8  crates/aegisq-core/src/untrusted/tests.rs
 599a34cbb9511aa1d4f6a94514a077ab76d41ec4918992872b9881eb6ac6f8f7  crates/aegisq-core/src/untrusted/tests/eleventh.rs
 2b86ac2f0a162ab057bf9e82ff7d03af66131d7964cc383404941deac184bd5e  crates/aegisq-core/src/untrusted/tests/fifteenth.rs
 089bd8840d7667132812aa602b62325c6e22ea199d10f338faf58f6339874648  crates/aegisq-core/src/untrusted/tests/forms.rs
@@ -67,6 +67,7 @@ ffd2a504fe43ee611c476cc62ae08311ccd21faf18d5332d3b5c67b4290bfbf2  crates/aegisq-
 2d4ba13878e8bc8af24f5a64bebb93a41fbd41e27c5618e5d7a69eb69bfa3d46  crates/aegisq-core/src/untrusted/tests/languages.rs
 95deeee14003a83e1fde9e6c23dde3021c1eaae84ea4dbe24e1b80caa7f87ee1  crates/aegisq-core/src/untrusted/tests/settings.rs
 a5443d03b8a21e94e5a28f4f12cae0d1442cd4e6564b18bd29003f20ab16fc6d  crates/aegisq-core/src/untrusted/tests/shapes.rs
+68afe83d79086f162d87f90d5e6729150603e3d7c1a9e6153276934b6ae4675d  crates/aegisq-core/src/untrusted/tests/sixteenth.rs
 2c2a39705d2f072d418ce8816790c2a29fc643204b7cabfd19570a36c7d12ef5  crates/aegisq-core/src/untrusted/tests/tenth.rs
 42e666ccdbc562bcb90af607d4fc7bfc004685d51317ae2b622a364483c188a7  crates/aegisq-core/src/untrusted/tests/thirteenth.rs
 4720aad4e08026952a333a571d8948fe952a5dfa44d95cad53b19f5c384b4eb0  crates/aegisq-core/src/untrusted/tests/twelfth.rs
@@ -111,12 +112,12 @@ f78597efed241b0a81d6e8dd5cd3c52fe54076841a6c0609059f61bdebc78fd0  crates/aegisq-
 0761321b339f1180422d0943142d88b5f42fa87180b8a1027a40d9e48afc2edb  crates/aegisq-discovery/src/notebook.rs
 48d0e8a4f209e1c2b0b02b13ab1553d7bc3f995ae134846d776b58cab9d2d51c  crates/aegisq-discovery/src/protocols.rs
 afbd3dea54d2a30383dc00881b2bc27ae0543ab66964ab89825edb7482b0a4e6  crates/aegisq-discovery/src/protocols/lexer.rs
-b1d28933dcd2038f6808de2b83bcaf44217b9a5f91a21e0f690713a41584515e  crates/aegisq-discovery/src/source.rs
-4615ac4a50038cf24e030c298600b08b83762ef82ab376a357da242db93601d0  crates/aegisq-discovery/src/source/code.rs
+a2ca88d6d09fbe08c45370c01f59438a0527b2d27758f5c5246f2f99449a4cbd  crates/aegisq-discovery/src/source.rs
+66fff5dfb341034ce8e0267b543b125d39d748c86cfd717a249225e1148f693b  crates/aegisq-discovery/src/source/code.rs
 9042ebd4c88980ff2a545770d723a0ae08294284e2439520e658a74b9d040ef0  crates/aegisq-discovery/src/source/dynamic.rs
 9edef1385c9d760de678819b6c4970a9238f52f7c1dfbb8c7c014a4b929c0059  crates/aegisq-discovery/src/source/helpers.rs
 4dcb50cad4f97ed119df942acbb7f64d23c2228f57dc6df1712da491804c4bf9  crates/aegisq-discovery/src/source/imports.rs
-0e83066ad8efd350592e1959310bbfcc35f0d1cee3dd317806315a7fbd008e5a  crates/aegisq-discovery/src/source/lexical.rs
+deb6f0de28d6d85c3d23a4fc42c37999c080d31790b46fc95a38f8ec78b03b0c  crates/aegisq-discovery/src/source/lexical.rs
 e8d2daec92a673928a059bca464ab949e782e3354ed28f6224d47ece4908a9d3  crates/aegisq-discovery/src/source/versions.rs
 214d8315f7b379f1cae725a0a3fb90b4a3fb61e69cc57d5a5cca592a24c83acd  crates/aegisq-discovery/src/source/vocab.rs
 356823f49975c82f25c262362a689406cdfbbc176642b0bf8f0f88ef7ffd0b0d  crates/aegisq-discovery/src/suppress.rs
