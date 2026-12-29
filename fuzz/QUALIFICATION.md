@@ -48,7 +48,7 @@ The record must show exactly one job `Fuzz <target>` of that run and attempt, at
 
 The fix makes the eighteenth candidate, `a05e150`, so the count starts again from zero. A first long run of the seventeenth ([run 52404689155](https://github.com/Marioiubas/quantumencrypt/actions/runs/52404689155)) goes on, to look for more, and its hours will be recorded when it ends. They will not qualify.
 
-A round on exactly this code on the author's machine was still running when this was written. It counts no hours.
+Before it was pushed, exactly this code ran on the author's machine: all 40 targets for 90 seconds each, `redact` for 1,800 seconds more (138,882 inputs), `scan_file` for 1,200 (131,175) and eleven others for 600. There was no crash and no input that took too long. The six targets that parse source code tried between 800 and 2,400 inputs each in the 90 seconds, and `ast_csharp` 6,058 in its 600, so for them this says little. These runs count no hours.
 
 ## State on 2026-12-28
 
