@@ -201,11 +201,14 @@ jobs:
           status=0
           target/debug/xtask fuzz-ledger run --seconds "$SECONDS_PER_TARGET" --out fuzz-out --worker github-hosted \
             --bin-dir fuzz/target/x86_64-unknown-linux-gnu/release --target "$TARGET" || status=$?
+          # How much of the time went into reading the grown corpus again, up to
+          # INITED: a run that ends there tried no new input.
+          grep -E 'files found in|INITED' "fuzz-out/$TARGET.log" || true
           tail -n 60 "fuzz-out/$TARGET.log"
           cat "fuzz-out/run-time-$TARGET.json"
           exit "$status"
-      # Weekly: keep only the inputs that add coverage, so the cache stays
-      # small and each night starts from a minimal corpus.
+      # Weekly, or when asked for: keep only the inputs that add coverage, so
+      # the cache stays small and a run spends its time on new inputs.
       - name: Minimise the grown corpus
         if: needs.select.outputs.minimise == 'true' && github.event_name != 'push'
         run: |
@@ -216,7 +219,7 @@ jobs:
       # uploaded while a parser of others has open findings: a failed run is
       # still red, and is repeated on a private machine to get its input.
       - name: Upload the minimised corpus
-        if: needs.select.outputs.minimise == 'true' && github.event_name != 'push' && matrix.target != 'hcl'
+        if: needs.select.outputs.minimise == 'true' && github.event_name == 'schedule' && matrix.target != 'hcl'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-corpus-${{ matrix.target }}
