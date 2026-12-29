@@ -44,11 +44,15 @@ The record must show exactly one job `Fuzz <target>` of that run and attempt, at
 
 ## State on 2026-12-29, second candidate of the day
 
-931.64 hours are recorded and **0 of 960 qualify**. The AI review of the eighteenth candidate, `a05e150`, found that `redact` stops on `a%2feyJhbGciOi7`: a token with a known prefix right beside `%2f`, `%2b`, `%3d` or `\u002f` was shown ([its summary](../docs/review/ai/2026-12-29-a05e150/SUMMARY.md)). The local round below had not found it in 138,882 inputs. The check was right, so the masking rules changed and the check did not. Inputs: `corpus/redact/regression-*` with `token`, `padding`, `two-values` and `escaped-address` in the name.
+1,131.65 hours are recorded and **0 of 960 qualify**. The AI review of the eighteenth candidate, `a05e150`, found that `redact` stops on `a%2feyJhbGciOi7`: a token with a known prefix right beside `%2f`, `%2b`, `%3d` or `\u002f` was shown ([its summary](../docs/review/ai/2026-12-29-a05e150/SUMMARY.md)). The local round below had not found it in 138,882 inputs. The check was right, so the masking rules changed and the check did not. Inputs: `corpus/redact/regression-*` with `token`, `padding`, `two-values` and `escaped-address` in the name.
 
 The fix makes the nineteenth candidate, `540d041`, so the count starts again from zero.
 
-A round on the author's machine is running; its result is added before the push.
+**The long run of the seventeenth candidate**, `876d2dd` ([run 52404689155](https://github.com/Marioiubas/quantumencrypt/actions/runs/52404689155), 18,000 s a target), ended: all 40 targets ran five hours without a crash. Its 200.01 hours are recorded and do not qualify. `redact` ran those five hours without finding the value beside `%3d` that the AI review of that candidate had found by reading, and on which its check stops. So a clean run of this target says little about spellings that are rare in its inputs.
+
+**The short run of the eighteenth** ([run 52432148961](https://github.com/Marioiubas/quantumencrypt/actions/runs/52432148961)) tested nothing: no target could be built. The workflow took the newest nightly compiler, and the one of 2026-12-29 (`543beefeb`) does not compile `asn1-rs` 0.6.2, a published package that AegisQ uses. The workflow names a nightly by date now, 2026-12-28, which is the one of the long run above. A later compiler needs a change here, and if the same reaches the stable compiler, a newer `asn1-rs`.
+
+Before it was pushed, exactly this code ran on the author's machine: all 40 targets for 90 seconds each, `redact` for 1,800 seconds more (131,326 inputs), `scan_file` for 1,200 (99,190) and eleven others for 600. There was no crash and no input that took too long. The targets that parse source code tried between 1,400 and 4,100 inputs each in the 90 seconds, and `ast_csharp` 10,804 in its 600, so for them this says little. These runs count no hours.
 
 ## State on 2026-12-29, first candidate of the day
 

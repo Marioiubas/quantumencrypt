@@ -47,6 +47,9 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_FUZZ_VERSION: "0.13.2"
+  # One nightly by date, so that a campaign runs with one compiler and a new
+  # nightly cannot stop it: that of 2026-12-29 does not compile asn1-rs 0.6.2.
+  FUZZ_TOOLCHAIN: nightly-2026-12-28
 
 jobs:
   select:
@@ -170,12 +173,12 @@ jobs:
           git log -1 --format='Checked out %H (%s)'
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
-          toolchain: nightly
+          toolchain: ${{ env.FUZZ_TOOLCHAIN }}
       - name: Install cargo-fuzz
-        run: cargo +nightly install --locked "cargo-fuzz@${CARGO_FUZZ_VERSION}"
+        run: cargo "+$FUZZ_TOOLCHAIN" install --locked "cargo-fuzz@${CARGO_FUZZ_VERSION}"
       # cargo-fuzz has no --locked; this fails if fuzz/Cargo.lock is not current.
       - name: fuzz/Cargo.lock is current
-        run: cargo +nightly metadata --locked --format-version 1 --manifest-path fuzz/Cargo.toml > /dev/null
+        run: cargo "+$FUZZ_TOOLCHAIN" metadata --locked --format-version 1 --manifest-path fuzz/Cargo.toml > /dev/null
       # The corpus each target grows, carried from one scheduled run to the
       # next (the committed seeds and regressions are read from fuzz/corpus/).
       - name: Restore the grown corpus
@@ -187,7 +190,7 @@ jobs:
           restore-keys: fuzz-corpus-${{ matrix.target }}-
       - name: Build
         run: |
-          cargo +nightly fuzz build "$TARGET"
+          cargo "+$FUZZ_TOOLCHAIN" fuzz build "$TARGET"
           cargo build --locked -p xtask
       # The step's name and times are what GitHub's own record of the job says
       # about this run, and fuzz_basis.rs reads them: it holds the fuzzing and
@@ -207,7 +210,7 @@ jobs:
         if: needs.select.outputs.minimise == 'true' && github.event_name != 'push'
         run: |
           before=$(find "fuzz-out/corpus/$TARGET" -type f | wc -l)
-          cargo +nightly fuzz cmin "$TARGET" "fuzz-out/corpus/$TARGET"
+          cargo "+$FUZZ_TOOLCHAIN" fuzz cmin "$TARGET" "fuzz-out/corpus/$TARGET"
           echo "fuzz-out/corpus/$TARGET: $before inputs before, $(find "fuzz-out/corpus/$TARGET" -type f | wc -l) after"
       # Uploads of a public repository are public. The inputs of `hcl` are not
       # uploaded while a parser of others has open findings: a failed run is
