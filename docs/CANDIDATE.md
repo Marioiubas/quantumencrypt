@@ -1,6 +1,6 @@
 # The frozen implementation candidate
 
-Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the **twenty-third candidate**, of 2026-12-29. The eighteenth AI review, of the twenty-second, `f087e3f`, approved the last gated file and asked for one change in a file that is not gated ([its summary](review/ai/2026-12-29-f087e3f/SUMMARY.md)). This one holds that change ([RESPONSE.md](review/ai/2026-12-29-f087e3f/RESPONSE.md)), which has not been reviewed yet. Written by the implementing agent. Freezing a candidate is not a review.
+Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the **twenty-third candidate**, of 2026-12-29. The eighteenth AI review, of the twenty-second, `f087e3f`, approved the last gated file and asked for one change in a file that is not gated ([its summary](review/ai/2026-12-29-f087e3f/SUMMARY.md)). This one holds that change ([RESPONSE.md](review/ai/2026-12-29-f087e3f/RESPONSE.md)). The nineteenth AI review looked at that change and asked for no further one ([its summary](review/ai/2026-12-29-a26df37/SUMMARY.md)). Written by the implementing agent. Freezing a candidate is not a review.
 
 | | |
 |---|---|

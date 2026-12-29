@@ -48,9 +48,9 @@ The record must show exactly one job `Fuzz <target>` of that run and attempt, at
 
 The fix makes the twenty-third candidate, `a26df37`, so the count starts again from zero.
 
-**The short run of the twenty-second** ([run 52582830544](https://github.com/Marioiubas/quantumencrypt/actions/runs/52582830544), 900 s a target, then `minimise`): at 19:20 UTC, 33 of the 40 targets had finished, without a crash. The other seven (five of those that parse source code, `scan_file` and `suppress_apply`) were still at work. Of the 33, three tried no new input, since reading the kept inputs took all their time: `ast_go`, `ast_java` and `config_tls`.
+**The short run of the twenty-second** ([run 52582830544](https://github.com/Marioiubas/quantumencrypt/actions/runs/52582830544), 900 s a target, then `minimise`): all 40 targets finished without a crash. Of the 33 that had finished by 19:20 UTC, three tried no new input, since reading the kept inputs took all their time: `ast_go`, `ast_java` and `config_tls`; the other seven were not looked at for this.
 
-This time the code did not run on the author's machine before it was pushed: what changed is one line for C# with `#if`, and the short run on GitHub comes before any long one.
+This time the code did not run on the author's machine before it was pushed: what changed is one line for C# with `#if`, and the short run on GitHub comes before any long one. The AI review of the change asked for no further one ([its summary](../docs/review/ai/2026-12-29-a26df37/SUMMARY.md)).
 
 ## State on 2026-12-29, fifth candidate of the day
 
