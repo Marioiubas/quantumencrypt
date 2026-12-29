@@ -29,7 +29,7 @@ A-2 and A-3 are fixed for all their inputs, and for `# if`, `CryptoConfig`, `Net
 
 ## List B
 
-- **B-10, low to medium.** `code.rs:123-125`. A part that no reading takes is noticed only if it is itself a middle part. Neither of these gives a choice, and the scan says complete; `MD5` and the name are not mentioned:
+- **B-10, low to medium.** `code.rs:123-125`. A part that no reading takes is noticed only if it is itself a middle part. Neither of these gives a choice, and the scan says complete. The name, and on the right `MD5`, is not reported:
 
   ```csharp
   var h = HashAlgorithm.Create(        var h = HashAlgorithm.Create(

@@ -1,0 +1,17 @@
+# Proposed ledger entries from the AI review of 2026-12-29 of commit a05e150.
+# PROPOSED ONLY: the owner decides. They are AI reviews, not human ones, and
+# hold for the exact SHA-256.
+#
+# crates/aegisq-core/src/untrusted.rs has changes requested (A-4) and so has no
+# entry. The 57 unchanged paths have theirs in the ledger or in the
+# ledger-entries.toml of the earlier reviews; they are not repeated.
+
+[[review]]
+path = "crates/aegisq-discovery/src/ast/wrappers.rs"
+sha256 = "803fecfb2a03c73ce7ce692b6f22b1e3a88d9ca05376cc1219da0607f6249345"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-29 (branch claude/ai-review-a05e150)"
+date = 2026-12-29
+scope = "The difference to c8088f99, which is one time test; the tests of the module were run. The rest of the file was not read again and rests on the review of 2026-12-26 of 328392d. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-29-a05e150/U2-syntax-analysis.md. Reviewers: R; V. No open finding in the change. Reviewers and author are AI models, possibly of the same family."
