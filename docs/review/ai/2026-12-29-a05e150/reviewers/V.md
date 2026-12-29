@@ -31,6 +31,8 @@
 | C# of 1.9 MB: 38,000 `#if`, 100,000 deep, one part of 1.5 MB | 3 files | under 2 s and 330 MB |
 | Published third-party source, 269 MB, `--no-syntax` | 5,408 results | identical in old and new |
 | `cargo test -p aegisq-core --lib untrusted` | 82 tests | pass |
+| `cargo test -p aegisq-discovery`: `--test call_forms`, `--lib ast::wrappers` | 35 and 9 tests | pass |
+| The inputs of B-7, B-8 and B-9 | 5 files | B-8 fixed (three literals are no longer called choices); B-7 and B-9 as before, as is now written down |
 
 ## Findings
 
