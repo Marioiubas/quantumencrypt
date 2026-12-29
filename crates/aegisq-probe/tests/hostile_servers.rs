@@ -17,7 +17,7 @@ use rustls::{ServerConfig, ServerConnection, SupportedProtocolVersion};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 // --- Servers -------------------------------------------------------------------
@@ -55,8 +55,15 @@ fn server(acts: Vec<Act>) -> u16 {
 /// The connections of the probe before it asks for another certificate.
 const CHECKS: usize = 9;
 
+/// Held to start a program (`write`), and by a test that needs a port to be
+/// closed at once (`read`). A new process has a copy of every open socket of
+/// this one until its program runs, so for that moment a port that a server
+/// has closed still takes a connection, and then resets it.
+static STARTS: RwLock<()> = RwLock::new(());
+
 /// The same, but it takes only as many connections as it has `acts` and then
 /// no longer listens, as a limit on the connection rate looks from outside.
+/// The test holds [`STARTS`].
 fn limited_server(acts: Vec<Act>) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -397,6 +404,7 @@ fn s_server(dir: &std::path::Path, bits: u32, v1: bool, args: &[&str]) -> Option
                 .unwrap()
                 .success());
         }
+        let _starts = STARTS.write().unwrap_or_else(PoisonError::into_inner);
         let text = Command::new("openssl").current_dir(dir).args(["x509", "-in", "cert.pem", "-noout", "-text"]).output().unwrap();
         assert!(String::from_utf8_lossy(&text.stdout).contains("Version: 1 (0x0)"), "the certificate is not version 1");
     } else {
@@ -409,6 +417,7 @@ fn s_server(dir: &std::path::Path, bits: u32, v1: bool, args: &[&str]) -> Option
 fn openssl(dir: &std::path::Path, args: &[&str]) -> std::io::Result<std::process::ExitStatus> {
     let mut c = Command::new("openssl");
     c.env("OPENSSL_CONF", "/dev/null").current_dir(dir).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let _starts = STARTS.write().unwrap_or_else(PoisonError::into_inner);
     c.status()
 }
 
@@ -423,6 +432,7 @@ fn has_openssl(dir: &std::path::Path) -> bool {
 
 /// `openssl s_server` with the `cert.pem` and `key.pem` in `dir`.
 fn start_s_server(dir: &std::path::Path, args: &[&str]) -> SServer {
+    let starts = STARTS.write().unwrap_or_else(PoisonError::into_inner);
     let mut child = Command::new("openssl")
         .env("OPENSSL_CONF", "/dev/null")
         .current_dir(dir)
@@ -433,6 +443,7 @@ fn start_s_server(dir: &std::path::Path, args: &[&str]) -> SServer {
         .stderr(Stdio::null())
         .spawn()
         .expect("start openssl s_server");
+    drop(starts);
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let mut line = String::new();
     while !line.starts_with("ACCEPT ") {
@@ -837,6 +848,7 @@ fn accepts(r: &ProbeResult, group: &str) -> bool {
 /// and everything it had shown was dropped.
 #[test]
 fn a_refused_later_connection_takes_nothing_back() {
+    let _no_starts = STARTS.read().unwrap_or_else(PoisonError::into_inner);
     let classical = good(vec![X25519, SECP256R1], &[&TLS13]);
     for n in 3..=10 {
         let mut acts = vec![classical.clone(); 6];
