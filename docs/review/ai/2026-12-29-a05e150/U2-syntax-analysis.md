@@ -10,4 +10,4 @@
 
 **Does it weaken the test? Only against noise.** The limit is still 2 seconds. The test now passes if the best of up to five attempts is within it, and the checks of the findings of that attempt are unchanged. Work that grows with the square of the number of wrappers is slow in all five attempts, so it still fails. Work that is over the limit only now and then would pass; that is what the change is for.
 
-Read: the difference. Checked: the 9 tests of the module pass. Not checked: other machines than this one. Findings: none. Dissent: see [SUMMARY](SUMMARY.md).
+Read: the difference. Checked: the 9 tests of the module pass. Not checked: other machines than this one. Findings: none. Dissent: none. Reviewers: R, V.

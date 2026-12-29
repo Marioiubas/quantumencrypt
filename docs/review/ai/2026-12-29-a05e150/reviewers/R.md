@@ -4,7 +4,7 @@
 
 R had the code and the questions, and neither RESPONSE.md nor the results of the others. The text below is R's own. "Old" is `876d2dd`.
 
-**Repeated by the lead:** the inputs of 1 to 5, the text of 6, and 1 through the real `fuzz_redact` with all 256 first bytes. All are as R says. **Where the lead differs:** 2 and 3 are on list B ([SUMMARY](../SUMMARY.md), dissent). "Stops at once" in 1 is for the inputs given; how soon libFuzzer finds one is not known. In the summary, 1 is A-4, 2 is B-10, 3 is B-11, 4 is B-12, 5 is B-13, 6 is B-17, 7 is B-15 and B-18.
+**Repeated by the lead:** the inputs of 1 to 5, the text of 6, and 1 through the real `fuzz_redact` with all 256 first bytes. All are as R says. **Where the lead differs:** 3 is on list B ([SUMMARY](../SUMMARY.md), dissent). "Stops at once" in 1 is for the inputs given; how soon libFuzzer finds one is not known. In the summary, 1 is A-4, 2 is A-5, 3 is B-11, 4 is B-12, 5 is B-13, 6 is B-17, 7 is B-15 and B-18.
 
 ## R's report
 
