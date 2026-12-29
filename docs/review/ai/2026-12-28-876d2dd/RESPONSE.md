@@ -32,6 +32,8 @@ The sentence in SECURITY_ASSUMPTIONS.md that said too much is replaced.
 - **C# against a preprocessor:** 9,000 generated files with directives between, around and in the parts of calls (4 seeds). Each was also written out as each reading has it, with blank lines for what is left out, and scanned. All that these scans report is reported for the file, in both modes, but for a constant that is passed with a directive between (`SHA-1` through `const string K`): that call is reported as chosen at run time. The old version misses 278 selections in the first 1,500 files with `--no-syntax` and 241 without.
 - **C# with a known answer:** the 13,266 calls of the last round again: none missed, none reported twice.
 - **Regression tests:** `untrusted/tests/fifteenth.rs`, four tests in `tests/call_forms.rs`, and four inputs in `fuzz/corpus/redact`. The generators are the author's, so this says nothing about forms that they do not make.
+- **Negative control:** the same tests and inputs on the code of `876d2dd`, in a checkout of its own: all four new tests of `call_forms.rs` fail, and the replay of the corpus fails on three of the four inputs. The fourth, `regression-value-after-an-escape`, passes there too: the old check left out the run after the escape, which is the gap in the check that is closed now.
+- **Real code:** 69 published Rust packages for cryptography, TLS and HTTP, scanned by both versions with `--no-syntax`: 4,616 findings each, with the same places, names and evidence.
 
 ## Statements that said too much
 
@@ -40,7 +42,7 @@ The sentence in SECURITY_ASSUMPTIONS.md that said too much is replaced.
 ## The time tests
 
 - `signs_in_time.rs` stays as it is; the review calls it slightly weaker and acceptable.
-- `ten_thousand_wrappers_finish_in_time` failed once on a slow machine of GitHub (2.17 s, limit 2 s) and passed when it ran again. It now takes the best of up to five attempts. The limit is the same.
+- `ten_thousand_wrappers_finish_in_time` failed once on a slow machine of GitHub (2.17 s, limit 2 s) and passed when it ran again. It now takes the best of up to five attempts. The limit is the same. The test sits in `ast/wrappers.rs`, which is gated, so that file needs a review of its new content too.
 
 ## Open
 
