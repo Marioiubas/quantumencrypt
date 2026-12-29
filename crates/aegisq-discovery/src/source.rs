@@ -1289,17 +1289,23 @@ impl LineState {
     /// same family, with every size, curve and mode that `a` has. RSA after
     /// RSA-2048 adds nothing; RSA-1024 after RSA-4096 is another key.
     fn covers(&self, a: &Algorithm) -> bool {
-        let within = |new: &Option<String>, old: &Option<String>| new.is_none() || new == old;
-        self.names.contains(&a.name)
-            || (a.family != Family::Other
-                && a.family != Family::HybridKem
-                && self.seen.iter().any(|s| {
-                    s.family == a.family
-                        && within(&a.parameter_set, &s.parameter_set)
-                        && within(&a.curve, &s.curve)
-                        && within(&a.mode, &s.mode)
-                }))
+        self.names.contains(&a.name) || self.seen.iter().any(|s| says(s, a))
     }
+
+    /// Whether another algorithm of the line says all that `a` says, and more.
+    fn says_more(&self, a: &Algorithm) -> bool {
+        self.seen.iter().any(|s| says(s, a) && !says(a, s))
+    }
+}
+
+/// Whether `s` has the family of `a` and every size, curve and mode of it.
+fn says(s: &Algorithm, a: &Algorithm) -> bool {
+    let within = |new: &Option<String>, old: &Option<String>| new.is_none() || new == old;
+    !matches!(a.family, Family::Other | Family::HybridKem)
+        && s.family == a.family
+        && within(&a.parameter_set, &s.parameter_set)
+        && within(&a.curve, &s.curve)
+        && within(&a.mode, &s.mode)
 }
 
 /// What a file reports already.
@@ -1630,13 +1636,24 @@ pub fn scan_source_with(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
 /// returned for following across files.
 pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::Analysis>) -> SourceScan {
     let text: &str = &line_ends(text);
-    let mut scan = scan_lines(lang, rel_path, text, syntax, None, &[]);
     // A tree and a text read from its start know nothing of `#if`: a part that is
     // left out can hold anything, and a call can have a directive in it.
-    for part in code::Code::branches(lang, text) {
-        let more = scan_lines(lang, rel_path, text, None, Some(part), &scan.findings);
+    let parts = code::Code::branches(lang, text);
+    let context = Context::with(text, parts.iter().map(code::Code::text).collect());
+    let mut scan = scan_lines(lang, rel_path, text, syntax, None, &[], &context);
+    for part in &parts {
+        let more = scan_lines(lang, rel_path, text, None, Some(part), &scan.findings, &context);
         scan.findings.extend(more.findings);
         scan.incomplete |= more.incomplete;
+    }
+    if !parts.is_empty() {
+        // One reading can know more of a call than another one before it: `RSA`
+        // and `RSA-2048` for one call say it twice.
+        let known = Reported::of(&scan.findings);
+        scan.findings.retain(|f| {
+            let line = f.location.line.and_then(|l| known.lines.get(&l.checked_sub(1)?));
+            !line.zip(f.algorithm.as_ref()).is_some_and(|(line, a)| line.says_more(a))
+        });
     }
     scan
 }
@@ -1648,8 +1665,9 @@ fn scan_lines(
     rel_path: &str,
     text: &str,
     syntax: Option<&crate::ast::Analysis>,
-    only: Option<code::Code>,
+    only: Option<&code::Code>,
     before: &[Finding],
+    context: &Context,
 ) -> SourceScan {
     let mut out = Vec::new();
     let mut offset = 0;
@@ -1668,12 +1686,12 @@ fn scan_lines(
     // Each line is read twice: by itself, and as what comes before it, or the
     // tree, says (module `code`). What either reading finds counts.
     let alone = only.is_some();
-    let whole = only.or_else(|| code::Code::read(lang, text, syntax));
+    let read = if alone { None } else { code::Code::read(lang, text, syntax) };
+    let whole = only.or(read.as_ref());
     // For each reading, the line from which lines are joined again, and the
     // brackets open there.
     let (mut chain_ends, mut open) = ([0, 0], (0, false));
     let imports = imports::Imports::read(lang, text, syntax);
-    let context = Context::new(text);
     for (idx, raw) in text.split_inclusive('\n').enumerate() {
         aegisq_core::clock::tick();
         let line_start = offset;
@@ -1710,7 +1728,7 @@ fn scan_lines(
                     doubt: call.doubt,
                 };
                 let before = out.len();
-                scan_segment(lang, rel_path, &seg, &|r, _| call.accepts(r.start), &mut states, &context, &mut out);
+                scan_segment(lang, rel_path, &seg, &|r, _| call.accepts(r.start), &mut states, context, &mut out);
                 for q in imports.qualify_call(&call.text) {
                     let matched = lexical::normalise(lang, &q.text);
                     let place = |s: usize| q.place(s);
@@ -1726,7 +1744,7 @@ fn scan_lines(
                         doubt: call.doubt,
                     };
                     let accept = |r: Range<usize>, _: bool| place(r.start).is_some_and(|o| call.accepts(o));
-                    scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
+                    scan_segment(lang, rel_path, &seg, &accept, &mut states, context, &mut out);
                 }
                 let algorithms: Vec<Algorithm> = out[before..].iter().filter_map(|f| f.algorithm.clone()).collect();
                 if !algorithms.is_empty() {
@@ -1749,7 +1767,7 @@ fn scan_lines(
             None if alone => None,
             None => comments.strip(lang, line),
         };
-        let own = whole.as_ref().map(|w| w.line(lang, line_start..offset)).filter(|own| !own.is_empty());
+        let own = whole.map(|w| w.line(lang, line_start..offset)).filter(|own| !own.is_empty());
         // The first reading has it all, with a comment after it at most.
         let same = code.as_ref().zip(own).is_some_and(|(code, own)| code.starts_with(own));
         let mut joined_before = None;
@@ -1765,7 +1783,7 @@ fn scan_lines(
             let live = |s: usize, literal: bool| match syntax {
                 None if alone => {
                     let o = line_start + s;
-                    let start = whole.as_ref().and_then(|w| w.string_at(o));
+                    let start = whole.and_then(|w| w.string_at(o));
                     start.is_none_or(|start| literal && opens_at(start, text.as_bytes(), o))
                 }
                 None => true,
@@ -1798,7 +1816,7 @@ fn scan_lines(
                         doubt: false,
                     };
                     let accept = |r: Range<usize>, literal: bool| live(place(r.start), literal);
-                    scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
+                    scan_segment(lang, rel_path, &seg, &accept, &mut states, context, &mut out);
                 }
                 for q in imports.qualify(&code, idx) {
                     let matched = lexical::normalise(lang, &q.text);
@@ -1819,7 +1837,7 @@ fn scan_lines(
                             doubt: false,
                         };
                         let accept = |r: Range<usize>, literal: bool| q.place(ws + r.start).is_some_and(|o| live(o, literal));
-                        scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
+                        scan_segment(lang, rel_path, &seg, &accept, &mut states, context, &mut out);
                     }
                 }
                 continue;
@@ -1847,14 +1865,14 @@ fn scan_lines(
                 }
             }
             if !again {
-                scan_segment(lang, rel_path, &seg, &|r, literal| live(r.start, literal), &mut states, &context, &mut out);
+                scan_segment(lang, rel_path, &seg, &|r, literal| live(r.start, literal), &mut states, context, &mut out);
             }
             // Names wrapped at the dot, and calls whose arguments are on later
             // lines: the lines are read as one, and what lies on more than one of
             // them counts. `middle`: the first one is in a call that starts earlier.
             let chain_end = &mut chain_ends[usize::from(by_file)];
             let middle = idx > 0 && idx == *chain_end;
-            let read = match &whole {
+            let read = match whole {
                 _ if idx < *chain_end => None,
                 // With a tree there is a text of each call.
                 Some(w) if by_file => syntax.is_none().then(|| w.joined(lang, line_start)).flatten(),
@@ -1889,7 +1907,7 @@ fn scan_lines(
                     doubt: false,
                 };
                 let accept = |r: Range<usize>, literal: bool| j.spans(&r) && live(j.origin(r.start).0, literal);
-                scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
+                scan_segment(lang, rel_path, &seg, &accept, &mut states, context, &mut out);
                 for q in imports.qualify_call(&j.text) {
                     let matched = lexical::normalise(lang, &q.text);
                     let at = |s: usize| q.place(s).map_or(idx, at);
@@ -1910,7 +1928,7 @@ fn scan_lines(
                             .map(|o| j.origin(o))
                             .is_some_and(|(o, row)| live(o, literal) && !imports.covers(text, line_start + o, idx + row))
                     };
-                    scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
+                    scan_segment(lang, rel_path, &seg, &accept, &mut states, context, &mut out);
                 }
             }
             joined_before = read.map(|j| j.text);
@@ -1935,13 +1953,13 @@ fn scan_lines(
                     doubt: false,
                 };
                 let accept = |r: Range<usize>, literal: bool| q.place(r.start).is_some_and(|o| live(o, literal));
-                scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
+                scan_segment(lang, rel_path, &seg, &accept, &mut states, context, &mut out);
             }
         }
     }
     let mut scan = SourceScan { findings: out, incomplete: imports.ran_out(), ..SourceScan::default() };
     if let Some(a) = syntax.filter(|a| cfg!(feature = "experimental-helpers") && (!a.functions.is_empty() || !imports.is_empty())) {
-        helpers::follow(rel_path, text, a, &imports, &mut scan);
+        helpers::follow(rel_path, text, a, &imports, context, &mut scan);
     }
     scan
 }

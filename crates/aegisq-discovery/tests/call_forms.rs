@@ -825,3 +825,79 @@ fn a_file_of_csharp_with_directives_has_no_more_findings_than_calls() {
         c = new HMACMD5(\n key);\n}";
     analysed("A.cs", &format!("class A {{\n{code}\n}}\n"), &["8 SHA-1", "10 RSA-1024", "11 RSA-1024", "24 HMAC-MD5"]);
 }
+
+/// A-2 of the review of `876d2dd`: what is a literal in one part of an `#if` and
+/// not in another is chosen at run time, and so is what a middle part has.
+#[test]
+fn a_choice_in_one_part_of_csharp_is_a_choice() {
+    let create = |parts: &str| format!("class A {{\nvoid F() {{\nvar h = HashAlgorithm.Create(\n{parts}\n);\n}} }}\n");
+    for (parts, want) in [
+        ("#if A\n\"SHA256\"\n#else\nS.Name\n#endif", &["3 ?", "3 SHA-256"][..]),
+        ("#if A\nS.Name\n#else\n\"SHA256\"\n#endif", &["3 ?", "3 SHA-256"]),
+        ("#if A\n#else\nS.Name\n#endif", &["3 ?"]),
+        ("#if A\nS.Name\n#endif", &["3 ?"]),
+        ("#if A\n\"SHA256\"\n#elif B\n\"MD5\"\n#else\n\"SHA512\"\n#endif", &["3 ?", "3 SHA-256", "3 SHA-512"]),
+        ("#if A\n\"SHA256\"\n#elif B\nS.Name\n#endif", &["3 ?", "3 SHA-256"]),
+        // Nothing is open here.
+        ("#if A\n\"SHA256\"\n#elif B\n#else\n\"SHA512\"\n#endif", &["3 SHA-256", "3 SHA-512"]),
+        ("#if A\n\"SHA256\"\n#else\n\"SHA512\"\n#endif", &["3 SHA-256", "3 SHA-512"]),
+        ("#if A\n\"SHA256\"\n#elif B\n\"SHA512\"\n#endif", &["3 SHA-256", "3 SHA-512"]),
+        ("#if A\n#endif\n\"SHA256\"", &["3 SHA-256"]),
+    ] {
+        both("A.cs", &create(parts), want);
+    }
+}
+
+/// B-1 to B-4 of the same review.
+#[test]
+fn a_part_of_csharp_that_is_alone_is_read_as_taken_and_as_left_out() {
+    let f = |code: &str| format!("class A {{\nvoid F() {{\n{code}\n}} }}\n");
+    let comments = "// c\n".repeat(60);
+    for (code, want) in [
+        // One call, said once.
+        ("k = new RSACryptoServiceProvider(\n#if A\n#endif\n2048);".to_string(), &["3 RSA-2048"][..]),
+        ("var h = HashAlgorithm\n#if TRACE\n.Log(\"x\")\n#endif\n.Create(\"MD5\");".to_string(), &["3 MD5"]),
+        // With a choice of two parts elsewhere in the file.
+        ("#if A\nint q;\n#else\n#endif\nvar h = HashAlgorithm\n#if T\n.Log(1)\n#endif\n.Create(\"MD5\");".to_string(), &["7 MD5"]),
+        ("var h = MD5\n#if A\n.Other()\n#endif\n.Create();".to_string(), &["3 MD5"]),
+        (format!("var h = HashAlgorithm\n#if A\n{comments}#endif\n.Create(\"MD5\");"), &["3 MD5"]),
+        ("h = new\n#if A\n#endif\n HMACMD5(k);".to_string(), &["3 HMAC-MD5"]),
+        ("h = new\n HMACMD5(k);".to_string(), &["3 HMAC-MD5"]),
+    ] {
+        both("A.cs", &f(&code), want);
+    }
+}
+
+/// B-8: the readings of a file do not use up what one of them may read.
+#[test]
+fn a_literal_in_a_file_with_directives_is_no_choice() {
+    let nested = format!("x = {}n{};\n", "HashAlgorithm.Create(".repeat(20), ")".repeat(20));
+    let code = format!(
+        "class A {{\n#if A\n#else\n#endif\nvoid F() {{\n{}{}}} }}\n",
+        nested.repeat(400),
+        "h = HashAlgorithm.Create(\"SHA256\");\n".repeat(3)
+    );
+    for syntax in [true, false] {
+        assert_eq!(scanned("A.cs", &code, syntax).1.runtime_selections.len(), 8000, "syntax {syntax}");
+    }
+}
+
+/// A-3: the evidence of what one part of an `#if` holds shows no value that has
+/// its name before the `#if`.
+#[test]
+fn a_secret_of_one_part_of_csharp_is_masked() {
+    for (code, names) in [
+        ("var password =\n#if DEBUG\n\"swordfish42\"; var h = SHA1\n#else\n\"hunter2xyzzy\"; var h = SHA1\n#endif\n.Create();", 2),
+        ("Login(password:\n#if DEBUG\n\"swordfish42\", MD5.Create());\n#else\n\"hunter2xyzzy\", MD5.Create());\n#endif", 2),
+        ("Login(password:\n#if DEBUG\n\"swordfish42\", HashAlgorithm.Create(n));\n#else\n\"hunter2xyzzy\", HashAlgorithm.Create(n));\n#endif", 2),
+    ] {
+        for syntax in [true, false] {
+            let mut stats = ScanStats::default();
+            let code = format!("class A {{\nvoid F() {{\n{code}\n}} }}\n");
+            let found = scan_bytes_with("A.cs", code.as_bytes(), time::OffsetDateTime::UNIX_EPOCH, syntax, &mut stats);
+            let shown: Vec<&String> = found.iter().map(|f| &f.evidence).chain(stats.runtime_selections.iter().map(|r| &r.evidence)).collect();
+            assert_eq!(shown.len(), names, "syntax {syntax}: {code}: {shown:?}");
+            assert!(!shown.iter().any(|e| e.contains("swordfish") || e.contains("hunter2")), "syntax {syntax}: {code}: {shown:?}");
+        }
+    }
+}

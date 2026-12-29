@@ -41,7 +41,8 @@ const MAX_SYNTHETIC_LINES: usize = 256;
 /// - A run that `mask_secrets` masks alone is masked in any context. This
 ///   holds only for a whole run, so the runs at a cut edge, next to a mask or
 ///   next to a backslash are left out, and those with `-` or `_`, which may
-///   separate the values of a list.
+///   separate the values of a list. The two digits of `%2f`, `%2b` and `%3d`
+///   are not part of the run after them.
 fn unredacted(e: &str) -> Option<&str> {
     let hex = |run: &&str| run.len() >= 16 && run.bytes().any(|b| b.is_ascii_digit()) && run.bytes().any(|b| b.is_ascii_alphabetic());
     if let Some(run) = e.split(|c: char| !c.is_ascii_hexdigit()).find(hex) {
@@ -57,6 +58,8 @@ fn unredacted(e: &str) -> Option<&str> {
             end += 1;
             continue;
         }
+        let sign = start > 0 && b[start - 1] == b'%' && ["2b", "2B", "2f", "2F", "3d", "3D"].iter().any(|x| e[start..].starts_with(x));
+        let start = start + if sign { 2 } else { 0 };
         let whole = start > 0
             && !matches!(b[start - 1], b']' | b'\\')
             && !matches!(b.get(end), Some(b'[' | b'\\' | b'='))

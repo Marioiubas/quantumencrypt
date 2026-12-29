@@ -285,7 +285,7 @@ const MAX_NAMINGS: usize = 4096;
 const MAX_EXCERPTS: usize = 200;
 
 /// What is known of the argument of a call.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 enum Choice {
     /// A literal that a rule reads, or none.
     Fixed,
@@ -293,6 +293,8 @@ enum Choice {
     Later,
     /// A value, with its text if that may name an algorithm all the same.
     Value(Option<String>),
+    /// Some of what it can be is in a part of the file that no reading takes.
+    Unread,
 }
 
 /// One call of the list.
@@ -300,6 +302,8 @@ enum Choice {
 struct Call {
     api: &'static str,
     choice: Choice,
+    /// The last byte of its argument, or of what was read for it.
+    end: usize,
 }
 
 impl Call {
@@ -307,7 +311,7 @@ impl Call {
     /// its argument (a constant that was followed) decides.
     fn merge(&mut self, other: Call) {
         match (&self.choice, &other.choice) {
-            (_, Choice::Later) | (Choice::Fixed, _) | (Choice::Value(Some(_)), Choice::Value(_)) => {}
+            (_, Choice::Later) | (Choice::Unread | Choice::Fixed, _) | (Choice::Value(Some(_)), Choice::Value(_)) => {}
             _ => *self = other,
         }
     }
@@ -389,7 +393,7 @@ fn calls_in(lang: Lang, text: &str, cut: bool, work: &mut usize, accept: &dyn Fn
             let bare = match (!m.as_str().ends_with('(')).then(|| statement(lang, text, m.end(), work)).transpose() {
                 Ok(bare) => bare,
                 Err(_) => {
-                    out.push((place, Call { api: p.api, choice: Choice::Value(None) }));
+                    out.push((place, Call { api: p.api, choice: Choice::Value(None), end: place }));
                     continue;
                 }
             };
@@ -403,6 +407,12 @@ fn calls_in(lang: Lang, text: &str, cut: bool, work: &mut usize, accept: &dyn Fn
                     last_argument(p, &text[m.end()..end]).ok_or(End::Text)
                 }
                 (selected, _) => selected,
+            };
+            let last = match selected {
+                // No argument: the bracket after it.
+                Ok("") => text.as_bytes()[m.end()..].iter().take(MAX_NAMING).position(|c| *c == b')').map_or(m.end(), |n| m.end() + n + 1),
+                Ok(a) => a.as_ptr() as usize - text.as_ptr() as usize + a.len(),
+                Err(_) => text.len(),
             };
             let choice = match selected {
                 Ok("") => Choice::Fixed,
@@ -420,7 +430,7 @@ fn calls_in(lang: Lang, text: &str, cut: bool, work: &mut usize, accept: &dyn Fn
                 Err(End::Text) if !cut => Choice::Later,
                 Err(_) => Choice::Value(None),
             };
-            out.push((place, Call { api: p.api, choice }));
+            out.push((place, Call { api: p.api, choice, end: tight.origin(last.max(call + 1) - 1) }));
         }
     }
     out
@@ -452,20 +462,22 @@ pub fn scan(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::
     // The calls by where they start in the file. The same call can be read as
     // it stands, as part of several rendered ones, and with its imported names.
     let mut calls: BTreeMap<usize, Call> = BTreeMap::new();
-    let mut add = |at: usize, call: Call| match calls.entry(at) {
+    let add = |calls: &mut BTreeMap<usize, Call>, at: usize, call: Call| match calls.entry(at) {
         Entry::Occupied(mut e) => e.get_mut().merge(call),
         Entry::Vacant(e) => drop(e.insert(call)),
     };
     // Those in the body of a wrapper, read with the values that a call to it
     // passes: by the line of that call.
     let mut passed: Vec<(usize, Call)> = Vec::new();
-    let mut work = text.len().saturating_mul(WORK).saturating_add(SPARE_WORK);
+    // As in `super::scan_source_full`.
+    let branches = super::code::Code::branches(lang, text);
+    // The calls as each of them has it.
+    let mut apart: Vec<BTreeMap<usize, Call>> = branches.iter().map(|_| BTreeMap::new()).collect();
+    let mut work = text.len().saturating_mul(WORK).saturating_add(SPARE_WORK).saturating_mul(1 + branches.len());
     let mut starts = Vec::new();
     let mut offset = 0;
     let mut comments = lexical::Comments::default();
     let whole = super::code::Code::read(lang, text, syntax);
-    // As in `super::scan_source_full`.
-    let branches = super::code::Code::branches(lang, text);
     for (idx, raw) in text.split_inclusive('\n').enumerate() {
         aegisq_core::clock::tick();
         let line_start = offset;
@@ -481,7 +493,7 @@ pub fn scan(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::
             }
             for (s, c) in found {
                 match call.origin(s) {
-                    Some(at) => add(at, c),
+                    Some(at) => add(&mut calls, at, c),
                     None => passed.push((idx, c)),
                 }
             }
@@ -501,6 +513,7 @@ pub fn scan(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::
             let Some(code) = code else { continue };
             let part = by_file.filter(|_| n > 1);
             let again = n == 1 && same;
+            let calls = n.checked_sub(2).map_or(&mut calls, |n| &mut apart[n]);
             // Read once for the line, however many calls it holds.
             let quotes = OnceCell::new();
             let live = |s: usize| match syntax {
@@ -511,11 +524,11 @@ pub fn scan(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::
             };
             if !again {
                 for (s, c) in calls_in(lang, &code, false, &mut work, &live) {
-                    add(line_start + s, c);
+                    add(calls, line_start + s, c);
                 }
                 for q in imports.qualify(&code, idx) {
                     for (s, c) in calls_in(lang, &q.text, false, &mut work, &|s| q.origin(s).is_some_and(live)) {
-                        add(line_start + q.origin(s).unwrap_or(0), c);
+                        add(calls, line_start + q.origin(s).unwrap_or(0), c);
                     }
                 }
             }
@@ -528,23 +541,45 @@ pub fn scan(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::
                 _ => lexical::joined(lang, &code, raw.len(), &text[offset..], syntax.is_none(), None),
             };
             if let Some(j) = joined {
+                let mut add = |at: usize, end: Option<usize>, mut c: Call| {
+                    let at = line_start + at;
+                    if part.zip(end).is_some_and(|(w, end)| w.skips_in(at..line_start + j.origin(end).0)) {
+                        c.choice = Choice::Unread;
+                    }
+                    add(calls, at, c);
+                };
                 let here = |s: usize| Some(j.origin(s)).filter(|(at, line)| *line == 0 && live(*at)).map(|(at, _)| at);
                 for (s, c) in calls_in(lang, &j.text, false, &mut work, &|s| here(s).is_some()) {
-                    add(line_start + here(s).unwrap_or(0), c);
+                    add(here(s).unwrap_or(0), Some(c.end), c);
                 }
                 for q in imports.qualify_call(&j.text) {
                     let place = |s: usize| q.origin(s).and_then(here).filter(|at| !imports.covers(text, line_start + at, idx));
                     for (s, c) in calls_in(lang, &q.text, false, &mut work, &|s| place(s).is_some()) {
-                        add(line_start + place(s).unwrap_or(0), c);
+                        add(place(s).unwrap_or(0), q.origin(c.end), c);
                     }
                 }
             }
         }
     }
+    // Two readings that differ are of two arguments, and each counts. Where they
+    // agree, the tree can know more of the one argument.
+    let mut calls: BTreeMap<usize, Vec<Call>> = calls.into_iter().map(|(at, c)| (at, vec![c])).collect();
+    let mut places: Vec<usize> = apart.iter().flat_map(|calls| calls.keys().copied()).collect();
+    places.sort_unstable();
+    places.dedup();
+    for at in places {
+        let mut each: Vec<Call> = apart.iter_mut().filter_map(|calls| calls.remove(&at)).collect();
+        each.dedup_by(|a, b| a.choice == b.choice);
+        if let (1, Some(all)) = (each.len(), calls.get_mut(&at)) {
+            all.iter_mut().zip(each).for_each(|(c, other)| c.merge(other));
+        } else {
+            calls.insert(at, each);
+        }
+    }
     let mut known: HashMap<String, bool> = HashMap::new();
     let mut chosen = |c: Call| match c.choice {
         Choice::Fixed => None,
-        Choice::Value(None) | Choice::Later => Some(c.api),
+        Choice::Value(None) | Choice::Later | Choice::Unread => Some(c.api),
         Choice::Value(Some(arg)) => {
             let named = match known.get(&arg) {
                 Some(named) => *named,
@@ -560,15 +595,15 @@ pub fn scan(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::
     };
     // By line, and where on it, if that is known.
     let mut found: Vec<(usize, usize, &'static str)> = Vec::new();
-    for (at, c) in calls {
-        if let Some(api) = chosen(c) {
+    for (at, each) in calls {
+        if let Some(api) = each.into_iter().find_map(&mut chosen) {
             let idx = starts.partition_point(|s| *s <= at).saturating_sub(1);
             found.push((idx, at - starts[idx], api));
         }
     }
     found.extend(passed.into_iter().filter_map(|(idx, c)| Some((idx, 0, chosen(c)?))));
     found.sort_by_key(|(idx, at, _)| (*idx, *at));
-    let context = aegisq_core::untrusted::Context::new(text);
+    let context = aegisq_core::untrusted::Context::with(text, branches.iter().map(super::code::Code::text).collect());
     let mut excerpts = 0;
     // The evidence of a line that is shown from its start.
     let mut whole: Option<(usize, String)> = None;

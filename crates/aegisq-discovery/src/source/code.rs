@@ -31,6 +31,12 @@ pub(super) struct Code {
     gaps: Vec<Range<usize>>,
     /// Its strings, in order.
     strings: Vec<Range<usize>>,
+    /// The parts between two directives that this reading leaves out, in order,
+    /// each with the number of its lines.
+    left_out: Vec<(Range<usize>, usize)>,
+    /// Where a part starts that no reading takes, and that is not empty, in order:
+    /// one between the first and the last of those that exclude each other.
+    middles: Vec<usize>,
 }
 
 impl Code {
@@ -52,8 +58,10 @@ impl Code {
     /// comment.
     ///
     /// One reading takes the first of the parts that exclude each other, and one
-    /// the last, so that a call around them is read as the compiler does. Empty
-    /// for another file.
+    /// the last, so that a call around them is read as the compiler does. An `#if`
+    /// that is alone is taken by the first and left out by the last; if the file
+    /// has some of each, one more reading has the last part and what is alone.
+    /// Empty for another file.
     pub(super) fn branches(lang: Lang, text: &str) -> Vec<Code> {
         if lang != Lang::CSharp || !text.contains('#') {
             return Vec::new();
@@ -111,20 +119,28 @@ impl Code {
         for (r, _) in parts.iter().filter(|(r, n)| *n != Some(usize::MAX) && !r.is_empty()) {
             texts.extend(lexical::texts(lang, &text[r.clone()]).into_iter().map(|(t, c)| (t.start + r.start..t.end + r.start, c)));
         }
-        let choices = if sizes.iter().any(|n| *n > 1) { 2 } else { 1 };
-        let reading = |last: bool| {
+        let (alone, several) = (sizes.contains(&1), sizes.iter().any(|n| *n > 1));
+        let begins = |n: &Option<usize>| n.and_then(|n| branches.get(n)).is_some_and(|(_, of, n)| *n > 0 && n + 1 < sizes[*of]);
+        let middles: Vec<usize> =
+            parts.iter().filter(|(r, n)| begins(n) && !text[r.clone()].trim().is_empty()).map(|(r, _)| r.start).collect();
+        let reading = |last: bool, with_alone: bool| {
             // A branch stands before those in it.
             let mut taken: Vec<bool> = Vec::with_capacity(branches.len());
             for (around, of, n) in &branches {
-                taken.push(*n == if last { sizes[*of] - 1 } else { 0 } && around.is_none_or(|a| taken[a]));
+                let this = if sizes[*of] == 1 { with_alone } else { *n == if last { sizes[*of] - 1 } else { 0 } };
+                taken.push(this && around.is_none_or(|a| taken[a]));
             }
             let out = |n: &Option<usize>| n.is_some_and(|n| !taken.get(n).is_some_and(|t| *t));
             let mut all: Vec<(Range<usize>, bool)> = Vec::with_capacity(texts.len() + parts.len());
             let mut inner = texts.iter().peekable();
+            let mut without = Vec::new();
             for (r, n) in &parts {
                 let left_out = out(n);
                 if left_out && !r.is_empty() {
                     all.push((r.clone(), true));
+                    if *n != Some(usize::MAX) {
+                        without.push((r.clone(), text[r.clone()].matches('\n').count()));
+                    }
                 }
                 while let Some(t) = inner.next_if(|(t, _)| t.start < r.end) {
                     if !left_out {
@@ -132,9 +148,10 @@ impl Code {
                     }
                 }
             }
-            Code::without(lang, text, &all)
+            Some(Code { left_out: without, middles: middles.clone(), ..Code::without(lang, text, &all)? })
         };
-        (0..choices).filter_map(|n| reading(n == 1)).collect()
+        let last = [(true, true)].into_iter().filter(|_| several).chain([(true, false)].into_iter().filter(|_| alone));
+        std::iter::once((false, true)).chain(last).filter_map(|(last, with_alone)| reading(last, with_alone)).collect()
     }
 
     /// `text` with its strings and comments as `texts` has them.
@@ -165,7 +182,18 @@ impl Code {
         }
         // Whole characters were blanked.
         let strings = texts.iter().filter(|(_, comment)| !comment).map(|(r, _)| r.clone()).collect();
-        Some(Code { text: String::from_utf8(out).ok()?, shape, gaps, strings })
+        Some(Code { text: String::from_utf8(out).ok()?, shape, gaps, strings, left_out: Vec::new(), middles: Vec::new() })
+    }
+
+    /// The file as this reading has it.
+    pub(super) fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Whether a part that no reading takes starts in `r`: what a call from the
+    /// one end to the other holds is then not all read.
+    pub(super) fn skips_in(&self, r: Range<usize>) -> bool {
+        self.middles.get(self.middles.partition_point(|m| *m < r.start)).is_some_and(|m| *m < r.end)
     }
 
     /// Where the string starts that byte `at` of the file is in.
@@ -227,10 +255,17 @@ impl Code {
         let mut open = depth_after(&first, 0);
         let (mut at, mut before) = (first.end + 1, first.clone());
         let mut next = None;
-        for n in 1..=2 * LINES {
-            if at >= b.len() {
-                break;
+        // The line, and how many were read: a part that is left out counts as one.
+        let (mut n, mut read) = (0, 0);
+        while read < 2 * LINES && at < b.len() {
+            read += 1;
+            let part = self.left_out.partition_point(|(r, _)| r.start < at);
+            if let Some((r, lines)) = self.left_out.get(part).filter(|(r, _)| r.start == at) {
+                at = r.end;
+                n += lines;
+                continue;
             }
+            n += 1;
             let line = line_at(at);
             let code = self.text[line.clone()].trim();
             // Nothing, or a comment, or a line of the preprocessor in the arguments.
@@ -242,7 +277,7 @@ impl Code {
                 break;
             }
             let size = out.text.len() + code.len() + 1;
-            if n > LINES || size > super::MAX_LINE {
+            if read > LINES || size > super::MAX_LINE {
                 next.get_or_insert(n);
             }
             if size > 2 * super::MAX_LINE {

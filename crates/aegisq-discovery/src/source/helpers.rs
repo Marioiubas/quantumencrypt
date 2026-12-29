@@ -244,8 +244,14 @@ impl Reported {
 
 /// Follow the file's own helpers to their calls in the file, and list
 /// the bare calls of imported names for helpers elsewhere.
-pub(super) fn follow(rel_path: &str, text: &str, syntax: &crate::ast::Analysis, imports: &Imports, scan: &mut SourceScan) {
-    let context = Context::new(text);
+pub(super) fn follow(
+    rel_path: &str,
+    text: &str,
+    syntax: &crate::ast::Analysis,
+    imports: &Imports,
+    context: &Context,
+    scan: &mut SourceScan,
+) {
     let helpers = helpers(&syntax.functions, &scan.findings);
     let by_name: HashMap<&str, &Helper> = helpers.iter().map(|h| (h.name.as_str(), h)).collect();
     // Every definition of each helper's name (at most MAX_DEFINITIONS:
@@ -398,7 +404,7 @@ mod tests {
         let a = crate::ast::analyze(g, src).expect("parses");
         let mut scan = SourceScan { findings: super::super::scan_source_with(lang, path, src, Some(&a)), ..SourceScan::default() };
         let imports = Imports::read(lang, src, Some(&a));
-        follow(path, src, &a, &imports, &mut scan);
+        follow(path, src, &a, &imports, &Context::new(src), &mut scan);
         scan
     }
 
@@ -511,7 +517,7 @@ mod tests {
         }
         let mut scan = SourceScan { findings: super::super::scan_source(Lang::Python, "big.py", &src), ..SourceScan::default() };
         let t0 = std::time::Instant::now();
-        follow("big.py", &src, &a, &Imports::read(Lang::Python, &src, None), &mut scan);
+        follow("big.py", &src, &a, &Imports::read(Lang::Python, &src, None), &Context::new(&src), &mut scan);
         assert!(t0.elapsed() < std::time::Duration::from_secs(5), "{:?}", t0.elapsed());
         assert_eq!(scan.helpers.len(), MAX_HELPERS);
         assert_eq!(scan.findings.iter().filter(|f| f.notes.iter().any(|n| n.contains("followed helper"))).count(), MAX_HELPERS);

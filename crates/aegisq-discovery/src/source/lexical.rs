@@ -1446,7 +1446,7 @@ fn open_brackets(lang: Lang, line: &str, inside: bool, open: usize) -> (usize, u
 }
 
 /// What a line ends or the next one starts with when a call is wrapped
-/// between a receiver and its member, or before its argument list.
+/// between a receiver and its member, before its argument list, or after `new`.
 fn joins(lang: Lang, before: &str, after: &str) -> bool {
     let before = without_comment(lang, before);
     let after = after.strip_prefix("/*").and_then(|a| a.split_once("*/")).map_or(after, |(_, a)| a.trim_start());
@@ -1465,6 +1465,14 @@ pub(super) fn wraps(before: &str, after: &str) -> bool {
         || before.ends_with("::")
         || before.ends_with("->")
         || (after.starts_with('(') && before.bytes().last().is_some_and(is_ident))
+        || (after.starts_with(|c: char| c.is_alphabetic() || c == '_') && ends_with_new(before))
+}
+
+/// Whether `before` ends with the keyword `new`, and not with a member of that
+/// name (`Digest.new` in Ruby).
+fn ends_with_new(before: &str) -> bool {
+    let of = |b: u8| is_ident(b) || matches!(b, b'.' | b':' | b'$' | b'@' | b'>');
+    before.strip_suffix("new").is_some_and(|b| !b.bytes().last().is_some_and(of))
 }
 
 /// `line` without the block comments at its end, the last one closed or not.

@@ -16,6 +16,15 @@ Decided by the owner on 2026-12-23 (docs/REVIEW_GATES.md). The reviewer must be 
 
 `aegisq scan` starts itself once more, as the hidden command `parser-process`, to run the C parsers for source code. When they crash, use too much memory (over 1 GiB of address space; Linux only) or do not answer within 5 seconds, that one file is scanned with line rules only and the scan is incomplete. Before, such a file could end the whole scan, or use all memory of the machine. The findings are the same. A scan of many source files takes longer: 2.8 s instead of 2.0 s for AegisQ's own code. The process is not a sandbox. Library users choose with the new `ScanOptions::parser`; the default parses in the caller's process as before (docs/THREAT_MODEL.md, T5b).
 
+### Fixes after the AI review of `876d2dd` (2026-12-29)
+
+The review and the author's answer are in [docs/review/ai/2026-12-28-876d2dd](docs/review/ai/2026-12-28-876d2dd/SUMMARY.md). What changes for a user:
+
+- **Masking (security)**: a value next to `%2f`, `%2b`, `%3d`, `\u002f` or another escape of this kind is masked wherever it is masked alone. Before, the text was looked at as a whole, and `x=…%3d` could show the value. In turn, only the part with the value is masked now where the rest of an address does not look random.
+- **Masking (security)**: in C#, a value whose name stands before an `#if` is masked in each of its parts, also where the first part ends the statement.
+- **Source code**: in C#, a call that selects its algorithm (`HashAlgorithm.Create(`) is reported as chosen at run time where one part of an `#if` has a literal and another a name, or where a middle part (`#elif`) has some of it. An `#if` without `#else` is also read as left out. A long comment in a part that is left out hides no call, and one call is no longer reported with and without the size of its key.
+- **Source code**: a call with a line end after `new` is found with `--no-syntax` too.
+
 ### Fixes after the fuzz campaign and the AI review of `c2c2a5e` (2026-12-28)
 
 What the campaign found is in [fuzz/QUALIFICATION.md](fuzz/QUALIFICATION.md), the review and the author's answer in [docs/review/ai/2026-12-28-c2c2a5e](docs/review/ai/2026-12-28-c2c2a5e/SUMMARY.md). What changes for a user:

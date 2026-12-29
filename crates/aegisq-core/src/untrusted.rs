@@ -264,7 +264,7 @@ pub fn redact(s: &str) -> String {
 /// boundary). What stands before `start` decides with it: when the excerpt
 /// begins in the middle of a secret, the rest of the secret is masked too.
 pub fn redact_from(s: &str, start: usize) -> String {
-    excerpt("", s, start)
+    excerpt(&[], s, start)
 }
 
 /// What is open at each place of a file: the call or the secret name that the
@@ -272,7 +272,7 @@ pub fn redact_from(s: &str, start: usize) -> String {
 /// for the first excerpt.
 pub struct Context<'a> {
     s: &'a str,
-    read: LazyCell<Around, Box<dyn FnOnce() -> Around + 'a>>,
+    read: LazyCell<Vec<Around>, Box<dyn FnOnce() -> Vec<Around> + 'a>>,
 }
 
 /// A file as the rules read it, and what is open in it.
@@ -284,18 +284,15 @@ struct Around {
 
 impl<'a> Context<'a> {
     pub fn new(s: &'a str) -> Self {
-        let read = move || {
-            let (text, gaps) = match Visible::of(s) {
-                Visible::All(s) => (s.to_string(), Vec::new()),
-                Visible::Some(text, gaps) => (text, gaps),
-            };
-            let text = plain_blanks(&text).unwrap_or(text);
-            let text = plain_spaces(&text).unwrap_or(text);
-            let mut reader = Reader::new(&text, true);
-            reader.read(Pass::default());
-            let places = reader.places.unwrap_or_default();
-            Around { text: Visible::Some(text, gaps), places }
-        };
+        Self::with(s, Vec::new())
+    }
+
+    /// [`Self::new`] for a file that can be read in other ways too, as one with
+    /// parts that exclude each other: `others` are its text with blanks for what
+    /// such a reading leaves out, so that all else is where it is in `s`. What
+    /// is secret in one of the readings is masked.
+    pub fn with(s: &'a str, others: Vec<&'a str>) -> Self {
+        let read = move || std::iter::once(s).chain(others).map(Around::of).collect();
         Context { s, read: LazyCell::new(Box::new(read)) }
     }
 
@@ -306,14 +303,34 @@ impl<'a> Context<'a> {
         crate::clock::tick();
         // The rules read the text from here on.
         let from = clip_at(shown, start.min(shown.len()), CONTEXT);
-        let at = self.read.text.place(boundary(self.s, (origin + from).min(self.s.len())));
-        let s = self.read.text.text();
-        let before = self.read.before(at) + &self.read.property(at).unwrap_or_default() + &command_before(s, at);
+        let at = boundary(self.s, (origin + from).min(self.s.len()));
+        let mut before: Vec<String> = self.read.iter().map(|r| r.all_before(at)).collect();
+        before.sort_unstable();
+        before.dedup();
         excerpt(&before, shown, start)
     }
 }
 
 impl Around {
+    fn of(s: &str) -> Around {
+        let (text, gaps) = match Visible::of(s) {
+            Visible::All(s) => (s.to_string(), Vec::new()),
+            Visible::Some(text, gaps) => (text, gaps),
+        };
+        let text = plain_blanks(&text).unwrap_or(text);
+        let text = plain_spaces(&text).unwrap_or(text);
+        let mut reader = Reader::new(&text, true);
+        reader.read(Pass::default());
+        let places = reader.places.unwrap_or_default();
+        Around { text: Visible::Some(text, gaps), places }
+    }
+
+    /// What stands before the place `at` of the file and decides on what is there.
+    fn all_before(&self, at: usize) -> String {
+        let at = self.text.place(at);
+        self.before(at) + &self.property(at).unwrap_or_default() + &command_before(self.text.text(), at)
+    }
+
     /// A text that opens what is open at `at`.
     fn before(&self, at: usize) -> String {
         let s = self.text.text();
@@ -346,8 +363,9 @@ impl Around {
     }
 }
 
-/// The excerpt of `s` from `start` on, where `before` stands before `s`.
-fn excerpt(before: &str, s: &str, start: usize) -> String {
+/// The excerpt of `s` from `start` on, where each text of `before` can stand
+/// before `s`.
+fn excerpt(before: &[String], s: &str, start: usize) -> String {
     let start = boundary(s, start.min(s.len()));
     let start = start + (s[start..].len() - s[start..].trim_start().len());
     let from = boundary(s, start.saturating_sub(CONTEXT));
@@ -362,7 +380,7 @@ fn excerpt(before: &str, s: &str, start: usize) -> String {
         }
     }
     let mut spans = secret_spans(read, false);
-    if !before.is_empty() {
+    for before in before.iter().filter(|b| !b.is_empty()) {
         let whole = secret_spans(&format!("{before}{read}"), false);
         let inside = whole.into_iter().filter(|r| r.end > before.len());
         spans.extend(inside.map(|r| r.start.saturating_sub(before.len())..r.end - before.len()));
@@ -5686,7 +5704,12 @@ fn random_runs(s: &str, runs: &[Range<usize>], keep_digests: bool, spans: &mut V
                 .any(|(p, n)| (s[..r.start].ends_with(p) && r.len() == *n) || (r.len() == n + p.len() && s[r.clone()].starts_with(p)))
     };
     for r in runs {
-        if r.len() >= MIN_RANDOM && !digest(r) && !is_go_version(&s[r.clone()]) && (is_random(&plain(r)) || has_long_hex(&s[r.clone()])) {
+        if r.len() < MIN_RANDOM || digest(r) || is_go_version(&s[r.clone()]) {
+            continue;
+        }
+        if !is_random(&plain(r)) {
+            between_escapes(s, r, spans);
+        } else {
             // In a path of words with one random part, only that part.
             let (mut at, mut parts) = (r.start, Vec::new());
             let path = s[r.clone()].split('/').all(|p| {
@@ -5695,6 +5718,8 @@ fn random_runs(s: &str, runs: &[Range<usize>], keep_digests: bool, spans: &mut V
                 let random = p.len() >= MIN_RANDOM && is_random(p);
                 if random {
                     parts.push(after_kind(s, part));
+                } else {
+                    between_escapes(s, &part, spans);
                 }
                 random || is_words(p)
             });
@@ -5730,6 +5755,35 @@ fn random_runs(s: &str, runs: &[Range<usize>], keep_digests: bool, spans: &mut V
                 }
             }
         }
+    }
+}
+
+/// The parts of the run `r` between its escapes that are secret by themselves,
+/// where the run as a whole does not look so: `%3d` after a value, or a path in an
+/// address before it, must not decide on it. A report shows the escape as it is
+/// written: the digits of `\u002f` count with those after it.
+fn between_escapes(s: &str, r: &Range<usize>, spans: &mut Vec<Range<usize>>) {
+    let b = s.as_bytes();
+    // An escape before the run is part of it but for its sign.
+    let lead = r.start.checked_sub(1).map_or(0, |sign| escaped(&b[sign..]).saturating_sub(1));
+    let (mut from, mut escape) = (r.start + lead, r.start);
+    let mut at = from;
+    while at <= r.end {
+        let n = if at < r.end { escaped(&b[at..r.end]) } else { 1 };
+        if n == 0 {
+            at += 1;
+            continue;
+        }
+        // Without escapes the run is what was looked at.
+        if from < at && at - from < r.len() {
+            let part = &s[from..at];
+            let random = part.len() >= MIN_RANDOM && is_random(part) && !is_go_version(part);
+            if random || has_long_hex(&s[escape..at]) {
+                spans.push(from..at);
+            }
+        }
+        (escape, from) = (at, at + n);
+        at += n;
     }
 }
 
