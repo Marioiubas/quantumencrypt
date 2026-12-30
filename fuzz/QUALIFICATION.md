@@ -44,15 +44,16 @@ The record must show exactly one job `Fuzz <target>` of that run and attempt, at
 
 ## State on 2026-12-30, twenty-third candidate
 
-1,343.53 hours are recorded and **211.63 of 960 qualify**, all at the twenty-third candidate, `a26df37`. No target has 24 yet.
+1,733.56 hours are recorded and **601.13 of 960 qualify**, all at the twenty-third candidate, `a26df37`. No target has 24 yet.
 
 | Run at this candidate | Seconds a target | Result |
 |---|---:|---|
 | Short, [52607738841](https://github.com/Marioiubas/quantumencrypt/actions/runs/52607738841) | 900, then `minimise` | All 40 targets finished without a crash |
 | Long 1, [52621543832](https://github.com/Marioiubas/quantumencrypt/actions/runs/52621543832) | 18,000 | All 40 targets finished without a crash |
-| Long 2, [52674687651](https://github.com/Marioiubas/quantumencrypt/actions/runs/52674687651) | 18,000 | Not recorded yet. `ast_ts` and `elf_pe` were lost, see below |
+| Long 2, [52674687651](https://github.com/Marioiubas/quantumencrypt/actions/runs/52674687651) | 18,000 | 38 targets finished without a crash. `ast_ts` and `elf_pe` were lost, see below |
+| Long 3, [52720390224](https://github.com/Marioiubas/quantumencrypt/actions/runs/52720390224) | 18,000 | All 40 targets finished without a crash |
 
-**Two jobs of the second long run were lost.** GitHub ended `ast_ts` and `elf_pe` with "The hosted runner lost communication with the server", at different times. No log, no input and no hours were kept, so neither gets hours from that run and both need one more. The cause is not known. GitHub names a lost network and a machine short of memory or processor time as possible causes. Against memory: the fuzzer ends itself at 2 GB, or at one allocation over 256 MB, and in the first long run the two peaked at 1,339 MB and 850 MB. A crash of the fuzzer would have left a log and the input. But which input was running cannot be known, so this is an open observation, not a clean result.
+**Two jobs of the second long run were lost.** GitHub ended `ast_ts` and `elf_pe` with "The hosted runner lost communication with the server", at different times. No log, no input and no hours were kept, so neither gets hours from that run and both need one more. The cause is not known. GitHub names a lost network and a machine short of memory or processor time as possible causes. Against memory: the fuzzer ends itself at 2 GB, or at one allocation over 256 MB, and in the first long run the two peaked at 1,339 MB and 850 MB. A crash of the fuzzer would have left a log and the input. But which input was running cannot be known, so this is an open observation, not a clean result. In the third long run both finished without a crash.
 
 ## State on 2026-12-29, sixth candidate of the day
 
