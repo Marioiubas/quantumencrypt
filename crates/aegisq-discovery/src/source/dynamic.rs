@@ -261,7 +261,8 @@ fn is_literal(lang: Lang, arg: &str) -> bool {
                 escaped = d == '\\' && !escaped;
                 end
             });
-            !interpolated && close == Some(arg.len() - 2)
+            // A quotation mark alone is a literal that goes on after the text.
+            !interpolated && close.is_some_and(|close| close + 2 == arg.len())
         }
         // WebCrypto's algorithm object: fixed when its `name` is a literal.
         '{' if lang == Lang::Js => WEB_NAME.is_match(arg),
@@ -660,6 +661,9 @@ mod tests {
         assert_eq!(apis(Lang::Ruby, rb), [(1, "OpenSSL::Digest/Cipher.new"), (3, "OpenSSL::HMAC")]);
         let php = "$h = hash($algo, $d);\n$h = hash('md5', $d);\n$h = hash(\"sha$n\", $d);\n$o->hash($a);\n$c = openssl_encrypt($d, $method, $k);\n";
         assert_eq!(apis(Lang::Php, php), [(1, "hash()"), (3, "hash()"), (5, "openssl_encrypt()")]);
+        // A literal that starts at the end of a line without brackets.
+        let rb = "d = OpenSSL::Digest.new '\nh = OpenSSL::HMAC.new k, \"\nMD5\"\nd = OpenSSL::Digest.new ''\n";
+        assert_eq!(apis(Lang::Ruby, rb)[..2], [(1, "OpenSSL::Digest/Cipher.new"), (2, "OpenSSL::HMAC")]);
         // Go and Rust have no pattern yet (matrix row C16).
         assert!(apis(Lang::Go, "h := crypto.Hash(id).New()\n").is_empty());
     }
