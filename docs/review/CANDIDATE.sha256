@@ -1,7 +1,7 @@
 # The frozen implementation candidate (docs/CANDIDATE.md). Written by
 # `cargo xtask candidate --write`; a new pin needs the owner's approval.
-# commit: 69b9e4f06453d3e1b04e5c726f99c8b338966ff53b7e3636d2982e6fb3414d64
-# implementation digest: be8e1fd6d9f7fa13e92b44cb42dd8fbf7239fc6ee45da5073d96614400f92410
+# commit: e7f854c1f1f98c3622b131d59732475d42de491d05ba887cba475f9d69975170
+# implementation digest: 3ee6f16a033bfcb5a86f58835550a1c0642b3c45fd652e405531591177f9bc62
 7173033f35bee94c14ca8251739828f762cebfd323729fc97f1b746880d7cdf4  .cargo/config.toml
 2d8198d1648aa547e7da0dcf5bcd437e8773aa0a3091aa9301a7c21827b31c1b  Cargo.lock
 a741d8ab9c87466374815fdf2e4d7b251b280c80e4140df3180de34535f63912  Cargo.toml
@@ -101,7 +101,7 @@ fac6f4a8e3b469b2e68e843b9f9d95672b991f5da26e381d9d861504b7149d2e  crates/aegisq-
 a2394dc48e3fd6fe4a0b7500a14635159e937120f1491c7197060f3ccfa8f137  crates/aegisq-discovery/src/binary/oci.rs
 ae893b93640c3c2e19ef6c8ef010c46d2adaa0524e8cab432b8f6f4c3c50ca92  crates/aegisq-discovery/src/deps.rs
 e379775113404941d819ba7b62f0556f671d27043fdc88b2d496bdce83e44132  crates/aegisq-discovery/src/fsread.rs
-877b5bdfa280304126bdf7bae362e605396ff7d8efb9d092c046cbd7d569b2f8  crates/aegisq-discovery/src/fuzz.rs
+42f4649053b1cb8583af644badca18c36cffcf5d674c1ce70ad83417c562e309  crates/aegisq-discovery/src/fuzz.rs
 652a252eb073a72f13a66f28e37b67de66959cfead17f05663d1ca2aa7a9b651  crates/aegisq-discovery/src/kms/cli_json.rs
 c98487dde35e6140679954d411d698e985e7b35b2f013223e5284711ed6bd89c  crates/aegisq-discovery/src/kms/expression_tests.rs
 2f6185b11e6c3d432b8889b24c039dff38b933a8c811047e10c499ca9f3ea6ed  crates/aegisq-discovery/src/kms/mod.rs

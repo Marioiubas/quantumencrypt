@@ -1,14 +1,14 @@
 # The frozen implementation candidate
 
-Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the **twenty-fourth candidate**, of 2026-12-31. The fifth long fuzz run of the twenty-third, `a26df37`, found a fault in how a call of Ruby without brackets is read ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)). This one holds the fix, one line in a file that is not gated. The twentieth AI review looked at it and asked for no change of code ([summary](review/ai/2026-12-31-69b9e4f/SUMMARY.md)). Written by the implementing agent. Freezing a candidate is not a review.
+Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the **twenty-fifth candidate**, of 2026-12-31. The first long fuzz run of the twenty-fourth, `69b9e4f`, stopped at one of its own checks, which asked for too much ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)). The checks are part of what is frozen (`crates/aegisq-discovery/src/fuzz.rs`), so correcting one makes a new candidate. No product code changed. The correction has not been reviewed yet. Written by the implementing agent. Freezing a candidate is not a review.
 
 | | |
 |---|---|
-| Implementation commit | `69b9e4f06453d3e1b04e5c726f99c8b338966ff53b7e3636d2982e6fb3414d64` (`dev/2.x`) |
-| Implementation digest | `be8e1fd6d9f7fa13e92b44cb42dd8fbf7239fc6ee45da5073d96614400f92410` |
+| Implementation commit | `e7f854c1f1f98c3622b131d59732475d42de491d05ba887cba475f9d69975170` (`dev/2.x`) |
+| Implementation digest | `3ee6f16a033bfcb5a86f58835550a1c0642b3c45fd652e405531591177f9bc62` |
 | Files | 220 (51 of them the vendored HCL parser), listed with their SHA-256 in [review/CANDIDATE.sha256](review/CANDIDATE.sha256) |
 
-This is the candidate that qualification evidence is about: fuzzing hours ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), and a review of its hashes. The [review packages](review/packages/) pin this one, `69b9e4f`. It is not a release and has no tag. `release/1.0` and its candidate rc.1 (`f64be83`) are not touched by it.
+This is the candidate that qualification evidence is about: fuzzing hours ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), and a review of its hashes. The [review packages](review/packages/) pin this one, `e7f854c`. It is not a release and has no tag. `release/1.0` and its candidate rc.1 (`f64be83`) are not touched by it.
 
 ## What is frozen
 
@@ -26,7 +26,7 @@ cargo xtask candidate
 
 It compares every frozen file with the list, and exits 1 on a changed, added or missing one. `scripts/verify.sh` and the CI lint job run it, so a change to the implementation fails both.
 
-The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by path, without the comments). It was recomputed on 2026-12-31 without the tool, from the files as committed at `69b9e4f`, with `git show` and `sha256sum` only, and is the same.
+The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by path, without the comments). It was recomputed on 2026-12-31 without the tool, from the files as committed at `e7f854c`, with `git show` and `sha256sum` only, and is the same.
 
 ## Changing the implementation
 
@@ -68,7 +68,8 @@ The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by pat
 | `c259816`, 2026-12-29 | `c1f8287b…` | The seventeenth AI review ([its summary](review/ai/2026-12-29-c259816/SUMMARY.md)). No hours were lost: none had qualified |
 | `f087e3f`, 2026-12-29 | `7a4260db…` | The eighteenth AI review ([its summary](review/ai/2026-12-29-f087e3f/SUMMARY.md)). No hours were lost: none had qualified |
 | `a26df37`, 2026-12-29 | `44b666e8…` | The fifth long fuzz run found that a quotation mark alone as the argument of a call in Ruby made the analysis of its file fail ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)). The 800.87 qualifying hours of its first five runs, and those of the sixth, no longer count |
-| `69b9e4f`, 2026-12-31 | `be8e1fd6…` | Current |
+| `69b9e4f`, 2026-12-31 | `be8e1fd6…` | The first long fuzz run stopped at a check of the target `kms_json` that was wrong for a file with a key export behind another format ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)). The product did as it should. No hours had been recorded; those of that run count no longer |
+| `e7f854c`, 2026-12-31 | `3ee6f16a…` | Current |
 
 ## What is open in this candidate
 
