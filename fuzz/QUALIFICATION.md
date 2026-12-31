@@ -44,7 +44,13 @@ The record must show exactly one job `Fuzz <target>` of that run and attempt, at
 
 ## State on 2026-12-31, twenty-fifth candidate
 
-2,328.28 hours are recorded and **0 of 960 qualify**. The first long run of the twenty-fourth candidate, `69b9e4f` ([52909056128](https://github.com/Marioiubas/quantumencrypt/actions/runs/52909056128)), stopped `kms_json` after two and a quarter hours. The other 39 targets finished without a crash. The hours of that run are recorded and count for nothing here.
+2,528.30 hours are recorded and **199.71 of 960 qualify**, about 5 for each target. No target has its 24 yet.
+
+| Run at this candidate | Seconds a target | Result |
+|---|---:|---|
+| Long 1, [52950542134](https://github.com/Marioiubas/quantumencrypt/actions/runs/52950542134) | 18,000 | All 40 targets finished without a crash |
+
+The first long run of the twenty-fourth candidate, `69b9e4f` ([52909056128](https://github.com/Marioiubas/quantumencrypt/actions/runs/52909056128)), stopped `kms_json` after two and a quarter hours. The other 39 targets finished without a crash. The hours of that run are recorded and count for nothing here.
 
 **What it found:** a check that was wrong, not a fault of the product. The input starts as a Java class file, goes on with a list of Google keys, and ends as a zip archive. A scan reads the three one after the other and reports the key. Named with `--kms-export`, the same file is read as one export from its first byte; it is none, and AegisQ says so and counts it as not read. The target asked for the same number of keys from both. It asks that no longer of a file that starts as another format (a key store, a class file, an executable, a tar). For every other file, one with a zip archive behind the export too, it asks as before. Input: `corpus/kms_json/regression-export-behind-a-class-file`, a small one made by hand.
 
