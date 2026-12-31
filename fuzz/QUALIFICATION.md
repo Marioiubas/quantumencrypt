@@ -42,9 +42,19 @@ The record must show exactly one job `Fuzz <target>` of that run and attempt, at
 - **Hours measure effort.** They do not show that the code has no bugs.
 - **The nightly compiler and the harnesses are not part of the implementation digest.** The commit in each ledger names the harnesses; the compiler is in the job's log.
 
-## State on 2026-12-30, twenty-third candidate
+## State on 2026-12-31, twenty-fourth candidate
 
-1,733.56 hours are recorded and **601.13 of 960 qualify**, all at the twenty-third candidate, `a26df37`. No target has 24 yet.
+1,933.57 hours are recorded and **0 of 960 qualify**. The fifth long run of the twenty-third candidate, `a26df37`, stopped `scan_file` after two and a half hours.
+
+**What it found:** in Ruby, a call without brackets can have a quotation mark at the end of its line as its argument, when the text goes on in the next line (`OpenSSL::Digest.new "`). Whether that argument is a literal was asked by a subtraction, one less two. A build that checks arithmetic, such as the ones for fuzzing and for tests, stops there. The scan catches this, counts the file as not read and calls itself incomplete, so nothing was reported as clean; but nothing in that file was reported either. A release build does not check, and reads the file as it should: the number that comes out equals no length. The fault came with `06be580` of 2026-12-25; none of the 35 recorded hours of `scan_file` met it. Input: `corpus/scan_file/regression-quotation-mark-alone`.
+
+A new test, `tests/cut_short.rs` of aegisq-discovery, looks for more of the kind: calls in eleven kinds of source file, and every kept input of `scan_file`, cut off at each place, with signs behind it. It finds this fault in two seconds on the old code. On the fixed code a longer search found no other: 27.7 million scans of calls with up to three signs behind each place, and each input of `scan_file` cut and changed at every byte.
+
+The fix makes the twenty-fourth candidate, `69b9e4f`, so the count starts again from zero.
+
+## The twenty-third candidate, 2026-12-29 to 2026-12-31
+
+800.87 hours had qualified for `a26df37` when it was replaced, about 20 for each target and 15 for `ast_ts` and `elf_pe`. They count no longer.
 
 | Run at this candidate | Seconds a target | Result |
 |---|---:|---|
@@ -52,6 +62,8 @@ The record must show exactly one job `Fuzz <target>` of that run and attempt, at
 | Long 1, [52621543832](https://github.com/Marioiubas/quantumencrypt/actions/runs/52621543832) | 18,000 | All 40 targets finished without a crash |
 | Long 2, [52674687651](https://github.com/Marioiubas/quantumencrypt/actions/runs/52674687651) | 18,000 | 38 targets finished without a crash. `ast_ts` and `elf_pe` were lost, see below |
 | Long 3, [52720390224](https://github.com/Marioiubas/quantumencrypt/actions/runs/52720390224) | 18,000 | All 40 targets finished without a crash |
+| Long 4, [52775983702](https://github.com/Marioiubas/quantumencrypt/actions/runs/52775983702) | 18,000 | All 40 targets finished without a crash |
+| Long 5, [52844591346](https://github.com/Marioiubas/quantumencrypt/actions/runs/52844591346) | 18,000 | `scan_file` found the fault above. The others still ran when this was written; their hours are not recorded yet |
 
 **Two jobs of the second long run were lost.** GitHub ended `ast_ts` and `elf_pe` with "The hosted runner lost communication with the server", at different times. No log, no input and no hours were kept, so neither gets hours from that run and both need one more. The cause is not known. GitHub names a lost network and a machine short of memory or processor time as possible causes. Against memory: the fuzzer ends itself at 2 GB, or at one allocation over 256 MB, and in the first long run the two peaked at 1,339 MB and 850 MB. A crash of the fuzzer would have left a log and the input. But which input was running cannot be known, so this is an open observation, not a clean result. In the third long run both finished without a crash.
 
@@ -181,7 +193,7 @@ Short runs then tested the third candidate before the hours were spent: locally 
 - **A small fault of the product**: in Python that does not parse, a string could be missed after an empty part of another. Input: `corpus/ast_python/regression-empty-string-part`.
 - **Four checks that were out of date**, where the output was right: any 24 letters with a digit counted as a secret (14 of the 16 targets that stopped on GitHub), DER keys in PEM blocks of executables, and masked parts in the label of a key. Inputs: `corpus/*/regression-long-word-with-a-digit`, `corpus/elf_pe/regression-der-key-in-a-pem-block`, `corpus/jar/regression-masked-word-in-a-label` and `corpus/jar/regression-header-inside-a-label`.
 
-All are fixed since the fourth candidate, `00ebf5f`, an interim one; the 16 inputs from GitHub pass on it. The fifth was `fac40d1`; the sixth, `98982a7`, differs from it in two characters, and no hour was recorded for it. The eighth, `cfbac69`, of 2026-12-25, was replaced after its review without an hour recorded. So was the ninth, `328392d`, of the same day. So was the tenth, `7691e3b`, of 2026-12-26. So was the eleventh, `b6f67ba`, of the same day. So was the twelfth, `6edadcd`, of 2026-12-27. So was the thirteenth, `51814f5`, of the same day. So was the fourteenth, `22909f2`, of the same day. So was the fifteenth, `97dccee`, of the same day. The sixteenth, `c2c2a5e`, of 2026-12-28, was replaced after its second long run (above). The seventeenth, `876d2dd`, of the same day, was replaced after its AI review. The eighteenth, `a05e150`, of 2026-12-29, was replaced after its AI review. The nineteenth, `540d041`, of 2026-12-29, was replaced after its AI review. The twentieth, `ace308a`, of 2026-12-29, was replaced after its AI review. The twenty-first, `c259816`, of 2026-12-29, was replaced after its AI review. The twenty-second, `f087e3f`, of 2026-12-29, was replaced after its AI review. The twenty-third, `a26df37`, of 2026-12-29, is the one now.
+All are fixed since the fourth candidate, `00ebf5f`, an interim one; the 16 inputs from GitHub pass on it. The fifth was `fac40d1`; the sixth, `98982a7`, differs from it in two characters, and no hour was recorded for it. The eighth, `cfbac69`, of 2026-12-25, was replaced after its review without an hour recorded. So was the ninth, `328392d`, of the same day. So was the tenth, `7691e3b`, of 2026-12-26. So was the eleventh, `b6f67ba`, of the same day. So was the twelfth, `6edadcd`, of 2026-12-27. So was the thirteenth, `51814f5`, of the same day. So was the fourteenth, `22909f2`, of the same day. So was the fifteenth, `97dccee`, of the same day. The sixteenth, `c2c2a5e`, of 2026-12-28, was replaced after its second long run (above). The seventeenth, `876d2dd`, of the same day, was replaced after its AI review. The eighteenth, `a05e150`, of 2026-12-29, was replaced after its AI review. The nineteenth, `540d041`, of 2026-12-29, was replaced after its AI review. The twentieth, `ace308a`, of 2026-12-29, was replaced after its AI review. The twenty-first, `c259816`, of 2026-12-29, was replaced after its AI review. The twenty-second, `f087e3f`, of 2026-12-29, was replaced after its AI review. The twenty-third, `a26df37`, of 2026-12-29, was replaced after its fifth long run. The twenty-fourth, `69b9e4f`, of 2026-12-31, is the one now.
 
 Before it was pinned, all 37 targets ran on the author's machine for 120 s each, which counts for nothing here. `kms_json` found one fault: `--kms-export` lost keys behind a NUL byte that a plain scan reported (both said that the scan was incomplete). Input: `corpus/kms_json/regression-nul-between-keys`. With the fix, all 37 ran without a crash (41.7 million inputs), and the six that later changes touch ran again for 90 s.
 

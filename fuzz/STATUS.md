@@ -8,53 +8,53 @@ CPU-hours per target with no open crash (docs/PLAN_1.0.md, 09-02).
 counts: CPU time measured from outside the fuzzer, at the frozen candidate, on a worker listed in `fuzz/WORKERS.toml`, and for
 a remote worker covered by an outside record of the job ([QUALIFICATION.md](QUALIFICATION.md)).
 
-- Ledgers: 20 (local local-20261208T075700Z, local local-20261208T090244Z, local local-20261208T091233Z, local local-20261208T104045Z, local local-20261208T171144Z, local local-20261208T181117Z, local local-20261221T154332Z, local local-20261221T155144Z, local local-20261222T211024Z, workflow_dispatch 51193693663.1, workflow_dispatch 51243936511.1, workflow_dispatch 51311257874.1, workflow_dispatch 51435947601.1, workflow_dispatch 52234304042.1, workflow_dispatch 52281836466.1, workflow_dispatch 52404689155.1, workflow_dispatch 52607738841.1, workflow_dispatch 52621543832.1, workflow_dispatch 52674687651.1, workflow_dispatch 52720390224.1)
-- Total: 1733.56 CPU-hours over 40 targets; 40 of 40 have reached 24 hours
-- Qualified: 601.13 of 960 CPU-hours; 0 of 40 targets qualified
+- Ledgers: 21 (local local-20261208T075700Z, local local-20261208T090244Z, local local-20261208T091233Z, local local-20261208T104045Z, local local-20261208T171144Z, local local-20261208T181117Z, local local-20261221T154332Z, local local-20261221T155144Z, local local-20261222T211024Z, workflow_dispatch 51193693663.1, workflow_dispatch 51243936511.1, workflow_dispatch 51311257874.1, workflow_dispatch 51435947601.1, workflow_dispatch 52234304042.1, workflow_dispatch 52281836466.1, workflow_dispatch 52404689155.1, workflow_dispatch 52607738841.1, workflow_dispatch 52621543832.1, workflow_dispatch 52674687651.1, workflow_dispatch 52720390224.1, workflow_dispatch 52775983702.1)
+- Total: 1933.57 CPU-hours over 40 targets; 40 of 40 have reached 24 hours
+- Qualified: 0.00 of 960 CPU-hours; 0 of 40 targets qualified
 - Runs that crashed or failed: 13 (each must be fixed with a regression input before the target counts)
 - Not counted towards qualification, by the first reason that applies:
   - 8.50 hours: CPU time not measured (the fuzzer's own elapsed time only)
-  - 1123.15 hours: not at the frozen candidate
+  - 1925.07 hours: not at the frozen candidate
 
 | Target | Recorded hours | Qualifying CPU-hours | Of the goal | Runs | Crashed runs | Last crash |
 |---|---:|---:|---:|---:|---:|---|
-| `acvp_json` | 45.90 | 15.24 | 63% | 14 | 0 |  |
-| `ai_endpoint_url` | 45.32 | 15.25 | 63% | 13 | 0 |  |
-| `allow_list` | 45.40 | 15.24 | 63% | 13 | 0 |  |
-| `ast_answer` | 30.25 | 15.25 | 63% | 7 | 0 |  |
-| `ast_csharp` | 45.61 | 15.45 | 64% | 13 | 0 |  |
-| `ast_go` | 45.59 | 15.44 | 64% | 13 | 0 |  |
-| `ast_java` | 45.40 | 15.24 | 63% | 13 | 0 |  |
-| `ast_python` | 45.88 | 15.62 | 65% | 13 | 0 |  |
-| `ast_rust` | 45.51 | 15.36 | 63% | 13 | 0 |  |
-| `ast_ts` | 40.56 | 10.40 | 43% | 11 | 0 |  |
-| `ast_wrappers` | 39.41 | 15.57 | 64% | 13 | 2 | workflow_dispatch 51311257874.1 at 55739ef830fd |
-| `attest_allowed_signers` | 45.40 | 15.25 | 63% | 13 | 0 |  |
-| `attest_verify` | 45.40 | 15.25 | 63% | 13 | 0 |  |
-| `cbom_in` | 45.40 | 15.22 | 63% | 13 | 0 |  |
-| `config_ssh` | 40.90 | 15.24 | 63% | 13 | 0 |  |
-| `config_tls` | 45.40 | 15.25 | 63% | 13 | 0 |  |
-| `data_policy` | 45.89 | 15.24 | 63% | 14 | 0 |  |
-| `deps_manifest` | 45.40 | 15.23 | 63% | 13 | 0 |  |
-| `dotenv` | 45.32 | 15.24 | 63% | 13 | 0 |  |
-| `elf_pe` | 40.40 | 10.25 | 42% | 12 | 0 |  |
-| `external_reply` | 45.90 | 15.25 | 63% | 14 | 0 |  |
-| `hcl` | 39.25 | 15.23 | 63% | 13 | 2 | workflow_dispatch 51311257874.1 at 55739ef830fd |
-| `jar` | 37.01 | 15.24 | 63% | 15 | 3 | workflow_dispatch 51311257874.1 at 55739ef830fd |
-| `kms_json` | 44.47 | 15.23 | 63% | 14 | 2 | workflow_dispatch 51435947601.1 at 2d386818c906 |
-| `ldap_ber` | 45.40 | 15.25 | 63% | 13 | 0 |  |
-| `material_der` | 45.90 | 15.24 | 63% | 14 | 0 |  |
-| `material_pem` | 45.90 | 15.24 | 63% | 14 | 0 |  |
-| `material_ssh_keys` | 45.90 | 15.25 | 63% | 14 | 0 |  |
-| `mcp_config` | 45.32 | 15.23 | 63% | 13 | 0 |  |
-| `oci` | 42.46 | 15.24 | 63% | 14 | 3 | workflow_dispatch 51311257874.1 at 55739ef830fd |
-| `policy_config` | 45.40 | 15.23 | 63% | 13 | 0 |  |
-| `policy_rules` | 45.40 | 15.23 | 63% | 13 | 0 |  |
-| `probe_ssh` | 45.40 | 15.23 | 63% | 13 | 0 |  |
-| `redact` | 28.12 | 15.24 | 63% | 7 | 1 | workflow_dispatch 52281836466.1 at 76234959c5e2 |
-| `scan_file` | 30.32 | 15.31 | 63% | 7 | 0 |  |
-| `server_hello` | 45.40 | 15.25 | 63% | 13 | 0 |  |
-| `smtp_reply` | 45.40 | 15.25 | 63% | 13 | 0 |  |
-| `snapshot_json` | 45.40 | 15.17 | 63% | 13 | 0 |  |
-| `socks_reply` | 45.40 | 15.25 | 63% | 13 | 0 |  |
-| `suppress_apply` | 45.58 | 15.32 | 63% | 13 | 0 |  |
+| `acvp_json` | 50.90 | 0.00 | 0% | 15 | 0 |  |
+| `ai_endpoint_url` | 50.32 | 0.00 | 0% | 14 | 0 |  |
+| `allow_list` | 50.40 | 0.00 | 0% | 14 | 0 |  |
+| `ast_answer` | 35.25 | 0.00 | 0% | 8 | 0 |  |
+| `ast_csharp` | 50.61 | 0.00 | 0% | 14 | 0 |  |
+| `ast_go` | 50.59 | 0.00 | 0% | 14 | 0 |  |
+| `ast_java` | 50.40 | 0.00 | 0% | 14 | 0 |  |
+| `ast_python` | 50.88 | 0.00 | 0% | 14 | 0 |  |
+| `ast_rust` | 50.51 | 0.00 | 0% | 14 | 0 |  |
+| `ast_ts` | 45.56 | 0.00 | 0% | 12 | 0 |  |
+| `ast_wrappers` | 44.41 | 0.00 | 0% | 14 | 2 | workflow_dispatch 51311257874.1 at 55739ef830fd |
+| `attest_allowed_signers` | 50.40 | 0.00 | 0% | 14 | 0 |  |
+| `attest_verify` | 50.40 | 0.00 | 0% | 14 | 0 |  |
+| `cbom_in` | 50.40 | 0.00 | 0% | 14 | 0 |  |
+| `config_ssh` | 45.90 | 0.00 | 0% | 14 | 0 |  |
+| `config_tls` | 50.40 | 0.00 | 0% | 14 | 0 |  |
+| `data_policy` | 50.89 | 0.00 | 0% | 15 | 0 |  |
+| `deps_manifest` | 50.40 | 0.00 | 0% | 14 | 0 |  |
+| `dotenv` | 50.32 | 0.00 | 0% | 14 | 0 |  |
+| `elf_pe` | 45.40 | 0.00 | 0% | 13 | 0 |  |
+| `external_reply` | 50.90 | 0.00 | 0% | 15 | 0 |  |
+| `hcl` | 44.25 | 0.00 | 0% | 14 | 2 | workflow_dispatch 51311257874.1 at 55739ef830fd |
+| `jar` | 42.01 | 0.00 | 0% | 16 | 3 | workflow_dispatch 51311257874.1 at 55739ef830fd |
+| `kms_json` | 49.47 | 0.00 | 0% | 15 | 2 | workflow_dispatch 51435947601.1 at 2d386818c906 |
+| `ldap_ber` | 50.40 | 0.00 | 0% | 14 | 0 |  |
+| `material_der` | 50.90 | 0.00 | 0% | 15 | 0 |  |
+| `material_pem` | 50.90 | 0.00 | 0% | 15 | 0 |  |
+| `material_ssh_keys` | 50.90 | 0.00 | 0% | 15 | 0 |  |
+| `mcp_config` | 50.32 | 0.00 | 0% | 14 | 0 |  |
+| `oci` | 47.46 | 0.00 | 0% | 15 | 3 | workflow_dispatch 51311257874.1 at 55739ef830fd |
+| `policy_config` | 50.40 | 0.00 | 0% | 14 | 0 |  |
+| `policy_rules` | 50.40 | 0.00 | 0% | 14 | 0 |  |
+| `probe_ssh` | 50.40 | 0.00 | 0% | 14 | 0 |  |
+| `redact` | 33.12 | 0.00 | 0% | 8 | 1 | workflow_dispatch 52281836466.1 at 76234959c5e2 |
+| `scan_file` | 35.32 | 0.00 | 0% | 8 | 0 |  |
+| `server_hello` | 50.40 | 0.00 | 0% | 14 | 0 |  |
+| `smtp_reply` | 50.40 | 0.00 | 0% | 14 | 0 |  |
+| `snapshot_json` | 50.40 | 0.00 | 0% | 14 | 0 |  |
+| `socks_reply` | 50.40 | 0.00 | 0% | 14 | 0 |  |
+| `suppress_apply` | 50.58 | 0.00 | 0% | 14 | 0 |  |
