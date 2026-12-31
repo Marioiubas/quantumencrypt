@@ -68,7 +68,7 @@ The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by pat
 | `c259816`, 2026-12-29 | `c1f8287b…` | The seventeenth AI review ([its summary](review/ai/2026-12-29-c259816/SUMMARY.md)). No hours were lost: none had qualified |
 | `f087e3f`, 2026-12-29 | `7a4260db…` | The eighteenth AI review ([its summary](review/ai/2026-12-29-f087e3f/SUMMARY.md)). No hours were lost: none had qualified |
 | `a26df37`, 2026-12-29 | `44b666e8…` | The fifth long fuzz run found that a quotation mark alone as the argument of a call in Ruby made the analysis of its file fail ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)). The 800.87 qualifying hours of its first five runs, and those of the sixth, no longer count |
-| `69b9e4f`, 2026-12-31 | `be8e1fd6…` | The first long fuzz run stopped at a check of the target `kms_json` that was wrong for a file with a key export behind another format ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)). The product did as it should. No hours had been recorded; those of that run count no longer |
+| `69b9e4f`, 2026-12-31 | `be8e1fd6…` | The first long fuzz run stopped at a check of the target `kms_json` that was wrong for a file with a key export behind another format ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)). The product did as it should. The hours of that run are recorded and count no longer |
 | `e7f854c`, 2026-12-31 | `3ee6f16a…` | Current |
 
 ## What is open in this candidate
