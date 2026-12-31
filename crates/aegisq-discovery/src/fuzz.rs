@@ -539,7 +539,9 @@ const OWN_FAULT: &str = "a fault in AegisQ";
 /// eighth, were there.
 ///
 /// The scan catches a panic in one file, so that it does not lose the
-/// others. Here such a panic fails (`OWN_FAULT`).
+/// others. Here such a panic fails (`OWN_FAULT`), other than one inside the
+/// syntax analysis: that is counted as one that took too long, which is no
+/// fault. The `ast_*` targets and `tests/cut_short.rs` see it.
 pub fn fuzz_scan_file(data: &[u8]) {
     let Some((&pick, src)) = data.split_first() else { return };
     let name = SCAN_FILES[pick as usize % SCAN_FILES.len()];
@@ -786,7 +788,8 @@ pub fn fuzz_hcl(data: &[u8]) {
 /// detectors, without a line; evidence is `key <identifier or #n>` followed
 /// by that provider's allow-listed fields only, every quoted value is a
 /// plausible key-spec name; at most `MAX_KEYS` findings; warnings bounded
-/// and free of control characters.
+/// and free of control characters. Both read as many keys, unless the file
+/// starts as something else (`starts_as_another_format`).
 pub fn fuzz_kms_json(data: &[u8]) {
     use crate::binary::{Limits, Session};
     use crate::kms::cli_json;
@@ -798,12 +801,25 @@ pub fn fuzz_kms_json(data: &[u8]) {
     check_kms_json_findings(&auto);
     let named = cli_json::scan_export("fuzz.out", data, &mut session).scanned.map(|s| s.findings).unwrap_or_default();
     check_kms_json_findings(&named);
-    if !auto.is_empty() {
+    if !auto.is_empty() && !starts_as_another_format(data) {
         assert_eq!(auto.len(), named.len(), "auto-detected and named reads disagree");
     }
     let (of_named, of_auto): (Vec<String>, Vec<String>) = session.warnings.into_iter().partition(|w| w.starts_with("fuzz.out"));
     check_warnings(&of_auto, "fuzz.json", "");
     check_warnings(&of_named, "fuzz.out", "");
+}
+
+/// Whether the scan reads the start of `data` as a key store, a class file, an
+/// executable or a tar. What lies between that and a zip archive is a text of
+/// its own to the scan, so an export there is found; as an export named by the
+/// user, the file is read from its first byte, and is none. A zip archive
+/// does not count: what comes before it starts at the first byte.
+fn starts_as_another_format(data: &[u8]) -> bool {
+    use crate::binary::{jar, oci, sniff, ArtefactKind, Limits, Session};
+    let mut session = Session::new(NOW, false, Limits::default());
+    jar::claim("fuzz.json", data, &mut session).is_some()
+        || sniff(data).is_some_and(|kind| kind != ArtefactKind::Zip)
+        || oci::starts_with_zeros(data)
 }
 
 /// What every KMS CLI export finding satisfies (see `fuzz_kms_json`).
@@ -1124,6 +1140,26 @@ mod tests {
         f.evidence = "key k: KeySpec = \"RSA_2048\", Plaintext = \"x\"".into();
         let caught = std::panic::catch_unwind(|| check_kms_json_findings(&[f]));
         assert!(caught.is_err(), "a field outside the allow-list must fail the check");
+    }
+
+    /// Found by fuzzing (`regression-export-behind-a-class-file`): the scan
+    /// reads an export between a class file and a zip archive, and the check
+    /// asked for it from the first byte of the file too. It still asks where
+    /// the export comes first.
+    #[test]
+    fn an_export_behind_another_format_is_no_disagreement() {
+        // An empty class (24 bytes), the export, a zip archive of one file.
+        let class = &include_bytes!("../../../fuzz/corpus/kms_json/regression-export-behind-a-class-file")[..];
+        let first = &class[24..];
+        assert!(first.starts_with(b"{\"KeyMetadata\""));
+        let store = [&b"\xfe\xed\xfe\xed\0\0\0\x02"[..], &[0; 24], first].concat();
+        for (file, another) in [(class, true), (&store, true), (first, false)] {
+            let mut session = crate::binary::Session::new(NOW, false, crate::binary::Limits::default());
+            let found = scan_in("fuzz.json", file, &mut ScanStats::default(), &mut session);
+            assert_eq!(found.iter().filter(|f| f.detector == "kms-cli.aws").count(), 1, "{found:?} {:?}", session.warnings);
+            assert_eq!(starts_as_another_format(file), another);
+            fuzz_kms_json(file);
+        }
     }
 
     /// Found by fuzzing (`regression-long-word-with-a-digit`): `SHA1` and a
