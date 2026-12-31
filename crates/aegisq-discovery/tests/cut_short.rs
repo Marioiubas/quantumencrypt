@@ -1,6 +1,7 @@
 //! Calls that end early, in every language: after each of its characters, and
-//! with every short row of signs behind it. The scan catches a panic and counts
-//! the file as not read, so the count shows it. Tests check arithmetic, which a
+//! with every short row of signs behind it. The scan catches a panic. It
+//! counts the file as not read, or, for one in the syntax analysis, as read by
+//! line rules only, so the counts show it. Tests check arithmetic, which a
 //! release build does not.
 //!
 //! Found by fuzzing: a quotation mark alone as the argument of a call without
@@ -93,7 +94,7 @@ fn failing(path: &str, text: &str, out: &mut Vec<String>) -> usize {
             let mut stats = ScanStats::default();
             scan_bytes_with(path, text.as_bytes(), time::OffsetDateTime::UNIX_EPOCH, syntax, &mut stats);
             scans += 1;
-            if stats.skipped_unreadable > 0 {
+            if stats.skipped_unreadable > 0 || stats.syntax_fallbacks > 0 {
                 out.push(format!("{path}, syntax analysis {syntax}: {text:?}"));
             }
         }

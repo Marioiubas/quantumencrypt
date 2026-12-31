@@ -1,6 +1,6 @@
 # The frozen implementation candidate
 
-Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the **twenty-fourth candidate**, of 2026-12-31. The fifth long fuzz run of the twenty-third, `a26df37`, found a fault in how a call of Ruby without brackets is read ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)). This one holds the fix, one line in a file that is not gated, which has not been reviewed yet. Written by the implementing agent. Freezing a candidate is not a review.
+Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the **twenty-fourth candidate**, of 2026-12-31. The fifth long fuzz run of the twenty-third, `a26df37`, found a fault in how a call of Ruby without brackets is read ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)). This one holds the fix, one line in a file that is not gated. The twentieth AI review looked at it and asked for no change of code ([summary](review/ai/2026-12-31-69b9e4f/SUMMARY.md)). Written by the implementing agent. Freezing a candidate is not a review.
 
 | | |
 |---|---|
