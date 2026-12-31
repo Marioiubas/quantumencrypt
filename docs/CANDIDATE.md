@@ -1,6 +1,6 @@
 # The frozen implementation candidate
 
-Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the **twenty-fifth candidate**, of 2026-12-31. The first long fuzz run of the twenty-fourth, `69b9e4f`, stopped at one of its own checks, which asked for too much ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)). The checks are part of what is frozen (`crates/aegisq-discovery/src/fuzz.rs`), so correcting one makes a new candidate. No product code changed. The correction has not been reviewed yet. Written by the implementing agent. Freezing a candidate is not a review.
+Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the **twenty-fifth candidate**, of 2026-12-31. The first long fuzz run of the twenty-fourth, `69b9e4f`, stopped at one of its own checks, which asked for too much ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)). The checks are part of what is frozen (`crates/aegisq-discovery/src/fuzz.rs`), so correcting one makes a new candidate. No product code changed. The twenty-first AI review looked at the correction, found that the check had been wrong and that no fault of the product is hidden, and asked for no change of code ([summary](review/ai/2026-12-31-e7f854c/SUMMARY.md)). Written by the implementing agent. Freezing a candidate is not a review.
 
 | | |
 |---|---|
