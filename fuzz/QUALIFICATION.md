@@ -44,7 +44,7 @@ The record must show exactly one job `Fuzz <target>` of that run and attempt, at
 
 ## State on 2026-12-31, twenty-fifth candidate
 
-1,933.57 hours are recorded and **0 of 960 qualify**. The first long run of the twenty-fourth candidate, `69b9e4f` ([52909056128](https://github.com/Marioiubas/quantumencrypt/actions/runs/52909056128)), stopped `kms_json` after two and a quarter hours. Its hours are not recorded yet, and count for nothing here.
+2,131.08 hours are recorded and **0 of 960 qualify**. The first long run of the twenty-fourth candidate, `69b9e4f` ([52909056128](https://github.com/Marioiubas/quantumencrypt/actions/runs/52909056128)), stopped `kms_json` after two and a quarter hours. Its hours are not recorded yet, and count for nothing here.
 
 **What it found:** a check that was wrong, not a fault of the product. The input starts as a Java class file, goes on with a list of Google keys, and ends as a zip archive. A scan reads the three one after the other and reports the key. Named with `--kms-export`, the same file is read as one export from its first byte; it is none, and AegisQ says so and counts it as not read. The target asked for the same number of keys from both. It asks that no longer of a file that starts as another format (a key store, a class file, an executable, a tar). For every other file, one with a zip archive behind the export too, it asks as before. Input: `corpus/kms_json/regression-export-behind-a-class-file`, a small one made by hand.
 
@@ -73,7 +73,7 @@ The fix makes the twenty-fourth candidate, `69b9e4f`, so the count starts again 
 | Long 2, [52674687651](https://github.com/Marioiubas/quantumencrypt/actions/runs/52674687651) | 18,000 | 38 targets finished without a crash. `ast_ts` and `elf_pe` were lost, see below |
 | Long 3, [52720390224](https://github.com/Marioiubas/quantumencrypt/actions/runs/52720390224) | 18,000 | All 40 targets finished without a crash |
 | Long 4, [52775983702](https://github.com/Marioiubas/quantumencrypt/actions/runs/52775983702) | 18,000 | All 40 targets finished without a crash |
-| Long 5, [52844591346](https://github.com/Marioiubas/quantumencrypt/actions/runs/52844591346) | 18,000 | `scan_file` found the fault above. The others still ran when this was written; their hours are not recorded yet |
+| Long 5, [52844591346](https://github.com/Marioiubas/quantumencrypt/actions/runs/52844591346) | 18,000 | `scan_file` found the fault above after 2.5 hours. The other 39 targets finished without a crash |
 
 **Two jobs of the second long run were lost.** GitHub ended `ast_ts` and `elf_pe` with "The hosted runner lost communication with the server", at different times. No log, no input and no hours were kept, so neither gets hours from that run and both need one more. The cause is not known. GitHub names a lost network and a machine short of memory or processor time as possible causes. Against memory: the fuzzer ends itself at 2 GB, or at one allocation over 256 MB, and in the first long run the two peaked at 1,339 MB and 850 MB. A crash of the fuzzer would have left a log and the input. But which input was running cannot be known, so this is an open observation, not a clean result. In the third long run both finished without a crash.
 

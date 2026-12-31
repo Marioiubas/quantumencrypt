@@ -724,7 +724,7 @@ echo "#99 DONE cov: 10 ft: $n corp: 2/2b"; echo 'Done 99 runs in 7 second(s)'
         // fuzz-ledger status lists it apart and counts none of its hours.
         let text = crate::fuzz_ledger::status_for_tests(std::slice::from_ref(&led));
         assert!(text.contains("ComputeMesh ledgers: 1 with 0.01 CPU-hours claimed by workers, **not counted**"), "{text}");
-        assert!(text.contains("- Total: 0.00 CPU-hours"), "{text}");
+        assert!(text.contains("- Total: 0.00 recorded hours over"), "{text}");
     }
 
     #[test]

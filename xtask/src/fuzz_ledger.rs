@@ -313,7 +313,7 @@ fn status(ledgers: &[Value], targets: &[String], basis: &Basis) -> String {
         "a remote worker covered by an outside record of the job ([QUALIFICATION.md](QUALIFICATION.md)).".to_string(),
         String::new(),
         format!("- Ledgers: {} ({names})", ledgers.len()),
-        format!("- Total: {total:.2} CPU-hours over {n} targets; {reached} of {n} have reached 24 hours"),
+        format!("- Total: {total:.2} recorded hours over {n} targets; {reached} of {n} have reached 24 hours"),
         format!("- Qualified: {qualifying:.2} of {:.0} CPU-hours; {qualified} of {n} targets qualified", GOAL_HOURS * n as f64),
         format!("- Runs that crashed or failed: {crashes} (each must be fixed with a regression input before the target counts)"),
     ];
