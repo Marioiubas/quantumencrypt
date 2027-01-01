@@ -44,7 +44,13 @@ The record must show exactly one job `Fuzz <target>` of that run and attempt, at
 
 ## State on 2027-01-01, twenty-sixth candidate
 
-2,927.56 hours are recorded and **0 of 960 qualify**. The second long run of the twenty-fifth candidate, `e7f854c` ([53010463673](https://github.com/Marioiubas/quantumencrypt/actions/runs/53010463673)), stopped `data_policy` after 4.2 hours. The other 39 targets finished without a crash.
+3,127.57 hours are recorded and **199.73 of 960 qualify**, 0 of 40 targets at 24 hours.
+
+| Run at this candidate | Seconds a target | Result |
+|---|---:|---|
+| Long 1, [53100429510](https://github.com/Marioiubas/quantumencrypt/actions/runs/53100429510) | 18,000 | All 40 targets finished without a crash; 199.73 CPU-hours, at least 4.94 for each |
+
+**Why it replaced the twenty-fifth.** The second long run of the twenty-fifth candidate, `e7f854c` ([53010463673](https://github.com/Marioiubas/quantumencrypt/actions/runs/53010463673)), stopped `data_policy` after 4.2 hours. The other 39 targets finished without a crash.
 
 **What it found:** a check that was wrong, not a fault of the product. The input is a data policy with a mistake in it. AegisQ refuses it and names the flow with the mistake by its id, which here ends like the name of a secret: `flow 'se-outpasswd': match.destination[0]: the only named set is *external`. The target looks for credentials in such an error, by the same shapes that AegisQ refuses in a policy. A name of a secret, a colon and a text of eight characters is one of them. The error holds nothing of the file but the id, and an id may be any word. The check now leaves out the colon between an id and the words of AegisQ behind it, and looks for every shape as before. Input: `corpus/data_policy/regression-id-before-a-colon`, a small one made by hand.
 
