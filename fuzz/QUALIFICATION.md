@@ -42,13 +42,29 @@ The record must show exactly one job `Fuzz <target>` of that run and attempt, at
 - **Hours measure effort.** They do not show that the code has no bugs.
 - **The nightly compiler and the harnesses are not part of the implementation digest.** The commit in each ledger names the harnesses; the compiler is in the job's log.
 
-## State on 2026-12-31, twenty-fifth candidate
+## State on 2027-01-01, twenty-sixth candidate
 
-2,528.30 hours are recorded and **199.71 of 960 qualify**, about 5 for each target. No target has its 24 yet.
+2,727.54 hours are recorded and **0 of 960 qualify**. The second long run of the twenty-fifth candidate, `e7f854c` ([53010463673](https://github.com/Marioiubas/quantumencrypt/actions/runs/53010463673)), stopped `data_policy` after 4.2 hours. The other 39 targets finished without a crash.
 
-| Run at this candidate | Seconds a target | Result |
+**What it found:** a check that was wrong, not a fault of the product. The input is a data policy with a mistake in it. AegisQ refuses it and names the flow with the mistake by its id, which here ends like the name of a secret: `flow 'se-outpasswd': match.destination[0]: the only named set is *external`. The target looks for credentials in such an error, by the same shapes that AegisQ refuses in a policy. A name of a secret, a colon and a text of eight characters is one of them. The error holds nothing of the file but the id, and an id may be any word. The check now leaves out the colon between an id and the words of AegisQ behind it, and looks for every shape as before. Input: `corpus/data_policy/regression-id-before-a-colon`, a small one made by hand.
+
+**What it no longer sees:** a value quoted straight behind the id, if it is one word of small letters only (`flow 'db-passwd': correcthorse`). Any other form is found there, and such a word is found in any other place.
+
+Checked before the pin: the input found passes. A new test gives every entry of the example documents the name of a secret and breaks each line in each of several ways; of the 747 different errors, 34 have the form of an assignment, and none gives a false alarm. That test found the same mistake for the rules of `[[crypto.rule]]` before the fuzzer did. With a fault planted that quotes the value in the error, and the refusal of credentials taken out, the check failed for a password and for an access key.
+
+The check of `kms_json` was made stricter at the same time, as the AI review of `e7f854c` proposed (B-50): an export with the mark of a tar at byte 257 is compared again. The review had tried this on 248,383 files without a false alarm.
+
+The checks are part of the frozen implementation, so this makes the twenty-sixth candidate, `f669860`, and the count starts again from zero.
+
+## The twenty-fifth candidate, 2026-12-31
+
+It was the frozen one for a day. 394.42 hours qualified at it.
+
+| Run at that candidate | Seconds a target | Result |
 |---|---:|---|
 | Long 1, [52950542134](https://github.com/Marioiubas/quantumencrypt/actions/runs/52950542134) | 18,000 | All 40 targets finished without a crash |
+| Long 2, [53010463673](https://github.com/Marioiubas/quantumencrypt/actions/runs/53010463673) | 18,000 | 39 targets finished without a crash; `data_policy` stopped after 4.2 hours |
+| Long 3, [53054318600](https://github.com/Marioiubas/quantumencrypt/actions/runs/53054318600) | 18,000 | Was running when the candidate was replaced; not recorded yet |
 
 The first long run of the twenty-fourth candidate, `69b9e4f` ([52909056128](https://github.com/Marioiubas/quantumencrypt/actions/runs/52909056128)), stopped `kms_json` after two and a quarter hours. The other 39 targets finished without a crash. The hours of that run are recorded and count for nothing here.
 
@@ -209,7 +225,7 @@ Short runs then tested the third candidate before the hours were spent: locally 
 - **A small fault of the product**: in Python that does not parse, a string could be missed after an empty part of another. Input: `corpus/ast_python/regression-empty-string-part`.
 - **Four checks that were out of date**, where the output was right: any 24 letters with a digit counted as a secret (14 of the 16 targets that stopped on GitHub), DER keys in PEM blocks of executables, and masked parts in the label of a key. Inputs: `corpus/*/regression-long-word-with-a-digit`, `corpus/elf_pe/regression-der-key-in-a-pem-block`, `corpus/jar/regression-masked-word-in-a-label` and `corpus/jar/regression-header-inside-a-label`.
 
-All are fixed since the fourth candidate, `00ebf5f`, an interim one; the 16 inputs from GitHub pass on it. The fifth was `fac40d1`; the sixth, `98982a7`, differs from it in two characters, and no hour was recorded for it. The eighth, `cfbac69`, of 2026-12-25, was replaced after its review without an hour recorded. So was the ninth, `328392d`, of the same day. So was the tenth, `7691e3b`, of 2026-12-26. So was the eleventh, `b6f67ba`, of the same day. So was the twelfth, `6edadcd`, of 2026-12-27. So was the thirteenth, `51814f5`, of the same day. So was the fourteenth, `22909f2`, of the same day. So was the fifteenth, `97dccee`, of the same day. The sixteenth, `c2c2a5e`, of 2026-12-28, was replaced after its second long run (above). The seventeenth, `876d2dd`, of the same day, was replaced after its AI review. The eighteenth, `a05e150`, of 2026-12-29, was replaced after its AI review. The nineteenth, `540d041`, of 2026-12-29, was replaced after its AI review. The twentieth, `ace308a`, of 2026-12-29, was replaced after its AI review. The twenty-first, `c259816`, of 2026-12-29, was replaced after its AI review. The twenty-second, `f087e3f`, of 2026-12-29, was replaced after its AI review. The twenty-third, `a26df37`, of 2026-12-29, was replaced after its fifth long run. The twenty-fourth, `69b9e4f`, of 2026-12-31, was replaced during its first long run. The twenty-fifth, `e7f854c`, of 2026-12-31, is the one now.
+All are fixed since the fourth candidate, `00ebf5f`, an interim one; the 16 inputs from GitHub pass on it. The fifth was `fac40d1`; the sixth, `98982a7`, differs from it in two characters, and no hour was recorded for it. The eighth, `cfbac69`, of 2026-12-25, was replaced after its review without an hour recorded. So was the ninth, `328392d`, of the same day. So was the tenth, `7691e3b`, of 2026-12-26. So was the eleventh, `b6f67ba`, of the same day. So was the twelfth, `6edadcd`, of 2026-12-27. So was the thirteenth, `51814f5`, of the same day. So was the fourteenth, `22909f2`, of the same day. So was the fifteenth, `97dccee`, of the same day. The sixteenth, `c2c2a5e`, of 2026-12-28, was replaced after its second long run (above). The seventeenth, `876d2dd`, of the same day, was replaced after its AI review. The eighteenth, `a05e150`, of 2026-12-29, was replaced after its AI review. The nineteenth, `540d041`, of 2026-12-29, was replaced after its AI review. The twentieth, `ace308a`, of 2026-12-29, was replaced after its AI review. The twenty-first, `c259816`, of 2026-12-29, was replaced after its AI review. The twenty-second, `f087e3f`, of 2026-12-29, was replaced after its AI review. The twenty-third, `a26df37`, of 2026-12-29, was replaced after its fifth long run. The twenty-fourth, `69b9e4f`, of 2026-12-31, was replaced during its first long run. The twenty-fifth, `e7f854c`, of 2026-12-31, was replaced after its second long run. The twenty-sixth, `f669860`, of 2027-01-01, is the one now.
 
 Before it was pinned, all 37 targets ran on the author's machine for 120 s each, which counts for nothing here. `kms_json` found one fault: `--kms-export` lost keys behind a NUL byte that a plain scan reported (both said that the scan was incomplete). Input: `corpus/kms_json/regression-nul-between-keys`. With the fix, all 37 ran without a crash (41.7 million inputs), and the six that later changes touch ran again for 90 s.
 

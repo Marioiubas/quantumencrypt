@@ -1,7 +1,7 @@
 # The frozen implementation candidate (docs/CANDIDATE.md). Written by
 # `cargo xtask candidate --write`; a new pin needs the owner's approval.
-# commit: e7f854c1f1f98c3622b131d59732475d42de491d05ba887cba475f9d69975170
-# implementation digest: 3ee6f16a033bfcb5a86f58835550a1c0642b3c45fd652e405531591177f9bc62
+# commit: f6698601fe756e0687b6bf30c02e4af07b34cfe716be025d57e8f7ed86b27d70
+# implementation digest: 72fb836f85f27fcd0397b122b5d4bac3a6703c307a46ca9afda30c171ee4bfab
 7173033f35bee94c14ca8251739828f762cebfd323729fc97f1b746880d7cdf4  .cargo/config.toml
 2d8198d1648aa547e7da0dcf5bcd437e8773aa0a3091aa9301a7c21827b31c1b  Cargo.lock
 a741d8ab9c87466374815fdf2e4d7b251b280c80e4140df3180de34535f63912  Cargo.toml
@@ -101,7 +101,7 @@ fac6f4a8e3b469b2e68e843b9f9d95672b991f5da26e381d9d861504b7149d2e  crates/aegisq-
 a2394dc48e3fd6fe4a0b7500a14635159e937120f1491c7197060f3ccfa8f137  crates/aegisq-discovery/src/binary/oci.rs
 ae893b93640c3c2e19ef6c8ef010c46d2adaa0524e8cab432b8f6f4c3c50ca92  crates/aegisq-discovery/src/deps.rs
 e379775113404941d819ba7b62f0556f671d27043fdc88b2d496bdce83e44132  crates/aegisq-discovery/src/fsread.rs
-42f4649053b1cb8583af644badca18c36cffcf5d674c1ce70ad83417c562e309  crates/aegisq-discovery/src/fuzz.rs
+513966a0a760f7552400dcd8b711bab0d8b3fe93f280662c7ee1d74bdabb0b8f  crates/aegisq-discovery/src/fuzz.rs
 652a252eb073a72f13a66f28e37b67de66959cfead17f05663d1ca2aa7a9b651  crates/aegisq-discovery/src/kms/cli_json.rs
 c98487dde35e6140679954d411d698e985e7b35b2f013223e5284711ed6bd89c  crates/aegisq-discovery/src/kms/expression_tests.rs
 2f6185b11e6c3d432b8889b24c039dff38b933a8c811047e10c499ca9f3ea6ed  crates/aegisq-discovery/src/kms/mod.rs
@@ -137,7 +137,7 @@ e5dfcd5595a43c22eb93ffd2e66b51e9a11a85f3963ff5b84ccabece57cd67ea  crates/aegisq-
 66eec7c42f203d16fafcb1af5e8238425c93dc3ea7712ea46c0c2a0c57d37323  crates/aegisq-policy/src/data/resolve.rs
 4994776634d7a424366900b54a8555fa70bbd0729ef72903d6c2f74e46a9edfe  crates/aegisq-policy/src/document.rs
 d5490b45c64f08f439aa8f0f793d2efb4ca136b75ccf53cbebfe4426999492db  crates/aegisq-policy/src/evidence.rs
-18037bc9b55bf3de6d052f8a34a5869cedf7908fa8b6c5d7207dc7e996104fd9  crates/aegisq-policy/src/fuzz.rs
+7fc74488f4994274efea99f8243d0454d3b7a4e51038de37846c01662557809c  crates/aegisq-policy/src/fuzz.rs
 38d0df1d640e1c18adb98bd37246f667b04a541e407437ade35810360601f493  crates/aegisq-policy/src/lib.rs
 794299dcddbf63b69990bbcb9e380a272f8da340dac260dd09a0f1c1643c9b8a  crates/aegisq-policy/src/mosca.rs
 e093fb8c429dc20f8d9986d668ea778b55b30664a68908e0d830b81ae8b6b90c  crates/aegisq-policy/src/risk.rs
