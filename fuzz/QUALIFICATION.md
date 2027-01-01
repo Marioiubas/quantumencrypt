@@ -44,7 +44,7 @@ The record must show exactly one job `Fuzz <target>` of that run and attempt, at
 
 ## State on 2027-01-01, twenty-sixth candidate
 
-2,727.54 hours are recorded and **0 of 960 qualify**. The second long run of the twenty-fifth candidate, `e7f854c` ([53010463673](https://github.com/Marioiubas/quantumencrypt/actions/runs/53010463673)), stopped `data_policy` after 4.2 hours. The other 39 targets finished without a crash.
+2,927.56 hours are recorded and **0 of 960 qualify**. The second long run of the twenty-fifth candidate, `e7f854c` ([53010463673](https://github.com/Marioiubas/quantumencrypt/actions/runs/53010463673)), stopped `data_policy` after 4.2 hours. The other 39 targets finished without a crash.
 
 **What it found:** a check that was wrong, not a fault of the product. The input is a data policy with a mistake in it. AegisQ refuses it and names the flow with the mistake by its id, which here ends like the name of a secret: `flow 'se-outpasswd': match.destination[0]: the only named set is *external`. The target looks for credentials in such an error, by the same shapes that AegisQ refuses in a policy. A name of a secret, a colon and a text of eight characters is one of them. The error holds nothing of the file but the id, and an id may be any word. The check now leaves out the colon between an id and the words of AegisQ behind it, and looks for every shape as before. Input: `corpus/data_policy/regression-id-before-a-colon`, a small one made by hand.
 
@@ -58,13 +58,13 @@ The checks are part of the frozen implementation, so this makes the twenty-sixth
 
 ## The twenty-fifth candidate, 2026-12-31
 
-It was the frozen one for a day. 394.42 hours qualified at it.
+It was the frozen one for a day. 394.42 hours had qualified at it when it was replaced.
 
 | Run at that candidate | Seconds a target | Result |
 |---|---:|---|
 | Long 1, [52950542134](https://github.com/Marioiubas/quantumencrypt/actions/runs/52950542134) | 18,000 | All 40 targets finished without a crash |
 | Long 2, [53010463673](https://github.com/Marioiubas/quantumencrypt/actions/runs/53010463673) | 18,000 | 39 targets finished without a crash; `data_policy` stopped after 4.2 hours |
-| Long 3, [53054318600](https://github.com/Marioiubas/quantumencrypt/actions/runs/53054318600) | 18,000 | Was running when the candidate was replaced; not recorded yet |
+| Long 3, [53054318600](https://github.com/Marioiubas/quantumencrypt/actions/runs/53054318600) | 18,000 | All 40 targets finished without a crash; 199.73 CPU-hours. It was running when the candidate was replaced, so its hours count for no later candidate |
 
 The first long run of the twenty-fourth candidate, `69b9e4f` ([52909056128](https://github.com/Marioiubas/quantumencrypt/actions/runs/52909056128)), stopped `kms_json` after two and a quarter hours. The other 39 targets finished without a crash. The hours of that run are recorded and count for nothing here.
 
