@@ -6,12 +6,87 @@
 use aegisq_policy::data::{fixture::credential_shapes, format};
 use aegisq_policy::fuzz::fuzz_data_policy;
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 /// Names that stand in front of a secret in an assignment.
 const SECRETS: [&str; 5] = ["passwd", "db-password", "api-key", "token", "client_secret"];
 
 /// What a value is replaced with.
-const VALUES: [&str; 8] = ["\"\"", "\"two words\"", "\"*external(\"", "7", "-1", "true", "[]", "[\"two words\"]"];
+static VALUES: LazyLock<Vec<String>> = LazyLock::new(|| {
+    let short = ["\"\"", "\"two words\"", "\"*external(\"", "7", "-1", "true", "[]", "[\"two words\"]"];
+    // A text and a list beyond every limit on their length.
+    let long = [format!("\"{}\"", "x".repeat(5000)), format!("[{}]", "\"x\", ".repeat(300))];
+    short.iter().map(ToString::to_string).chain(long).collect()
+});
+
+/// Keys that the example policies do not have (B-53 of the AI review of
+/// 2027-01-01).
+const MORE_KEYS: &str = r#"schema_version = 2
+kind = "aegisq-policy"
+level = "org"
+
+[categories]
+names = ["pii", "source-code"]
+
+[[source]]
+id = "crm"
+class = "confidential"
+categories = ["pii"]
+match = { db = ["crm"], table = ["customers"] }
+
+[[detector]]
+name = "connection-string-password"
+raises_to = "restricted"
+adds = ["pii"]
+
+[[flow]]
+id = "redact"
+description = "Customer data leaves redacted"
+match = { class = ["confidential"], detected = ["email"], source = ["crm"], operation = ["llm.chat"], destination = ["*external"] }
+transform = { kind = "redact", categories = ["pii"] }
+outcome = "allow-with-transform"
+
+[[crypto.rule]]
+id = "old-hash"
+description = "No old hash"
+action = "waive"
+scope = "archive"
+paths = ["archive/**"]
+match = { asset = ["algorithm"], family = ["sha1"], algorithm = ["SHA*"], status = ["classically-broken"], usage = ["integrity"] }
+until = 2027-06-30
+source = "https://policy.corp.invalid/hash"
+
+[[crypto.rule]]
+id = "no-rsa"
+description = "No RSA"
+match = { family = ["rsa"] }
+after = 2027-06-30
+severity = "high"
+"#;
+
+/// The kinds of waiver that the example file does not have.
+const MORE_WAIVERS: &str = r#"schema_version = 2
+kind = "aegisq-policy-waivers"
+
+[[waiver]]
+id = "quiet"
+loosens = "mode"
+grant = { class = ["internal"], categories = ["pii"], mode = "observe" }
+scope = { project = "support", env = "test" }
+approved_by = "Example Approver"
+reason = "A trial"
+granted_on = 2027-01-17
+until = 2027-01-31
+
+[[waiver]]
+id = "more"
+loosens = "limit"
+grant = { limit = "per-hour", destination = ["internal-llm"] }
+approved_by = "Example Approver"
+reason = "A trial"
+granted_on = 2027-01-17
+until = 2027-01-31
+"#;
 
 /// `line` as `key = value` with another value, when it is one.
 fn with_value(line: &str, value: &str) -> Option<String> {
@@ -47,6 +122,9 @@ fn no_false_alarm(document: &str, at_least: usize) {
             None => l.to_string(),
         })
         .collect();
+    if let Err(e) = format::parse(document.as_bytes()) {
+        panic!("not a document: {e}");
+    }
     let mut errors = BTreeMap::new();
     let mut try_with = |n: usize, new: &[String]| {
         let text = [&lines[..n], new, &lines[n + 1..]].concat().join("\n");
@@ -57,7 +135,7 @@ fn no_false_alarm(document: &str, at_least: usize) {
     for (n, line) in lines.iter().enumerate().filter(|(_, l)| !l.trim().is_empty() && !l.starts_with('#')) {
         try_with(n, &[]);
         try_with(n, &[line.clone(), line.clone()]);
-        for value in VALUES {
+        for value in VALUES.iter() {
             for new in with_value(line, value).into_iter().chain(inside(line, value)) {
                 try_with(n, &[new]);
             }
@@ -86,4 +164,14 @@ fn a_project_policy() {
 #[test]
 fn a_waiver_file() {
     no_false_alarm(include_str!("data_policy/waivers.toml"), 4);
+}
+
+#[test]
+fn a_policy_with_more_keys() {
+    no_false_alarm(MORE_KEYS, 10);
+}
+
+#[test]
+fn a_waiver_file_with_more_kinds() {
+    no_false_alarm(MORE_WAIVERS, 4);
 }
