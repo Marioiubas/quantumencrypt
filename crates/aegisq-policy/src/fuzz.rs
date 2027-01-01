@@ -199,7 +199,7 @@ pub fn fuzz_data_policy(data: &[u8]) {
             let msg = e.to_string();
             assert!(msg.chars().count() <= 2048, "a data-policy error is unbounded");
             assert!(!msg.chars().any(char::is_control), "a data-policy error has control characters or several lines");
-            assert!(crate::data::fixture::credential_shapes(&msg).is_empty(), "a data-policy error quotes a credential shape");
+            assert!(!quotes_credential(&msg), "a data-policy error quotes a credential shape");
             return;
         }
     };
@@ -251,6 +251,35 @@ pub fn fuzz_data_policy(data: &[u8]) {
             check_decisions(p);
         }
     }
+}
+
+/// What a data-policy error names by its id, in front of a colon.
+const NAMED_BY_ID: [&str; 7] = ["source", "detector", "destination", "flow", "limit", "waiver", "rule"];
+
+/// Whether a data-policy error holds credential-shaped text. The error
+/// `flow 'db-passwd': match.destination[0]: ...` has the form of an
+/// assignment, but is made of an id, which may be any word, and of the
+/// words of AegisQ behind it. The colon between the two is left out before
+/// the shapes are looked for, if what follows is written as a key or a word
+/// of an error is: in small letters, without digits but for an index.
+fn quotes_credential(msg: &str) -> bool {
+    use crate::data::{fixture::credential_shapes, format::valid_id};
+    let own_word = |text: &str| {
+        let word = text.split(' ').next().unwrap_or_default().trim_end_matches([':', ',', ';']);
+        let key = word.strip_suffix(']').and_then(|w| w.rsplit_once('[')).filter(|(_, n)| n.bytes().all(|b| b.is_ascii_digit()));
+        let key = key.map_or(word, |(key, _)| key);
+        !key.is_empty() && key.bytes().all(|b| b.is_ascii_lowercase() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    let mut plain = String::with_capacity(msg.len());
+    let mut rest = msg;
+    while let Some((head, tail)) = rest.split_once("': ") {
+        let named = head.rsplit_once(" '").map_or(("", ""), |(before, id)| (before.rsplit(' ').next().unwrap_or_default(), id));
+        plain.push_str(head);
+        plain.push_str(if NAMED_BY_ID.contains(&named.0) && valid_id(named.1) && own_word(tail) { "' " } else { "': " });
+        rest = tail;
+    }
+    plain.push_str(rest);
+    !credential_shapes(&plain).is_empty()
 }
 
 /// The example fixtures of `aegisq policy test`, with the org and project
@@ -450,6 +479,38 @@ mod tests {
             fuzz_rules(data);
             fuzz_config(data);
             fuzz_data_policy(data);
+        }
+    }
+
+    /// Found by fuzzing (`regression-id-before-a-colon`): a flow with the id
+    /// `se-outpasswd` and a mistake in it. The error has the form of an
+    /// assignment, and quotes nothing but the id.
+    #[test]
+    fn an_id_in_front_of_a_colon_is_no_credential_and_a_quoted_one_is() {
+        use crate::data::fixture::credential_shapes;
+        let data = include_bytes!("../../../fuzz/corpus/data_policy/regression-id-before-a-colon");
+        let found = crate::data::format::parse(data).expect_err("a destination that is no id").to_string();
+        assert!(found.contains("flow 'se-outpasswd': match.destination[0]: ") && !credential_shapes(&found).is_empty(), "{found}");
+        fuzz_data_policy(data);
+        for named in NAMED_BY_ID {
+            for text in ["match.destination[12]: not an id", "outcome reroute needs reroute_to", "credential_ref is a name"] {
+                let msg = format!("invalid data-policy file: {named} 'db-passwd': {text}");
+                assert!(!quotes_credential(&msg), "{msg}");
+            }
+        }
+        // Made up here in parts, so that no scanner takes them for real ones.
+        let (value, upper, key) = (format!("hunter{}", 22222), "Correct-Horse", format!("AKIA{}", "Q".repeat(16)));
+        for msg in [
+            format!("flow 'db-passwd': {value}"),
+            format!("flow 'db-passwd': {upper}"),
+            format!("flow 'db-passwd': outcome: passwd = {value}"),
+            format!("flow 'db-passwd': outcome {key}"),
+            format!("flow '{key}': outcome"),
+            format!("key 'db-passwd': {}", "correcthorse"),
+            format!("flow 'db passwd': {}", "correcthorse"),
+            format!("line 3: passwd = '{value}': outcome"),
+        ] {
+            assert!(quotes_credential(&msg), "{msg}");
         }
     }
 

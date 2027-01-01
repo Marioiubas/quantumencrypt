@@ -789,7 +789,8 @@ pub fn fuzz_hcl(data: &[u8]) {
 /// by that provider's allow-listed fields only, every quoted value is a
 /// plausible key-spec name; at most `MAX_KEYS` findings; warnings bounded
 /// and free of control characters. Both read as many keys, unless the file
-/// starts as something else (`starts_as_another_format`).
+/// starts as something else (`starts_as_another_format`) and the named read
+/// finds none in it.
 pub fn fuzz_kms_json(data: &[u8]) {
     use crate::binary::{Limits, Session};
     use crate::kms::cli_json;
@@ -801,7 +802,7 @@ pub fn fuzz_kms_json(data: &[u8]) {
     check_kms_json_findings(&auto);
     let named = cli_json::scan_export("fuzz.out", data, &mut session).scanned.map(|s| s.findings).unwrap_or_default();
     check_kms_json_findings(&named);
-    if !auto.is_empty() && !starts_as_another_format(data) {
+    if !auto.is_empty() && !(named.is_empty() && starts_as_another_format(data)) {
         assert_eq!(auto.len(), named.len(), "auto-detected and named reads disagree");
     }
     let (of_named, of_auto): (Vec<String>, Vec<String>) = session.warnings.into_iter().partition(|w| w.starts_with("fuzz.out"));
@@ -1160,6 +1161,21 @@ mod tests {
             assert_eq!(starts_as_another_format(file), another);
             fuzz_kms_json(file);
         }
+    }
+
+    /// A text can be an export from its first byte and have the mark of a tar
+    /// at byte 257. Both reads find its keys then, and are compared (B-50 of
+    /// the review of 2026-12-31).
+    #[test]
+    fn an_export_with_the_mark_of_a_tar_is_compared() {
+        let key = |text: &str| format!("{{\"KeyMetadata\":{{\"KeyId\":\"k\",\"KeySpec\":\"RSA_2048\",\"Description\":\"{text}\"}}}}");
+        let start = key("").len() - 3;
+        let file = key(&format!("{}ustar", "x".repeat(257 - start)));
+        assert!(file[257..].starts_with("ustar") && starts_as_another_format(file.as_bytes()));
+        let mut session = crate::binary::Session::new(NOW, false, crate::binary::Limits::default());
+        let named = crate::kms::cli_json::scan_export("fuzz.out", file.as_bytes(), &mut session).scanned.expect("an export");
+        assert_eq!(named.findings.len(), 1);
+        fuzz_kms_json(file.as_bytes());
     }
 
     /// Found by fuzzing (`regression-long-word-with-a-digit`): `SHA1` and a

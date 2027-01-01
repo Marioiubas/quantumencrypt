@@ -1,0 +1,11 @@
+# A flow whose id ends like the name of a secret, with a mistake in it.
+schema_version = 2
+kind = "aegisq-policy"
+level = "project"
+project = "support"
+extends = { sha256 = "36ed6d12d7337a8e09e4cbb8c4780bf3a83f9940ed1783b49e38d56d324bcfe6" }
+
+[[flow]]
+id = "se-outpasswd"
+match = { categories = ["source-code"], destination = ["*external("] }
+outcome = "deny"
