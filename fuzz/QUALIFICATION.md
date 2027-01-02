@@ -44,12 +44,13 @@ The record must show exactly one job `Fuzz <target>` of that run and attempt, at
 
 ## State on 2027-01-02, twenty-sixth candidate
 
-3,327.59 hours are recorded and **399.46 of 960 qualify**, 0 of 40 targets at 24 hours.
+3,527.61 hours are recorded and **599.16 of 960 qualify**, 0 of 40 targets at 24 hours.
 
 | Run at this candidate | Seconds a target | Result |
 |---|---:|---|
 | Long 1, [53100429510](https://github.com/Marioiubas/quantumencrypt/actions/runs/53100429510) | 18,000 | All 40 targets finished without a crash; 199.73 CPU-hours, at least 4.94 for each |
 | Long 2, [53134299758](https://github.com/Marioiubas/quantumencrypt/actions/runs/53134299758) | 18,000 | All 40 targets finished without a crash; 199.72 CPU-hours, at least 4.95 for each |
+| Long 3, [53196525624](https://github.com/Marioiubas/quantumencrypt/actions/runs/53196525624) | 18,000 | All 40 targets finished without a crash; 199.71 CPU-hours, at least 4.94 for each |
 
 **Why it replaced the twenty-fifth.** The second long run of the twenty-fifth candidate, `e7f854c` ([53010463673](https://github.com/Marioiubas/quantumencrypt/actions/runs/53010463673)), stopped `data_policy` after 4.2 hours. The other 39 targets finished without a crash.
 
